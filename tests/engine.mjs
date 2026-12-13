@@ -1,0 +1,250 @@
+// Runs against the local app (3001), Supabase and the stand-in (4010). Makes two guests and deletes them.
+// node --env-file=.env.development.local tests/engine.mjs
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC, CRON_SECRET } = process.env;
+const APP = process.env.APP_URL ?? "http://localhost:3001";
+assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
+const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-tA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
+const folder = mkdtempSync(join(tmpdir(), "lilt-test-"));
+const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);
+const file = (name) => join(folder, name);
+ff("-f", "lavfi", "-i", "sine=440:d=4", file("a.m4a"));
+ff("-f", "lavfi", "-i", "testsrc=d=3:s=320x240", "-f", "lavfi", "-i", "sine=300:d=3", "-pix_fmt", "yuv420p", file("v.mp4"));
+ff("-f", "lavfi", "-i", "testsrc=d=1:s=320x240", "-frames:v", "1", file("i.png"));
+
+async function guest() {
+  const response = await fetch(`${SUPABASE}/auth/v1/signup`, { method: "POST", headers: { apikey: PUBLIC, "content-type": "application/json" }, body: "{}" });
+  const body = await response.json();
+  const auth = { authorization: `Bearer ${body.access_token}` };
+  const call = (path, init = {}) => fetch(`${APP}/api/${path}`, { ...init, headers: { ...auth, "content-type": "application/json" }, body: init.json === undefined ? undefined : JSON.stringify(init.json) });
+  const json = async (path, init) => (await call(path, init)).json();
+  return { id: body.user.id, token: body.access_token, call, json };
+}
+async function upload(who, name, kind, type, seconds, id = crypto.randomUUID()) {
+  const bytes = readFileSync(file(name));
+  const start = await who.call("media/init", { method: "POST", json: { id, kind, type, bytes: bytes.length, seconds } });
+  assert.equal(start.status, 200, await start.clone().text());
+  const { path, token } = await start.json();
+  const put = await fetch(`${SUPABASE}/storage/v1/object/upload/sign/clips/${path}?token=${token}`, { method: "PUT", headers: { "content-type": type, "x-upsert": "true" }, body: bytes });
+  assert.equal(put.status, 200, await put.text());
+  const done = await who.call("media/complete", { method: "POST", json: { id, peaks: kind === "image" ? [] : [0.1, 0.5, 1] } });
+  assert.equal(done.status, 200, await done.clone().text());
+  return { ...(await done.json()), path };
+}
+async function turn(who, more = {}) {
+  const json = { id: crypto.randomUUID(), conversation: crypto.randomUUID(), text: "", media: [], zone: "America/Chicago", private: false, ...more };
+  const response = await who.call("turns", { method: "POST", json });
+  if (response.status !== 200) return { status: response.status, ...(await response.json()), json };
+  const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  return { status: 200, events, kinds: events.map((event) => (event.type === "stage" ? event.stage : event.type)).join(" "), last: events.at(-1), turn: events.at(-1).turn, json };
+}
+const astraCalls = async () => (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "astra");
+const tests = [];
+const test = (name, work) => tests.push([name, work]);
+
+const a = await guest();
+const b = await guest();
+let piano;
+
+test("audio: notices first, then speaks, then saves everything", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  piano = await turn(a, { text: "piano goal", media: [media.id] });
+  assert.equal(piano.kinds, "understanding heard voice voice voice-end saved");
+  assert.equal(piano.turn.activities.length, 2);
+  assert.equal(piano.turn.activities[0].target, "Clair de lune");
+  assert.deepEqual([piano.turn.activities[0].startMs, piano.turn.activities[0].endMs], [0, 3000]);
+  assert.equal(piano.turn.heard.length, 2);
+  assert.deepEqual(piano.turn.media.map((item) => [item.id, item.kind, item.peaks.length]), [[media.id, "audio", 3]]);
+  assert.equal(piano.events.filter((event) => event.type === "voice").map((event) => event.text).join(" "), piano.turn.reply);
+  assert.equal(sql(`select count(*) from memories where user_id='${a.id}'`), "1");
+  assert.equal(sql(`select status from goals where user_id='${a.id}'`), "suggested");
+  assert.equal(sql(`select count(*) from analysis_runs where user_id='${a.id}'`), "1");
+});
+test("video with research: hosted video, no mixed tools, sources saved, files removed from OpenAI", async () => {
+  const media = await upload(a, "v.mp4", "video", "video/mp4", 3);
+  const result = await turn(a, { text: "look up advice for this painting", media: [media.id] });
+  assert.equal(result.kinds, "understanding heard researching voice voice voice voice-end saved".replace("voice voice voice ", result.events.filter((event) => event.type === "voice").map(() => "voice ").join("")));
+  assert.equal(result.turn.sources.length, 2);
+  assert.equal(result.turn.activities[0].project, "Lake painting");
+  const search = (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "search").at(-1);
+  assert.ok(search.query.length <= 200 && !search.query.includes("Clair"));
+  const saved = await a.json(`sources/${result.turn.sources[0].id}`, { method: "PATCH", json: { saved: true } });
+  assert.equal(saved.saved, true);
+});
+test("image, and text alone", async () => {
+  const media = await upload(a, "i.png", "image", "image/png", 0);
+  const picture = await turn(a, { media: [media.id] });
+  assert.equal(picture.turn.media[0].kind, "image");
+  const typed = await turn(a, { text: "hello there" });
+  assert.equal(typed.turn.request, "hello there");
+  assert.equal(typed.kinds, "understanding voice voice voice-end saved");
+});
+test("what it knows reaches the next talk", async () => {
+  await turn(a, { text: "Clair again" });
+  const { text } = (await astraCalls()).at(-1);
+  assert.match(text, /You are learning Clair de lune/);
+  assert.match(text, /Known names[\s\S]*Lake painting/);
+  assert.match(text, /Lately:/);
+  assert.match(text, /Older talks that may matter[\s\S]*smoother/);
+});
+test("memory off: nothing remembered is sent or added", async () => {
+  await a.call("me", { method: "PATCH", json: { memoryEnabled: false } });
+  const before = sql(`select count(*) from memories where user_id='${a.id}'`);
+  await turn(a, { text: "piano" });
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /remember|Lately|Known names/);
+  assert.equal(sql(`select count(*) from memories where user_id='${a.id}'`), before);
+  assert.equal(await a.json("opener"), null);
+  await a.call("me", { method: "PATCH", json: { memoryEnabled: true } });
+  assert.match((await a.json("opener")).text, /Clair de lune/);
+});
+test("a retry while working pays once and gives the same reply", async () => {
+  const before = (await astraCalls()).length;
+  const json = { id: crypto.randomUUID(), conversation: crypto.randomUUID(), text: "slow piano" };
+  const [first, second] = await Promise.all([turn(a, json), new Promise((resolve) => setTimeout(resolve, 2000)).then(() => turn(a, json))]);
+  assert.equal(first.turn.reply, second.turn.reply);
+  assert.equal((await astraCalls()).length, before + 1);
+  assert.equal(sql(`select count(*) from turns where id='${json.id}'`), "1");
+});
+test("a failure keeps the recording, is not counted, and can be tried again", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const used = () => sql(`select turns from daily_usage where user_id='${a.id}'`);
+  const before = used();
+  const failed = await turn(a, { text: "fail", media: [media.id] });
+  assert.equal(failed.last.type, "error");
+  assert.equal(used(), before);
+  const again = await turn(a, { ...failed.json, text: "piano" });
+  assert.equal(again.last.type, "saved");
+});
+test("cancel: not saved, recording gone", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const id = crypto.randomUUID();
+  const running = turn(a, { id, text: "slow piano", media: [media.id] });
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  assert.equal((await a.json(`turns/${id}`)).status, "working");
+  assert.equal((await a.json(`turns/${id}/cancel`, { method: "POST" })).cancelled, true);
+  assert.equal((await running).last.type, "cancelled");
+  assert.equal((await a.call(`turns/${id}`)).status, 404);
+  assert.equal((await a.call(`media/${media.id}`)).status, 404);
+  assert.equal(sql(`select count(*) from storage.objects where name='${media.path}'`), "0");
+});
+test("private talk: replies, then nothing is left", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const before = sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`);
+  const result = await turn(a, { media: [media.id], private: true, earlier: [{ you: "my secret topic", lilt: "Go on." }] });
+  assert.equal(result.last.type, "saved");
+  assert.ok(result.turn.reply.length > 10);
+  assert.match((await astraCalls()).at(-1).text, /my secret topic/);
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /Lately|What you remember/);
+  assert.equal(sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`), before);
+  assert.equal(sql(`select count(*) from storage.objects where name='${media.path}'`), "0");
+});
+test("crisis is flagged and never searched", async () => {
+  const result = await turn(a, { text: "crisis" });
+  assert.equal(result.turn.crisis, true);
+  assert.equal(result.turn.sources.length, 0);
+  assert.equal(await a.json("opener"), null);
+});
+test("search and paging in earlier talks", async () => {
+  assert.ok((await a.json("conversations?q=clair")).length >= 1);
+  assert.equal((await a.json("conversations?q=zzzzz")).length, 0);
+  const all = await a.json("conversations");
+  assert.ok(all.every((talk) => talk.title));
+  const rest = await a.json(`conversations?before=${encodeURIComponent(all[0].createdAt)}`);
+  assert.equal(rest.length, all.length - 1);
+});
+test("bad input is refused", async () => {
+  const bad = (json) => a.call("media/init", { method: "POST", json }).then((response) => response.status);
+  const good = { id: crypto.randomUUID(), kind: "audio", type: "audio/mp4", bytes: 10, seconds: 1 };
+  assert.equal(await bad({ ...good, type: "text/html" }), 400);
+  assert.equal(await bad({ ...good, seconds: 5000 }), 400);
+  assert.equal(await bad({ ...good, bytes: 99e6 }), 400);
+  assert.equal((await turn(a)).status, 400);
+  assert.equal((await turn(a, { text: "x".repeat(4001) })).status, 400);
+  assert.equal((await turn(a, { media: [crypto.randomUUID()] })).status, 400);
+  assert.equal((await turn(a, { media: [piano.turn.media[0].id], text: "again" })).status, 400);
+  // Claims to be an upload that never arrived.
+  const id = crypto.randomUUID();
+  await a.call("media/init", { method: "POST", json: { ...good, id } });
+  assert.equal((await a.call("media/complete", { method: "POST", json: { id } })).status, 409);
+  await a.call(`media/${id}`, { method: "DELETE" });
+});
+test("one person can never reach another's things", async () => {
+  const id = piano.turn.id;
+  const mediaId = piano.turn.media[0].id;
+  const memory = (await a.json("memories"))[0].id;
+  const tries = {
+    "read turn": [`turns/${id}`, {}], "delete turn": [`turns/${id}`, { method: "DELETE" }], feedback: [`turns/${id}/feedback`, { method: "POST", json: { helpful: true } }],
+    "play media": [`media/${mediaId}`, {}], "delete media": [`media/${mediaId}`, { method: "DELETE" }], "edit memory": [`memories/${memory}`, { method: "PATCH", json: { content: "x" } }],
+    "delete memory": [`memories/${memory}`, { method: "DELETE" }], "delete talk": [`conversations/${piano.turn.conversationId}`, { method: "DELETE" }],
+  };
+  for (const [name, [path, init]] of Object.entries(tries)) assert.equal((await b.call(path, init)).status, 404, name);
+  assert.deepEqual(await b.json(`turns?conversation=${piano.turn.conversationId}`), []);
+  assert.equal((await turn(b, { text: "x", media: [mediaId] })).status, 400, "use media");
+  assert.equal((await turn(b, { text: "hello", conversation: piano.turn.conversationId })).last.type, "error", "join talk");
+  assert.equal((await turn(b, { id, text: "hello" })).status !== 200 || (await b.call(`turns/${id}`)).status, 404, "reuse turn id");
+  assert.equal((await fetch(`${APP}/api/turns/${id}`)).status, 401, "signed out");
+  // Straight to the database with a real person's token.
+  for (const table of ["turns", "memories", "media_assets", "turn_claims"]) {
+    const response = await fetch(`${SUPABASE}/rest/v1/${table}?select=*`, { headers: { apikey: PUBLIC, authorization: `Bearer ${a.token}` } });
+    assert.ok(response.status >= 400, `${table} is closed`);
+  }
+  const rpc = await fetch(`${SUPABASE}/rest/v1/rpc/read_jobs`, { method: "POST", headers: { apikey: PUBLIC, authorization: `Bearer ${a.token}`, "content-type": "application/json" }, body: '{"p_hide":1,"p_count":1}' });
+  assert.ok(rpc.status >= 400, "queue is closed");
+});
+test("limits hold when requests arrive together", async () => {
+  sql(`insert into daily_usage (user_id, day, turns) values ('${b.id}', (now() at time zone 'utc')::date, 38) on conflict (user_id, day) do update set turns = 38, micro_usd = 0`);
+  const results = await Promise.all(Array.from({ length: 6 }, () => turn(b, { text: "hello" })));
+  assert.equal(results.filter((result) => result.status === 200).length, 2);
+  assert.equal(results.filter((result) => result.status === 429).length, 4);
+  sql(`update daily_usage set turns = 0, micro_usd = 1990000 where user_id='${b.id}'`);
+  assert.equal((await turn(b, { text: "hello" })).status, 429, "money limit");
+});
+test("feedback, memory edits, export, cleanup", async () => {
+  await a.call(`turns/${piano.turn.id}/feedback`, { method: "POST", json: { helpful: false, note: "too short" } });
+  assert.equal((await a.json(`turns/${piano.turn.id}`)).turn.helpful, false);
+  const [memory] = await a.json("memories");
+  assert.equal((await a.json(`memories/${memory.id}`, { method: "PATCH", json: { content: "I play piano", enabled: false } })).enabled, false);
+  const all = await a.json("me/export");
+  assert.ok(all.turns.length > 3 && all.media_assets[0].link && all.usage_ledger.length > 3);
+  assert.ok(!JSON.stringify(all).includes(b.id));
+  const orphan = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  sql(`update media_assets set created_at = now() - interval '2 days' where id='${orphan.id}'`);
+  assert.equal((await fetch(`${APP}/api/cleanup`)).status, 401);
+  assert.ok((await (await fetch(`${APP}/api/cleanup`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json()).removed >= 1);
+  assert.equal(sql(`select count(*) from storage.objects where name='${orphan.path}'`), "0");
+});
+test("deleting a turn takes everything made from it", async () => {
+  assert.equal((await a.call(`turns/${piano.turn.id}`, { method: "DELETE" })).status, 200);
+  for (const table of ["activities", "observations", "analysis_runs", "media_assets"]) assert.equal(sql(`select count(*) from ${table} where turn_id='${piano.turn.id}'`), "0", table);
+  assert.equal(sql(`select count(*) from memories where source_turn_id='${piano.turn.id}'`), "0");
+  assert.equal(sql(`select count(*) from storage.objects where name like '%${piano.turn.media[0].id}%'`), "0");
+});
+test("deleting an account leaves nothing", async () => {
+  for (const who of [a, b]) {
+    assert.equal((await who.call("me", { method: "DELETE" })).status, 200);
+    const tables = sql("select table_name from information_schema.columns where table_schema='public' and column_name='user_id'").split("\n");
+    for (const table of tables) assert.equal(sql(`select count(*) from ${table} where user_id='${who.id}'`), "0", table);
+    assert.equal(sql(`select count(*) from storage.objects where name like '${who.id}/%'`), "0");
+    assert.equal(sql(`select count(*) from auth.users where id='${who.id}'`), "0");
+  }
+});
+
+let failed = 0;
+for (const [name, work] of tests) {
+  try {
+    await work();
+    console.log("ok  ", name);
+  } catch (error) {
+    failed++;
+    console.log("FAIL", name, "\n     ", String(error.stack).split("\n").slice(0, 8).join("\n      "));
+  }
+}
+await Promise.all([a, b].map((who) => who.call("me", { method: "DELETE" }).catch(() => {})));
+rmSync(folder, { recursive: true, force: true });
+console.log(failed ? `${failed} failed` : `all ${tests.length} passed`);
+process.exitCode = failed ? 1 : 0;

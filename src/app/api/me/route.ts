@@ -1,39 +1,44 @@
+import { z } from "zod";
 import { db, must, withUser } from "@/lib/server/db";
+import { removeFiles } from "@/lib/server/turns";
+import type { Me } from "@/lib/types";
 
-const VOICES = ["calm", "playful", "neutral"];
+const bodySchema = z
+  .object({ voice: z.enum(["calm", "playful", "neutral"]), memoryEnabled: z.boolean(), insightsEnabled: z.boolean() })
+  .partial();
+const FIELDS = "voice, memory_enabled, insights_enabled";
+type Row = { voice: Me["voice"]; memory_enabled: boolean; insights_enabled: boolean };
+const toMe = (row: Row): Me => ({ voice: row.voice, memoryEnabled: row.memory_enabled, insightsEnabled: row.insights_enabled });
 
 export const GET = withUser(async (_request, user) => {
-  const { data, error } = await db().from("users").select("voice").eq("id", user.id).maybeSingle();
+  const { data, error } = await db().from("users").select(FIELDS).eq("id", user.id).maybeSingle();
   if (error) throw new Error(error.message);
-  return Response.json({ voice: data?.voice ?? "calm" });
+  return Response.json(toMe((data as Row | null) ?? { voice: "calm", memory_enabled: true, insights_enabled: true }));
 });
 
 export const PATCH = withUser(async (request, user) => {
-  const { voice } = await request.json().catch(() => ({}));
-  if (!VOICES.includes(voice)) return Response.json({ error: "bad-voice" }, { status: 400 });
-  must(await db().from("users").upsert({ id: user.id, voice }).select("id").single());
-  return Response.json({ voice });
+  const parsed = bodySchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return Response.json({ error: "bad-request" }, { status: 400 });
+  const { voice, memoryEnabled, insightsEnabled } = parsed.data;
+  const row = { id: user.id, voice, memory_enabled: memoryEnabled, insights_enabled: insightsEnabled };
+  const known = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
+  return Response.json(toMe(must(await db().from("users").upsert(known).select(FIELDS).single()) as Row));
 });
 
-/** Removes every clip, then the account, which takes every row with it. */
+/** Removes every file, then the account, which takes every row with it. */
 export const DELETE = withUser(async (_request, user) => {
-  const clips = db().storage.from("clips");
-  const remove = async (paths: string[]) => {
-    if (paths.length > 0) must(await clips.remove(paths));
-  };
-  // Clips brought over from another phone's account sit in that account's folder, so go by the rows first.
+  // Files brought over from another phone's account sit in that account's folder, so go by the rows first.
   for (;;) {
-    const rows = must(await db().from("turns").select("id, clip_path").eq("user_id", user.id).limit(100));
+    const rows = must(await db().from("media_assets").select("id, path").eq("user_id", user.id).limit(100));
     if (rows.length === 0) break;
-    await remove(rows.map((row) => row.clip_path));
-    const { error } = await db().from("turns").delete().in("id", rows.map((row) => row.id));
-    if (error) throw new Error(error.message);
+    await removeFiles(rows.map((row) => row.path));
+    must(await db().from("media_assets").delete().in("id", rows.map((row) => row.id)).select("id"));
   }
-  // Then anything left in the person's own folder, such as a clip whose turn never finished.
+  // Then anything left in the person's own folder.
   for (;;) {
-    const files = must(await clips.list(user.id, { limit: 100 }));
+    const files = must(await db().storage.from("clips").list(user.id, { limit: 100 }));
     if (files.length === 0) break;
-    await remove(files.map((file) => `${user.id}/${file.name}`));
+    await removeFiles(files.map((file) => `${user.id}/${file.name}`));
   }
   const { error } = await db().auth.admin.deleteUser(user.id);
   if (error) throw new Error(error.message);
