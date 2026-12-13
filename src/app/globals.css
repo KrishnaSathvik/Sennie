@@ -56,7 +56,9 @@ h3 { font-size: 17px; font-weight: 500; }
 .main { flex: 1; position: relative; display: flex; flex-direction: column; overflow: hidden; }
 .top { flex: none; position: relative; z-index: 5; display: flex; justify-content: space-between; align-items: center; height: 64px; padding: 0 12px; }
 .top > button, .top > a { min-height: 44px; padding: 0 12px; font-weight: 500; border-radius: 12px; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
-.top > button:hover, .top > a:hover { background: var(--raise); }
+.top > * { white-space: nowrap; }
+.top svg { flex: none; }
+.top > button:not([aria-pressed="true"]):hover, .top > a:hover { background: var(--raise); }
 .name { text-decoration: none; font-family: var(--display); font-size: 25px; letter-spacing: -0.02em; }
 
 .side { width: 288px; flex: none; background: var(--raise); padding: 16px 12px 12px; display: flex; flex-direction: column; overflow: hidden; }
@@ -424,6 +426,9 @@ td.soft { font-weight: 400; white-space: normal; }
 }
 @media (max-width: 350px) {
   .week .rest { display: none; }
+  .top { padding: 0 6px; }
+  .top > button, .top > a { padding: 0 8px; gap: 6px; font-size: 16px; }
+  .top > .private { font-size: 14px; }
   .seg button { font-size: 16px; padding: 0 2px; }
   .dock { padding: 0 14px; }
   .dock button { min-width: 78px; padding: 0 12px; }
