@@ -140,7 +140,7 @@ function View({ view }: { view: PatternsView }) {
           <p className="lead">Open one for its charts, goals and recordings.</p>
           <ul className="cards">
             {sections.map((section) => (
-              <li key={section.kind}>
+              <li key={`${section.kind}${section.label}`}>
                 <Card section={section} period={period} />
               </li>
             ))}
@@ -187,7 +187,7 @@ function Overview({ overview, period }: { overview: PatternsView["overview"]; pe
 function Card({ section, period }: { section: PatternSection; period: Period }) {
   const family = FAMILY_OF[section.kind];
   return (
-    <Link className="card" href={`/patterns/${section.kind}?period=${period}`} data-family={family}>
+    <Link className="card" href={`/patterns/${section.kind}?${new URLSearchParams({ period, ...(section.label && { called: section.label }) })}`} data-family={family}>
       <span className="head">
         <MiniRing radius={15} seed={section.title.length} />
         <b>{section.title}</b>

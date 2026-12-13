@@ -7,7 +7,7 @@ import type { Media, Source, Turn, Written } from "@/lib/types";
 export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, written,
   media_assets!media_assets_turn_id_fkey(id, kind, type, seconds, peaks, created_at),
   observations(media_id, description, start_ms, end_ms, uncertainty, created_at),
-  activities(id, kind, title, media_id, start_ms, end_ms, excluded, projects(name), practice_targets(name)),
+  activities(id, kind, label, title, media_id, start_ms, end_ms, excluded, projects(name), practice_targets(name)),
   research_runs(research_sources(id, url, title, publisher, excerpt, saved)),
   feedback(helpful)`;
 
@@ -26,6 +26,7 @@ type Row = {
   activities: {
     id: string;
     kind: ActivityKind;
+    label: string | null;
     title: string;
     media_id: string | null;
     start_ms: number | null;
@@ -67,6 +68,7 @@ export function toTurn(value: unknown): Turn {
       .map((item) => ({
         id: item.id,
         kind: item.kind,
+        label: item.label,
         title: item.title,
         mediaId: item.media_id,
         startMs: item.start_ms,

@@ -1,7 +1,7 @@
 import "server-only";
 import { db, must } from "@/lib/server/db";
 import type { Background } from "@/lib/server/astra";
-import { ACTIVITY_LABELS, type ActivityKind } from "@/lib/activities";
+import { nameOf, type ActivityKind } from "@/lib/activities";
 import { heardPart } from "@/lib/reply-stream";
 
 /** Words to search with, safe to put in a query. */
@@ -22,13 +22,14 @@ export async function gatherBackground(
   if (!memoryOn) return { when, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk };
 
   const words = wordsIn(typed, 4);
-  const [memories, goals, projects, targets, topics, sessions, matches] = await Promise.all([
+  const [memories, goals, projects, targets, labels, topics, sessions, matches] = await Promise.all([
     mine("memories", "content").eq("enabled", true).order("mentioned_at", { ascending: false }).limit(30),
     mine("goals", "content").eq("status", "active").limit(10),
     mine("projects", "name").order("created_at", { ascending: false }).limit(20),
     mine("practice_targets", "name").order("created_at", { ascending: false }).limit(20),
+    mine("activities", "label").not("label", "is", null).order("created_at", { ascending: false }).limit(40),
     db().from("turn_topics").select("name, turns!inner(user_id, created_at)").eq("turns.user_id", userId).limit(120),
-    mine("activities", "kind, title, created_at, turns!inner(conversation_id, observations(description))")
+    mine("activities", "kind, label, title, created_at, turns!inner(conversation_id, observations(description))")
       .eq("excluded", false)
       .neq("turns.conversation_id", conversationId)
       .order("created_at", { ascending: false })
@@ -44,16 +45,16 @@ export async function gatherBackground(
   ]);
   const names = (result: { data: unknown; error: { message: string } | null }) => (must(result) as { name: string }[]).map((row) => row.name);
   const contents = (result: { data: unknown; error: { message: string } | null }) => (must(result) as { content: string }[]).map((row) => row.content);
-  type Session = { kind: ActivityKind; title: string; created_at: string; turns: { observations: { description: string }[] } };
+  type Session = { kind: ActivityKind; label: string | null; title: string; created_at: string; turns: { observations: { description: string }[] } };
   type Match = { created_at: string; request_text: string; transcript: string; reply: string };
   return {
     when,
     memories: contents(memories),
     goals: contents(goals),
-    names: [...new Set([...names(projects), ...names(targets), ...names(topics)])].slice(0, 60),
+    names: [...new Set([...names(projects), ...names(targets), ...(must(labels) as unknown as { label: string }[]).map((row) => row.label), ...names(topics)])].slice(0, 60),
     sessions: (must(sessions) as unknown as Session[]).map(
       (row) =>
-        `${row.created_at.slice(0, 10)}: ${row.title || ACTIVITY_LABELS[row.kind]}. ${row.turns.observations.map((item) => item.description).join("; ")}`.slice(0, 300),
+        `${row.created_at.slice(0, 10)}: ${row.title || nameOf(row)}. ${row.turns.observations.map((item) => item.description).join("; ")}`.slice(0, 300),
     ),
     matches: (must(matches) as unknown as Match[]).map(
       (row) => `${row.created_at.slice(0, 10)}: ${`${row.request_text} ${row.transcript}`.trim().slice(0, 300)} (you said: ${row.reply.slice(0, 200)})`,

@@ -53,7 +53,7 @@ The last word is optional: a number runs that many talks from across the list, a
 - `docs/API.md`: every route and what it returns. `src/lib/types.ts` has the shapes.
 - `src/lib/server/run-turn.ts`: one turn, from attachments to a saved reply.
 - `src/lib/server/prompts/`: who Lilt is, how it talks, what it may claim, and what it never does.
-- `src/lib/server/astra.ts`: the answer's shape and the model calls. `src/lib/effort.ts` decides how hard it thinks. `voice.ts` is the only file that knows how speech is made.
+- `src/lib/server/astra.ts`: the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
 - `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day.
 - `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
 - `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.

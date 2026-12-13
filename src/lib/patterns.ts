@@ -1,4 +1,4 @@
-import { ACTIVITY_KINDS, ACTIVITY_LABELS, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
+import { ACTIVITY_KINDS, nameOf, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
 import { addDays } from "./dates.ts";
 import { eligible, formatMetric, METRICS, showFirst, type MetricDefinition } from "./metrics.ts";
 import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Source, Totals, Widget } from "./types.ts";
@@ -7,6 +7,7 @@ import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, 
 export type HistoryActivity = {
   id: string;
   kind: ActivityKind;
+  label: string | null;
   title: string;
   language: string | null;
   mediaId: string | null;
@@ -333,7 +334,11 @@ function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
 
 // Sections -------------------------------------------------------------------
 
-const titleOf = (activity: HistoryActivity) => activity.title || activity.target?.name || activity.project?.name || ACTIVITY_LABELS[activity.kind];
+/** Something outside the listed kinds is its own thing, so it gets its own section instead of a shared pile. */
+const groupOf = ({ kind, label }: Pick<HistoryActivity, "kind" | "label">): string => (kind === "other" && label ? `other:${label.toLowerCase()}` : kind);
+const placeOf = (group: string) => ACTIVITY_KINDS.findIndex((kind) => group.split(":")[0] === kind);
+
+const titleOf = (activity: HistoryActivity) => activity.title || activity.target?.name || activity.project?.name || nameOf(activity);
 
 type Stat = { label: string; value: string; about?: string };
 
@@ -409,21 +414,23 @@ function projectsOf(items: Item[]): (Widget & { type: "projects" })["items"] {
 }
 
 /** A moment belongs to whatever was going on at that point. */
-function momentKind(moment: Moment, items: Item[]): ActivityKind | undefined {
+function momentGroup(moment: Moment, items: Item[]): string | undefined {
   const here = items.filter((item) => item.activity.mediaId === moment.mediaId);
   const during = here.find((item) => {
     const span = spanOf(item);
     return span && span.start <= moment.startMs && moment.startMs < span.end;
   });
-  return (during ?? here[0] ?? items[0])?.activity.kind;
+  const item = during ?? here[0] ?? items[0];
+  return item && groupOf(item.activity);
 }
 
 /** Its own section first, then where it came up. A goal about something not done lately stays away. */
-function goalKind(goal: HistoryGoal, kinds: ActivityKind[], items: Item[]): ActivityKind | undefined {
-  if (goal.kind && kinds.includes(goal.kind)) return goal.kind;
-  const source = items.find((item) => item.turn.id === goal.turnId)?.activity.kind;
+function goalGroup(goal: HistoryGoal, groups: string[], items: Item[]): string | undefined {
+  if (goal.kind && goal.kind !== "other" && groups.includes(goal.kind)) return goal.kind;
+  const from = items.find((item) => item.turn.id === goal.turnId);
+  const source = from && groupOf(from.activity);
   if (source || goal.kind) return source;
-  return kinds.includes("personal_conversation") ? "personal_conversation" : kinds[0];
+  return groups.includes("personal_conversation") ? "personal_conversation" : groups[0];
 }
 
 function stats(kind: ActivityKind, sessions: number, items: Item[]): Stat[] {
@@ -451,15 +458,18 @@ function summary(kind: ActivityKind, sessions: number, items: Item[]): string {
 /** Only kinds that were really used get a section, the most used first. */
 export function buildSections({ turns, goals }: History, sessionsShown = SESSIONS_SHOWN): PatternSection[] {
   const items = [...turns].sort(byTime).flatMap(itemsOf);
-  const groups = groupBy(items, (item) => item.activity.kind);
-  const kinds = ACTIVITY_KINDS.filter((kind) => groups.has(kind));
+  const groups = groupBy(items, (item) => groupOf(item.activity));
+  const names = [...groups.keys()].sort((a, b) => placeOf(a) - placeOf(b) || a.localeCompare(b));
   const itemsIn = groupBy(items, (item) => item.turn.id);
   const placed = (turnId: string) => itemsIn.get(turnId) ?? [];
   const moments = turns.flatMap((turn) => turn.moments);
 
-  return kinds
-    .map((kind): PatternSection => {
-      const mine = groups.get(kind)!;
+  return names
+    .map((group): PatternSection => {
+      const mine = groups.get(group)!;
+      const { kind } = mine[0].activity;
+      // As it was written last.
+      const label = kind === "other" ? mine[mine.length - 1].activity.label : null;
       const inTurns = byTurn(mine).reverse();
       const sessions = kind === "personal_conversation" ? distinct(mine.map((item) => item.turn.conversationId)) : inTurns.length;
       const lists: Widget[] = [
@@ -468,33 +478,34 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
         {
           type: "goals",
           items: goals
-            .filter((goal) => goalKind(goal, kinds, items) === kind)
+            .filter((goal) => goalGroup(goal, names, items) === group)
             .map(({ id, content, kind: about, status, createdAt }) => ({ id, content, kind: about, status, createdAt })),
         },
         {
           type: "moments",
           items: moments
-            .filter((moment) => momentKind(moment, placed(moment.turnId)) === kind)
+            .filter((moment) => momentGroup(moment, placed(moment.turnId)) === group)
             .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
         },
         {
           type: "sources",
-          items: turns.filter((turn) => placed(turn.id)[0]?.activity.kind === kind).flatMap((turn) => turn.sources.filter((source) => source.saved)),
+          items: turns.filter((turn) => placed(turn.id).length > 0 && groupOf(placed(turn.id)[0].activity) === group).flatMap((turn) => turn.sources.filter((source) => source.saved)),
         },
         {
           type: "sessions",
-          items: inTurns.slice(0, sessionsShown).map((group) => ({
-            turnId: group[0].turn.id,
-            mediaId: heardIn(group),
-            title: titleOf(group[0].activity),
-            at: group[0].turn.at,
-            seconds: secondsOf(group),
+          items: inTurns.slice(0, sessionsShown).map((parts) => ({
+            turnId: parts[0].turn.id,
+            mediaId: heardIn(parts),
+            title: titleOf(parts[0].activity),
+            at: parts[0].turn.at,
+            seconds: secondsOf(parts),
           })),
         },
       ];
       return {
         kind,
-        title: ACTIVITY_LABELS[kind],
+        label,
+        title: nameOf({ kind, label }),
         summary: summary(kind, sessions, mine),
         seconds: secondsOf(mine),
         sessions,

@@ -18,6 +18,8 @@ export type Source = { id: string; url: string; title: string; publisher: string
 export type Activity = {
   id: string;
   kind: ActivityKind;
+  /** What it is called when the kind is broader than what they did, such as "Beatboxing". Any words, not a list. */
+  label: string | null;
   title: string;
   mediaId: string | null;
   startMs: number | null;
@@ -71,7 +73,7 @@ export type TurnRequest = {
 
 /** One line of the POST /api/turns response body (newline-delimited JSON). */
 export type TurnEvent =
-  | { type: "stage"; stage: "understanding" | "researching" | "opening" | "recalling" | "comparing" | "measuring" }
+  | { type: "stage"; stage: "understanding" | "researching" | "opening" | "recalling" | "comparing" | "measuring" | "thinking" }
   /** What Lilt noticed, before it replies. */
   | { type: "heard"; notes: string[] }
   /** One spoken piece (base64 MP3) and its words, for captions. */
@@ -145,7 +147,7 @@ export type Widget =
 
 export type Totals = { conversations: number; recordings: number; seconds: number; activeDays: number };
 
-export type PatternSection = { kind: ActivityKind; title: string; summary: string; seconds: number; sessions: number; widgets: Widget[] };
+export type PatternSection = { kind: ActivityKind; /** Set when something outside the listed kinds has its own section. */ label: string | null; title: string; summary: string; seconds: number; sessions: number; widgets: Widget[] };
 
 export type PatternsView = {
   period: Period;

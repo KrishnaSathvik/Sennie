@@ -17,7 +17,7 @@ type Part = Partial<Omit<HistoryActivity, "measurements">> & { measured?: Record
 
 function part(mediaId: string | null, { measured = {}, quality = "valid", referenceId, ...rest }: Part): HistoryActivity {
   return {
-    id: `a${++made}`, kind: "personal_conversation", title: "", language: null, mediaId, startMs: null, endMs: null,
+    id: `a${++made}`, kind: "personal_conversation", label: null, title: "", language: null, mediaId, startMs: null, endMs: null,
     project: null, target: null, excluded: false, ...rest,
     measurements: Object.entries(measured).map(([metric, value]) => ({
       metric, label: "", value, unit: "", method: "", quality, startMs: rest.startMs ?? 0, endMs: rest.endMs ?? 60_000, referenceId: referenceId ?? null,
@@ -86,6 +86,20 @@ test("the period before has as many days as this one so far", () => {
   assert.equal(view.overview.conversations, 2);
   assert.deepEqual(view.overview.before, { conversations: 1, recordings: 1, seconds: 60, activeDays: 1 });
   assert.equal(week([turn(today, [{}])]).overview.before, null);
+});
+
+test("something no list has gets its own section, under its own name and without invented numbers", () => {
+  const beatbox = { kind: "other" as const, label: "Beatboxing", measured: { tempo: 90, speaking_pace: 120 } };
+  const goal = { id: "g", content: "Learn the throat bass", kind: "other" as const, status: "active" as const, createdAt: "", turnId: null as string | null, doneDay: null };
+  const first = turn("2026-12-10", [beatbox]);
+  const view = week([first, turn(today, [{ ...beatbox, label: "beatboxing" }]), turn(today, [{ kind: "other", label: "Whittling" }]), turn(today, [{ kind: "other" }])], [{ ...goal, turnId: first.id }]);
+  assert.deepEqual(view.sections.map((item) => [item.title, item.sessions]).sort(), [["Everything else", 1], ["Whittling", 1], ["beatboxing", 2]]);
+  const mine = view.sections.find((item) => item.sessions === 2);
+  assert.equal(stat(mine, "Tempo"), undefined);
+  assert.equal(stat(mine, "Speaking pace"), undefined);
+  assert.deepEqual(view.sections.filter((item) => widgets(item, "goals").length > 0).map((item) => item.title), ["beatboxing"]);
+  // With a kind that fits, the name shows on the talk and the measurements stay together.
+  assert.equal(section(week([turn(today, [{ kind: "speaking_practice", label: "Stand-up comedy", measured: { speaking_pace: 150 } }])]), "speaking_practice")?.title, "Speaking practice");
 });
 
 test("only audio and video are recordings", () => {

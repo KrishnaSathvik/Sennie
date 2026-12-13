@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Clip } from "@/components/Clip";
 import { DownIcon, EditIcon } from "@/components/icons";
 import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
-import { ACTIVITY_LABELS } from "@/lib/activities";
+import { nameOf } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { write } from "@/lib/client/session";
 import { clock, timeLabel } from "@/lib/client/when";
@@ -106,7 +106,7 @@ function Beside({ written: { title, items, numbers } }: { written: Written }) {
   );
 }
 
-const chipName = (activity: Activity) => activity.target ?? activity.project ?? ACTIVITY_LABELS[activity.kind];
+const chipName = (activity: Activity) => activity.target ?? activity.project ?? nameOf(activity);
 
 function LongText({ text }: { text: string }) {
   const [open, setOpen] = useState(false);

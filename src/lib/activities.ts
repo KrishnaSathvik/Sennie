@@ -1,4 +1,7 @@
-/** What a recording is about. Lilt works this out. Nobody picks a mode, but anyone can correct it. */
+/**
+ * These decide what can be measured and how it is counted, not what Lilt understands. What someone did can be anything:
+ * its own name goes in an activity's label. Lilt works both out. Nobody picks a mode, but anyone can correct it.
+ */
 export const ACTIVITY_KINDS = [
   "personal_conversation",
   "speaking_practice",
@@ -43,7 +46,7 @@ export const FAMILIES = {
   speaking: "Speaking",
   talks: "Conversations",
   making: "Making",
-  asking: "Questions",
+  asking: "Questions and more",
 } as const;
 export type Family = keyof typeof FAMILIES;
 export const FAMILY_OF: Record<ActivityKind, Family> = {
@@ -63,6 +66,9 @@ export const FAMILY_OF: Record<ActivityKind, Family> = {
   general_question: "asking",
   other: "asking",
 };
+
+/** What to call one activity. */
+export const nameOf = ({ kind, label }: { kind: ActivityKind; label: string | null }): string => label ?? ACTIVITY_LABELS[kind];
 
 export const isActivityKind = (value: unknown): value is ActivityKind => ACTIVITY_KINDS.includes(value as ActivityKind);
 

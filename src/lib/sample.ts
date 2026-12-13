@@ -38,6 +38,7 @@ function exampleTurn(example: Example, index: number, day: string): HistoryTurn 
   const activity: HistoryActivity = {
     id: `${id}-activity`,
     kind: example.kind,
+    label: null,
     title: example.title,
     language: null,
     mediaId,

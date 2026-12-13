@@ -37,6 +37,7 @@ const STAGES: Record<Exclude<Stage["name"], "uploading">, string> = {
   recalling: "Looking back",
   comparing: "Comparing with last time",
   measuring: "Measuring",
+  thinking: "Thinking it through",
   heard: "I heard",
   noticed: "I noticed",
 };

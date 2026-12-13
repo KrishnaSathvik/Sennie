@@ -43,7 +43,7 @@ const HISTORY_FIELDS = `id, conversation_id, created_at, local_day,
   media_assets!media_assets_turn_id_fkey(id, kind, seconds),
   moments(${MOMENT_FIELDS}),
   research_runs(research_sources(id, url, title, publisher, excerpt, saved)),
-  activities(id, kind, title, language, media_id, start_ms, end_ms, excluded, projects(id, name),
+  activities(id, kind, label, title, language, media_id, start_ms, end_ms, excluded, projects(id, name),
     practice_targets(id, name, reference_media_id),
     measurements(metric, value, unit, start_ms, end_ms, method, quality, reference_id))`;
 
@@ -64,6 +64,7 @@ type HistoryRow = {
   activities: {
     id: string;
     kind: ActivityKind;
+    label: string | null;
     title: string;
     language: string | null;
     media_id: string | null;
@@ -92,6 +93,7 @@ function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
       .map((item) => ({
         id: item.id,
         kind: item.kind,
+        label: item.label,
         title: item.title,
         language: item.language,
         mediaId: item.media_id,
@@ -181,11 +183,13 @@ export async function readPatterns(userId: string, period: Period, zone: string)
   return insights ? { ...view, reflection: await readReflection(userId, view) } : view;
 }
 
+const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+
 /** One kind in a period, or over all time without one. Null when there is nothing of that kind. */
-export async function readSection(userId: string, kind: ActivityKind, zone: string, period: Period | null): Promise<PatternSection | null> {
+export async function readSection(userId: string, kind: ActivityKind, label: string | null, zone: string, period: Period | null): Promise<PatternSection | null> {
   const [turns, goals] = await Promise.all([readTurns(userId, await insightsOn(userId), period ? periodDays(localMoment(zone).day, period) : undefined), readGoals(userId, zone)]);
   const history: History = { turns, goals };
-  return buildSections(history, Infinity).find((section) => section.kind === kind) ?? null;
+  return buildSections(history, Infinity).find((section) => section.kind === kind && same(section.label, label)) ?? null;
 }
 
 /**

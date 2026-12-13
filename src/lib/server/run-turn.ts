@@ -155,6 +155,7 @@ function partsOf(job: Job, answer: Answer): Part[] {
     return {
       media_id: media?.id ?? null,
       kind: item.kind,
+      label: text(item.label, 40),
       title: text(item.title, 80) ?? "",
       language: text(item.language, 12),
       // Without clear times, a part is the whole recording.
@@ -191,7 +192,7 @@ function payload(job: Job, answer: Answer, visits: Visit[]) {
     },
     media: job.media.map((item) => item.id),
     observations,
-    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: answer.crisis ? "personal_conversation" : "other", title: answer.crisis ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null }],
+    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: answer.crisis ? "personal_conversation" : "other", label: null, title: answer.crisis ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
     memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ ...item, content: item.content.trim().slice(0, 300) }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),
@@ -266,6 +267,10 @@ async function gather(job: Job, answer: Answer, send: Send, onSpent: (spent: Spe
         return result;
       }, "It could not be compared right now.");
     }
+  }
+  if (answer.think) {
+    if (Object.keys(results).length === 0) send({ type: "stage", stage: "thinking" });
+    results.thinking = "You asked for time to work this out. Take it now.";
   }
   return { ...more, results: Object.keys(results).length > 0 ? results : null };
 }

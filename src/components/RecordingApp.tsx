@@ -10,7 +10,7 @@ import { Heard, Say, Sources } from "@/components/TurnView";
 import { CorrectSheet, MomentSheet, MoreSheet } from "@/components/TurnSheets";
 import { Compare } from "@/components/charts";
 import { Waiting } from "@/components/PatternsApp";
-import { ACTIVITY_LABELS } from "@/lib/activities";
+import { nameOf } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { api, write } from "@/lib/client/session";
 import { clock, dateLabel, dayLabel, timeLabel } from "@/lib/client/when";
@@ -81,8 +81,8 @@ export function RecordingApp({ turnId }: { turnId: string }) {
           <div className="lilt-said" style={{ margin: 0 }}>
             <div className="under">
               {turn.activities.map((item) => (
-                <button key={item.id} className="chip" type="button" data-out={item.excluded} aria-label={`${ACTIVITY_LABELS[item.kind]}. Correct this`} onClick={() => setCorrecting(item)}>
-                  <span>{item.target ?? ACTIVITY_LABELS[item.kind]} <EditIcon /></span>
+                <button key={item.id} className="chip" type="button" data-out={item.excluded} aria-label={`${nameOf(item)}. Correct this`} onClick={() => setCorrecting(item)}>
+                  <span>{item.target ?? nameOf(item)} <EditIcon /></span>
                 </button>
               ))}
               <button type="button" aria-haspopup="dialog" onClick={() => setMore(true)}>

@@ -8,7 +8,7 @@ import { BackIcon } from "@/components/icons";
 import { ExampleNote, Periods, PERIODS, readPatterns, Waiting } from "@/components/PatternsApp";
 import { Shell } from "@/components/Shell";
 import { Detail } from "@/components/widgets";
-import { ACTIVITY_LABELS, FAMILY_OF, type ActivityKind } from "@/lib/activities";
+import { FAMILY_OF, nameOf, type ActivityKind } from "@/lib/activities";
 import { api } from "@/lib/client/session";
 import type { PatternSection, Period } from "@/lib/types";
 
@@ -18,8 +18,8 @@ const EMPTY: Record<Span, string> = { week: "Nothing in the last 7 days.", month
 
 type Found = { span: Span; section: PatternSection | null; sample: boolean };
 
-async function load(kind: ActivityKind, span: Span): Promise<Found> {
-  const query = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(span === "all" ? {} : { period: span }) });
+async function load(kind: ActivityKind, called: string | null, span: Span): Promise<Found> {
+  const query = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(span === "all" ? {} : { period: span }), ...(called && { called }) });
   const response = await api(`activities/${kind}?${query}`);
   if (response.ok) return { span, section: await response.json(), sample: false };
   if (response.status !== 404 && response.status !== 401) throw new Error(String(response.status));
@@ -31,16 +31,18 @@ async function load(kind: ActivityKind, span: Span): Promise<Found> {
 /** One activity, in a period or over all time. */
 export function ActivityPage({ kind }: { kind: ActivityKind }) {
   const router = useRouter();
-  const asked = useSearchParams().get("period");
+  const params = useSearchParams();
+  const asked = params.get("period");
+  const called = kind === "other" ? params.get("called") : null;
   const span = SPANS.find((item) => item === asked) ?? "all";
   const [found, setFound] = useState<Found | "failed" | null>(null);
   useEffect(() => {
     let active = true;
-    load(kind, span).then((next) => active && setFound(next), () => active && setFound("failed"));
+    load(kind, called, span).then((next) => active && setFound(next), () => active && setFound("failed"));
     return () => {
       active = false;
     };
-  }, [kind, span]);
+  }, [kind, called, span]);
 
   const stale = found !== null && found !== "failed" && found.span !== span;
   return (
@@ -50,8 +52,8 @@ export function ActivityPage({ kind }: { kind: ActivityKind }) {
           <Link className="link back-link" href={span === "all" ? "/patterns" : `/patterns?period=${span}`}>
             <BackIcon /> Patterns
           </Link>
-          <h1>{ACTIVITY_LABELS[kind]}</h1>
-          <Periods options={SPANS} chosen={span} onChoose={(item) => router.replace(`/patterns/${kind}?period=${item}`, { scroll: false })} />
+          <h1>{nameOf({ kind, label: called })}</h1>
+          <Periods options={SPANS} chosen={span} onChoose={(item) => router.replace(`/patterns/${kind}?${new URLSearchParams({ period: item, ...(called && { called }) })}`, { scroll: false })} />
           {found === "failed" ? (
             <p className="lead">That did not load. Check your connection and open this page again.</p>
           ) : found ? (

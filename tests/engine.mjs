@@ -216,16 +216,30 @@ test("a comparison uses the last one of the same piece, and says when there is n
   assert.match(fresh.turn.reply, /don't have an earlier one/);
   assert.equal(fresh.turn.written, null);
 });
-test("what they did not hear is marked, and what was typed decides how hard it thinks", async () => {
+test("what they did not hear is marked, and Lilt itself decides when to think longer", async () => {
   const conversation = crypto.randomUUID();
   const first = await turn(a, { conversation, text: "hello there" });
-  await turn(a, { conversation, text: "wait, explain why in detail", cut: { turn: first.turn.id, words: 3 } });
-  const call = (await astraCalls()).at(-1);
+  await turn(a, { conversation, text: "wait, work out which is safer", cut: { turn: first.turn.id, words: 3 } });
+  const [call, reply] = (await astraCalls()).slice(-2);
   assert.match(call.text, /You: I can read… \(they stopped you here/);
-  assert.deepEqual([call.effort, call.most], ["medium", 8000]);
+  // The words that used to raise it do nothing by themselves.
+  assert.deepEqual([call.name, call.effort, reply.name, reply.effort, reply.most], ["turn", "low", "reply", "medium", 8000]);
   await turn(b, { conversation: crypto.randomUUID(), text: "hi", cut: { turn: first.turn.id, words: 1 } });
   assert.equal(sql(`select heard_words from turns where id='${first.turn.id}'`), "3");
   assert.equal((await turn(a, { text: "hi", cut: { turn: "x", words: -1 } })).status, 400);
+});
+test("something no list has is kept under its own name", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const { turn: beat } = await turn(a, { text: "listen to me beatbox", media: [media.id] });
+  assert.deepEqual(beat.activities.map((item) => [item.kind, item.label]), [["other", "Beatboxing"]]);
+  const section = await a.json("activities/other?zone=UTC&called=beatboxing");
+  assert.deepEqual([section.title, section.sessions], ["Beatboxing", 1]);
+  assert.equal((await a.call("activities/other?zone=UTC&called=juggling")).status, 404);
+  const change = (json) => a.call(`activities/${beat.activities[0].id}`, { method: "PATCH", json }).then((response) => response.json());
+  assert.equal((await change({ label: "Vocal drums" })).label, "Vocal drums");
+  assert.deepEqual(await change({ kind: "singing" }).then((item) => [item.kind, item.label]), ["singing", null]);
+  await turn(a, { text: "hello" });
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /Vocal drums/);
 });
 test("steps are written, never in a crisis, and spoken words are only words", async () => {
   const steps = await turn(a, { text: "give me the steps" });

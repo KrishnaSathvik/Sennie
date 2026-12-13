@@ -6,7 +6,7 @@ import { db, must } from "@/lib/server/db";
 import { insightsOn, readTurnsById } from "@/lib/server/patterns";
 import type { Measurement, MediaKind, Written } from "@/lib/types";
 
-export type Part = { media_id: string | null; kind: ActivityKind; title: string; language: string | null; start_ms: number | null; end_ms: number | null; project: string | null; target: string | null };
+export type Part = { media_id: string | null; kind: ActivityKind; label: string | null; title: string; language: string | null; start_ms: number | null; end_ms: number | null; project: string | null; target: string | null };
 /** A measurement and which part of the recording it is about. */
 export type Measured = Measurement & { part: Part };
 
@@ -58,6 +58,7 @@ export async function sinceBefore(
     return {
       id: String(index),
       kind: part.kind,
+      label: part.label,
       title: part.title,
       language: part.language,
       mediaId: part.media_id,

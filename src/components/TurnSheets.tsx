@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Sheet, Switch } from "@/components/Sheet";
-import { ACTIVITY_KINDS, ACTIVITY_LABELS, type ActivityKind } from "@/lib/activities";
+import { ACTIVITY_KINDS, ACTIVITY_LABELS, nameOf, type ActivityKind } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { announceChange, write } from "@/lib/client/session";
 import { clock } from "@/lib/client/when";
@@ -14,6 +14,7 @@ const FAILED = "That did not save. Try again.";
 /** Lilt works out what a recording is about. This puts it right. */
 export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activity; onClose: () => void; onSaved: (activity: Activity) => void }) {
   const [kind, setKind] = useState<ActivityKind>(activity.kind);
+  const [label, setLabel] = useState(activity.label ?? "");
   const [target, setTarget] = useState(activity.target ?? "");
   const [project, setProject] = useState(activity.project ?? "");
   const [excluded, setExcluded] = useState(activity.excluded);
@@ -25,6 +26,7 @@ export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activit
     // Only what changed, because correcting a name measures the recording again.
     const change = {
       ...(kind !== activity.kind && { kind }),
+      ...((kind !== activity.kind ? label.trim() : (label.trim() || null) !== activity.label) && { label: label.trim() || null }),
       ...((target.trim() || null) !== activity.target && { target: target.trim() || null }),
       ...((project.trim() || null) !== activity.project && { project: project.trim() || null }),
       ...(excluded !== activity.excluded && { excluded }),
@@ -44,16 +46,23 @@ export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activit
   return (
     <Sheet title="What was this?" onClose={onClose}>
       <form onSubmit={save}>
-        <p>I filed this as {ACTIVITY_LABELS[activity.kind].toLowerCase()}. Change it if I got it wrong.</p>
+        <p>I filed this as {nameOf(activity).toLowerCase()}. Change it if I got it wrong.</p>
         <label className="field">
           <span>Kind</span>
-          <select value={kind} onChange={(event) => setKind(event.target.value as ActivityKind)}>
+          <select value={kind} onChange={(event) => {
+              setKind(event.target.value as ActivityKind);
+              setLabel("");
+            }}>
             {ACTIVITY_KINDS.map((item) => (
               <option key={item} value={item}>
                 {ACTIVITY_LABELS[item]}
               </option>
             ))}
           </select>
+        </label>
+        <label className="field">
+          <span>Your own name for it, if none of these fit</span>
+          <input value={label} maxLength={40} onChange={(event) => setLabel(event.target.value)} />
         </label>
         <label className="field">
           <span>Piece, song or exercise</span>

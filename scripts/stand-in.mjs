@@ -1,7 +1,7 @@
 // Plays the part of OpenAI and Context.dev on this computer, for free.
 // It does NOT understand recordings. It picks a written answer from what was typed and what kind of file came.
 // Type one of these words to force a case: fail, slow, crisis, look up, measure, compare, remember when,
-// steps, markdown. A web address asks for that page (one with "broken" in it has no text).
+// steps, markdown, work out, beatbox. A web address asks for that page (one with "broken" in it has no text).
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -15,11 +15,11 @@ const files = new Map();
 const calls = [];
 
 const base = {
-  observations: [], intent: "chat", look_up: null, open_link: false, recall: null, compare: false, measure: false,
+  observations: [], intent: "to talk", look_up: null, open_link: false, recall: null, compare: false, measure: false, think: false,
   delivery: "even", reply: "", written: null, transcript: "",
   activities: [], topics: [], memories: [], goals: [], opener: null, crisis: false,
 };
-const part = (kind, title, more = {}) => ({ attachment: null, kind, title, language: null, start: null, end: null, project: null, piece: null, ...more });
+const part = (kind, title, more = {}) => ({ attachment: null, kind, label: null, title, language: null, start: null, end: null, project: null, piece: null, ...more });
 const note = (text, start = null, end = null, uncertainty = null) => ({ attachment: 1, note: text, start, end, uncertainty });
 
 function turn(text, kinds, seconds) {
@@ -30,11 +30,13 @@ function turn(text, kinds, seconds) {
     return { ...base, delivery: "soft", crisis: true, activities: [part("personal_conversation", "Tonight")],
       reply: "I'm really glad you told me, and I'm worried about you. I'm not enough for this on my own. Will you reach a person right now? The numbers are on your screen." };
   }
-  if (has(/https?:/)) return { ...base, intent: "find_out", open_link: true, activities: [part("general_question", "A page you sent")] };
-  if (has(/remember when/)) return { ...base, intent: "look_back", recall: typed.replace(/.*remember when/, "").trim() || "before", activities: [part("personal_conversation", "Looking back")] };
-  if (has(/compare/)) return { ...base, intent: "look_back", compare: true, observations: [note("The middle runs on without stopping", at(0.4), at(0.7))], activities: [part("instrument_practice", "Piano practice", { attachment: 1, piece: has(/new piece/) ? "Gymnopédie No. 1" : "clair de lune" })] };
+  if (has(/https?:/)) return { ...base, intent: "to find something out", open_link: true, activities: [part("general_question", "A page you sent")] };
+  if (has(/remember when/)) return { ...base, intent: "to look back", recall: typed.replace(/.*remember when/, "").trim() || "before", activities: [part("personal_conversation", "Looking back")] };
+  if (has(/compare/)) return { ...base, intent: "to look back", compare: true, observations: [note("The middle runs on without stopping", at(0.4), at(0.7))], activities: [part("instrument_practice", "Piano practice", { attachment: 1, piece: has(/new piece/) ? "Gymnopédie No. 1" : "clair de lune" })] };
+  if (has(/work out/)) return { ...base, intent: "an answer they can rely on", think: true, activities: [part("general_question", "Working something out")] };
+  if (has(/beatbox/)) return { ...base, intent: "to be heard", observations: kinds.length ? [note("A low thump, then two quick clicks", 0, at(0.4))] : [], reply: "That low thump at the start is the part I'd build on.", activities: [part("other", "Trying a new beat", { label: "Beatboxing", attachment: kinds.length ? 1 : null })] };
   if (has(/markdown/)) return { ...base, reply: "Here's **one** idea 🎉. Have a look at [the guide](https://example.com/guide) when you can. It's a *good* one." };
-  if (has(/steps/)) return { ...base, intent: "learn", delivery: "clear", reply: "Warm up slowly, then do the jump on its own. I've put the steps on your screen.", activities: [part("learning", "A warm-up")],
+  if (has(/steps/)) return { ...base, intent: "to learn it", delivery: "clear", reply: "Warm up slowly, then do the jump on its own. I've put the steps on your screen.", activities: [part("learning", "A warm-up")],
     written: { title: "A short warm-up", items: ["1. Hum down from a comfortable note, five times", "Sing the two notes of the jump, slowly", "Put the line back together"] } };
   if (has(/measure|how fast|tempo|bpm/)) {
     const music = has(/tempo|bpm|piano|play/);
@@ -101,6 +103,7 @@ const followWith = (results) => {
     const list = results.measurements.slice(0, 2).map((item) => `${item.label.toLowerCase()} came out at ${item.quality === "estimated" ? "roughly " : ""}${item.value} ${item.unit}`);
     return { delivery: "even", reply: list.length ? `I measured it. Your ${list.join(", and your ")}. Was that faster or slower than you expected?` : "I couldn't measure that clearly this time. Could you record it somewhere quieter?" };
   }
+  if (results.thinking) return { delivery: "clear", reply: "I worked it through. Take the slower one, because it leaves room to fix a mistake." };
   if (Array.isArray(results.web) && results.web[0]) return { delivery: "even", reply: `I looked it up. ${results.web[0].publisher} has a clear walk-through that fits what you're doing. Start small, with one part at a time, and go slower than feels natural. Want to try it and show me?` };
   return { delivery: "even", reply: "I tried, but I couldn't get an answer to that just now. Can we try again in a bit?" };
 };

@@ -1,7 +1,6 @@
 import "server-only";
 import { z } from "zod";
 import { ACTIVITY_KINDS } from "@/lib/activities";
-import { effortFor, type Effort } from "@/lib/effort";
 import { followUpPrompt, listenPrompt, REFLECT } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
 import type { MediaKind } from "@/lib/types";
@@ -9,6 +8,7 @@ import type { MediaKind } from "@/lib/types";
 const MODEL = "gpt-6.3-astra";
 // Far more than a spoken reply needs. It only stops an answer that runs away.
 const MOST_TOKENS = 8000;
+type Effort = "low" | "medium";
 
 const seconds = z.number().nullable();
 const delivery = z.enum(["soft", "even", "lifted", "clear"]);
@@ -19,12 +19,13 @@ const answerSchema = z.object({
   observations: z.array(
     z.object({ attachment: z.number().nullable(), note: z.string(), start: seconds, end: seconds, uncertainty: z.string().nullable() }),
   ),
-  intent: z.enum(["share", "unload", "feedback", "learn", "find_out", "create", "fix", "look_back", "chat"]),
+  intent: z.string(),
   look_up: z.string().nullable(),
   open_link: z.boolean(),
   recall: z.string().nullable(),
   compare: z.boolean(),
   measure: z.boolean(),
+  think: z.boolean(),
   delivery,
   reply: z.string(),
   written,
@@ -33,6 +34,7 @@ const answerSchema = z.object({
     z.object({
       attachment: z.number().nullable(),
       kind: z.enum(ACTIVITY_KINDS),
+      label: z.string().nullable(),
       title: z.string(),
       language: z.string().nullable(),
       start: seconds,
@@ -104,7 +106,7 @@ export async function listen(
       }
     }
     // Hosted video cannot share a request with our own tools, so what Lilt wants to do first is a set of fields, not tools.
-    return await ask("turn", listenPrompt(attachments.map((item) => item.kind)), content, answerSchema, onText, onSpent, { video: uploaded.length > 0, effort: effortFor(typed) });
+    return await ask("turn", listenPrompt(), content, answerSchema, onText, onSpent, { video: uploaded.length > 0, effort: "low" });
   } finally {
     await Promise.all(uploaded.map((id) => openai(`files/${id}`, null, { method: "DELETE" }).catch((error) => console.error("file", String(error)))));
   }
@@ -128,7 +130,8 @@ export function replyWith(
     `Results: ${JSON.stringify(results)}`,
   ];
   return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, onSpent, {
-    effort: effortFor(typed, Object.keys(results).length),
+    // Astra itself says when something needs thought. Several results at once do too.
+    effort: answer.think || Object.keys(results).length > 1 ? "medium" : "low",
   });
 }
 

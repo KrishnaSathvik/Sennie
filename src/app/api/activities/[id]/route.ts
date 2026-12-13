@@ -9,19 +9,19 @@ import type { Period } from "@/lib/types";
 const PERIODS: Period[] = ["week", "month", "year"];
 type Context = { params: Promise<{ id: string }> };
 
-/** Here the segment is a kind, such as singing. */
+/** Here the segment is a kind, such as singing. Something outside the kinds is other, with its name in ?called=. */
 export const GET = withUser<Context>(async (request, user, { params }) => {
   const { id: kind } = await params;
   if (!isActivityKind(kind)) return notFound();
   const asked = new URL(request.url).searchParams;
   const period = PERIODS.find((item) => item === asked.get("period")) ?? null;
-  const section = await readSection(user.id, kind, validZone(asked.get("zone")), period);
+  const section = await readSection(user.id, kind, asked.get("called"), validZone(asked.get("zone")), period);
   return section ? Response.json(section) : notFound();
 });
 
 const name = z.string().trim().min(1).max(120).nullable();
 const Body = z
-  .strictObject({ kind: z.enum(ACTIVITY_KINDS), target: name, project: name, excluded: z.boolean() })
+  .strictObject({ kind: z.enum(ACTIVITY_KINDS), label: z.string().trim().min(1).max(40).nullable(), target: name, project: name, excluded: z.boolean() })
   .partial()
   .refine((body) => Object.keys(body).length > 0);
 
@@ -31,7 +31,7 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
   if (!isUuid(id)) return notFound();
   const body = Body.safeParse(await request.json().catch(() => null));
   if (!body.success) return badRequest();
-  const { kind, target, project, excluded } = body.data;
+  const { kind, label, target, project, excluded } = body.data;
 
   const { data: old, error } = await db()
     .from("activities")
@@ -48,6 +48,8 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
   const change: Record<string, unknown> = {};
   if (excluded !== undefined) change.excluded = excluded;
   if (kind) change.kind = kind;
+  // The old name belonged to what it was taken for before.
+  if (label !== undefined || kind) change.label = label ?? null;
   if (project !== undefined) change.project_id = project && (await idForName("projects", { user_id: user.id }, project));
   if (target !== undefined || kind) {
     // A target belongs to a kind, so a new kind needs its own one of the same name.
@@ -55,7 +57,7 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
     change.target_id = wanted && (await idForName("practice_targets", { user_id: user.id, kind: kind ?? (old.kind as ActivityKind) }, wanted));
   }
   const corrected = kind !== undefined || target !== undefined || project !== undefined;
-  if (corrected) change.corrected = true;
+  if (corrected || label !== undefined) change.corrected = true;
 
   must(await db().from("activities").update(change).eq("id", id).eq("user_id", user.id).select("id"));
   if ((corrected || excluded === false) && media && media.kind !== "image") await requeue(user.id, [{ id: media.id, turnId: old.turn_id }]);
