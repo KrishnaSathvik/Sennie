@@ -1,0 +1,13 @@
+# docker build -f Dockerfile.worker -t lilt-worker .
+# Needs NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY and WORKER_SECRET when it runs.
+FROM node:26-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev
+COPY worker ./worker
+COPY src/lib/activities.ts src/lib/metrics.ts src/lib/types.ts ./src/lib/
+USER node
+ENV NODE_ENV=production WORKER_HOST=0.0.0.0 WORKER_PORT=4020
+EXPOSE 4020
+CMD ["node", "worker/main.ts"]

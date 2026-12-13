@@ -1,0 +1,301 @@
+// The whole worker against the local Supabase. Makes a throwaway person and deletes them.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { after, before, beforeEach, test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import type { ActivityKind } from "../../src/lib/activities.ts";
+import { ffmpeg, joined, noise, place, pluck, silence, tone, wav } from "./sounds.ts";
+
+assert.match(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", /^http:\/\/(127\.0\.0\.1|localhost):/, "only ever run this against a local database");
+
+// Watches what the worker asks Supabase for, so a change can land at an exact moment.
+const real = globalThis.fetch;
+let downloads = 0;
+let afterSaving: (() => Promise<unknown>) | null = null;
+let onDownload: (() => Promise<unknown>) | null = null;
+globalThis.fetch = async (input, init) => {
+  const url = String(input instanceof Request ? input.url : input);
+  const method = init?.method ?? "GET";
+  const response = await real(input, init);
+  if (method === "GET" && url.includes("/storage/v1/object/")) {
+    downloads++;
+    const then = onDownload;
+    onDownload = null;
+    await then?.();
+  }
+  if (method === "POST" && url.includes("/rest/v1/measurements")) {
+    const then = afterSaving;
+    afterSaving = null;
+    await then?.();
+  }
+  return response;
+};
+
+const { db, must } = await import("../../worker/store.ts");
+const { step } = await import("../../worker/queue.ts");
+const { isPlainPath, serve } = await import("../../worker/server.ts");
+
+const SCALE = [60, 62, 64, 65, 67, 69, 71, 72];
+const tune = (notes: number[], gap = 0.5) => wav(place(notes.length * gap + 1, notes.map((midi, i) => ({ at: 0.2 + i * gap, sound: pluck(midi, gap * 0.9) }))));
+const song = wav(joined(...SCALE.flatMap((midi) => [tone(midi, 0.7), silence(0.05)])));
+const piano = tune([...SCALE, ...SCALE]);
+
+let user = "";
+const paths: string[] = [];
+const leftovers = () => readdirSync(tmpdir()).filter((name) => name.startsWith("lilt-worker-"));
+
+before(async () => {
+  const waiting = must(await db.from("analysis_runs").select("id").in("status", ["queued", "running"]));
+  assert.equal(waiting!.length, 0, "someone else's recordings are waiting to be measured, so this would get in their way");
+  const { data, error } = await db.auth.admin.createUser({ email: `worker-${crypto.randomUUID()}@example.com`, email_confirm: true });
+  assert.ifError(error);
+  user = data.user!.id;
+  must(await db.from("users").insert({ id: user }));
+});
+after(async () => {
+  if (paths.length) await db.storage.from("clips").remove(paths);
+  if (user) assert.ifError((await db.auth.admin.deleteUser(user)).error);
+  assert.deepEqual(leftovers(), []);
+});
+beforeEach(async () => {
+  downloads = 0;
+  await drain();
+});
+
+async function drain() {
+  while (await step(1));
+}
+
+type Part = { kind: ActivityKind; target?: string; start?: number; end?: number; language?: string };
+
+/** One saved turn with one recording, made the way the app makes it, which also queues it. */
+async function record(file: string, parts: Part[], { transcript = "", video = false, peaks = [] as number[] } = {}) {
+  const [turn, media] = [crypto.randomUUID(), crypto.randomUUID()];
+  const [ending, type] = video ? ["mp4", "video/mp4"] : ["wav", "audio/wav"];
+  const path = `${user}/${media}.${ending}`;
+  paths.push(path);
+  must(await db.storage.from("clips").upload(path, readFileSync(file), { contentType: type }));
+  must(await db.from("media_assets").insert({ id: media, user_id: user, kind: video ? "video" : "audio", path, type, seconds: 6, peaks, status: "ready" }));
+  must(await db.from("turn_claims").insert({ turn_id: turn, user_id: user, day: "2026-01-01", network: "test" }));
+  const saved = must(
+    await db.rpc("save_turn", {
+      p: {
+        turn: { id: turn, conversation_id: crypto.randomUUID(), user_id: user, local_day: "2026-01-01", local_hour: 9, seconds: 6, request_text: "", transcript, reply: "ok", delivery: "even", crisis: false },
+        media: [media],
+        activities: parts.map(({ kind, target, start, end, language }) => ({ media_id: media, kind, title: "t", language: language ?? null, start_ms: start ?? null, end_ms: end ?? null, project: null, target: target ?? null })),
+        observations: [], topics: [], memories: [], goals: [], research: [],
+      },
+    }),
+  );
+  assert.equal(saved, true);
+  return { turn, media, path };
+}
+
+const runOf = async (media: string) => must(await db.from("analysis_runs").select("*").eq("media_id", media).maybeSingle());
+const numbers = async (media: string) => must(await db.from("measurements").select("*").eq("media_id", media).order("metric"))!;
+const valueOf = async (media: string, metric: string) => (await numbers(media)).find((row) => row.metric === metric);
+const again = async (media: string) => {
+  const id = (await runOf(media))!.id;
+  must(await db.from("analysis_runs").update({ status: "queued" }).eq("id", id));
+  must(await db.rpc("queue_run", { p_run: id }));
+};
+const isEmpty = async () => assert.equal(await step(1), false, "the queue should be empty");
+
+test("measures a recording, and doing it twice changes nothing", async () => {
+  const { media } = await record(song, [{ kind: "singing" }]);
+  assert.equal(await step(), true);
+  await isEmpty();
+  const run = (await runOf(media))!;
+  assert.deepEqual([run.status, run.attempts, run.version, run.problem], ["done", 1, "1", null]);
+  assert.equal(run.artifacts.notes.length, 8);
+  assert.equal(run.artifacts.peaks.length, 60);
+  const { peaks } = must(await db.from("media_assets").select("peaks").eq("id", media).single())!;
+  assert.deepEqual(peaks, run.artifacts.peaks);
+  const strip = (rows: Record<string, unknown>[]) => rows.map(({ metric, value, quality, reference_id }) => ({ metric, value, quality, reference_id }));
+  const first = strip(await numbers(media));
+  assert.equal(first.find((row) => row.metric === "highest_note")!.value, 72);
+  await again(media);
+  await drain();
+  assert.deepEqual(strip(await numbers(media)), first);
+});
+
+test("keeps peaks it was given, and drops numbers that no longer apply", async () => {
+  const { media } = await record(song, [{ kind: "singing" }], { peaks: [0.5, 1] });
+  await step();
+  assert.deepEqual(must(await db.from("media_assets").select("peaks").eq("id", media).single())!.peaks, [0.5, 1]);
+  must(await db.from("activities").update({ kind: "cooking" }).eq("media_id", media));
+  await again(media);
+  await step();
+  assert.deepEqual((await numbers(media)).map((row) => row.metric), ["activity_seconds"]);
+});
+
+test("a turn deleted before its job runs, and one deleted halfway", async () => {
+  const early = await record(song, [{ kind: "singing" }]);
+  must(await db.from("turns").delete().eq("id", early.turn));
+  assert.equal(await step(), true);
+  assert.equal(downloads, 0);
+  const late = await record(song, [{ kind: "singing" }]);
+  onDownload = async () => must(await db.from("turns").delete().eq("id", late.turn));
+  assert.equal(await step(), true);
+  assert.equal(downloads, 1);
+  await isEmpty();
+  for (const { media } of [early, late]) {
+    assert.equal(await runOf(media), null);
+    assert.deepEqual(await numbers(media), []);
+  }
+});
+
+test("insights switched off before and during", async () => {
+  const setting = async (on: boolean) => must(await db.from("users").update({ insights_enabled: on }).eq("id", user));
+  const before = await record(song, [{ kind: "singing" }]);
+  await setting(false);
+  await step();
+  assert.equal(downloads, 0);
+  await setting(true);
+  const during = await record(song, [{ kind: "singing" }]);
+  onDownload = () => setting(false);
+  await step();
+  await setting(true);
+  await isEmpty();
+  for (const { media } of [before, during]) {
+    assert.deepEqual(await numbers(media), []);
+    assert.deepEqual([(await runOf(media))!.status, (await runOf(media))!.artifacts], ["failed", {}]);
+  }
+});
+
+test("a bad file fails at once and the next one still works", async () => {
+  const bad = await record(wav(new Float32Array(0)), [{ kind: "singing" }]);
+  const good = await record(song, [{ kind: "singing" }]);
+  await drain();
+  const run = (await runOf(bad.media))!;
+  assert.deepEqual([run.status, run.attempts, run.problem], ["failed", 1, "unreadable"]);
+  assert.equal((await runOf(good.media))!.status, "done");
+});
+
+test("a passing problem is tried three times, then given up", async () => {
+  const { media, path } = await record(song, [{ kind: "singing" }]);
+  must(await db.storage.from("clips").remove([path]));
+  for (let read = 1; read <= 3; read++) {
+    assert.equal(await step(1), true);
+    const run = (await runOf(media))!;
+    assert.deepEqual([run.attempts, run.status], [read, read < 3 ? "running" : "failed"]);
+    await wait(1200);
+  }
+  await isEmpty();
+  assert.deepEqual(await numbers(media), []);
+});
+
+test("videos with sound and without", async () => {
+  const picture = ["-f", "lavfi", "-i", "color=c=black:s=64x64:r=10:d=6"];
+  const loud = await record(ffmpeg("mp4", ...picture, "-i", song, "-c:a", "aac", "-shortest"), [{ kind: "singing" }], { video: true });
+  const mute = await record(ffmpeg("mp4", ...picture), [{ kind: "physical_activity" }], { video: true });
+  await drain();
+  assert.equal((await valueOf(loud.media, "note_count"))!.value, 8);
+  assert.deepEqual((await numbers(mute.media)).map((row) => [row.metric, row.value]), [["activity_seconds", 6]]);
+});
+
+const point = async (target: string, media: string) =>
+  must(await db.from("practice_targets").update({ reference_media_id: media }).eq("user_id", user).eq("name", target));
+
+test("reference numbers carry the reference recording's media id, and follow a change of reference", async () => {
+  const part: Part = { kind: "instrument_practice", target: "Scale" };
+  const right = await record(piano, [part]);
+  const other = await record(tune([...SCALE, ...SCALE].map((midi, i) => (i % 4 === 3 ? midi + 1 : midi))), [part]);
+  const mine = await record(piano, [part]);
+  await drain();
+  assert.equal(await valueOf(mine.media, "note_accuracy"), undefined);
+
+  await point("Scale", right.media);
+  await again(mine.media);
+  await step();
+  const matched = (await numbers(mine.media)).filter((row) => row.reference_id !== null);
+  assert.deepEqual(matched.map((row) => [row.metric, row.reference_id]), [["note_accuracy", right.media], ["timing_deviation", right.media]]);
+  assert.equal(matched[0].value, 100);
+
+  // Another reference is chosen while it runs. No second job is queued for that.
+  await again(mine.media);
+  downloads = 0;
+  onDownload = () => point("Scale", other.media);
+  await step();
+  await isEmpty();
+  assert.equal(downloads, 2);
+  const now = (await valueOf(mine.media, "note_accuracy"))!;
+  assert.deepEqual([now.value, now.reference_id], [75, other.media]);
+
+  // A recording is never compared with itself.
+  await again(other.media);
+  await step();
+  assert.equal(await valueOf(other.media, "note_accuracy"), undefined);
+});
+
+test("an activity corrected while it runs is measured again, whenever the correction lands", async () => {
+  const correct = (media: string, values: object) => async () => must(await db.from("activities").update(values).eq("media_id", media));
+  const during = await record(song, [{ kind: "singing" }]);
+  onDownload = correct(during.media, { kind: "cooking" });
+  await step();
+  assert.equal(downloads, 2);
+  const saving = await record(song, [{ kind: "singing" }]);
+  downloads = 0;
+  afterSaving = correct(saving.media, { start_ms: 0, end_ms: 2200 });
+  await step();
+  await isEmpty();
+  assert.equal(downloads, 2);
+  assert.deepEqual((await numbers(during.media)).map((row) => row.metric), ["activity_seconds"]);
+  assert.deepEqual([(await valueOf(saving.media, "activity_seconds"))!.value, (await valueOf(saving.media, "highest_note"))!.value], [2.2, 64]);
+  for (const { media } of [during, saving]) assert.equal((await runOf(media))!.status, "done");
+});
+
+test("asking for a number out loud", async () => {
+  const { path, media } = await record(song, [{ kind: "singing" }]);
+  await drain();
+  const broken = await record(wav(new Float32Array(0)), []);
+  await drain();
+  const server = await serve("right", 0, "127.0.0.1");
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const ask = (body: unknown, secret = "right") => real(`${url}/measure`, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: typeof body === "string" ? body : JSON.stringify(body) });
+  const good = { path, type: "audio/wav", kind: "audio", transcript: "", segments: [{ kind: "singing", startMs: 0, endMs: 6000 }] };
+  try {
+    assert.deepEqual([(await real(`${url}/health`)).status, (await real(`${url}/other`)).status], [200, 404]);
+    const answer = await ask(good);
+    const { measurements } = await answer.json();
+    assert.equal(answer.status, 200);
+    assert.equal(measurements.find((item: { metric: string }) => item.metric === "highest_note").value, 72);
+    assert.deepEqual(Object.keys(measurements[0]).sort(), ["endMs", "label", "method", "metric", "quality", "startMs", "unit", "value"]);
+    for (const secret of ["wrong", "", "right "]) assert.equal((await ask(good, secret)).status, secret === "right " ? 200 : 401);
+    for (const bad of ["{", "null", { ...good, segments: [{ kind: "nope", startMs: 0, endMs: 1 }] }, { ...good, kind: "image" }, "x".repeat(300_000)]) assert.equal((await ask(bad)).status, 400);
+    assert.equal((await ask({ ...good, path: broken.path })).status, 422);
+    assert.equal((await ask({ ...good, path: `${user}/missing.wav` })).status, 500);
+    for (const bad of ["../x", "/x", "a//b", "a/../b.wav", "a/./b", "http://a/b", "a/b.wav?x=1", "a/%2e%2e/b", "a\\b", "a/b.wav\n", "", 5]) {
+      assert.equal(isPlainPath(bad), false, String(bad));
+      assert.equal((await ask({ ...good, path: bad })).status, 400);
+    }
+    assert.ok((await numbers(media)).length > 0);
+  } finally {
+    server.close();
+  }
+});
+
+test("starts, answers, works through the queue, stops when told, and logs nothing private", async () => {
+  const free = createServer().listen(0, "127.0.0.1");
+  await new Promise((resolve) => free.once("listening", resolve));
+  const port = (free.address() as { port: number }).port;
+  await new Promise((resolve) => free.close(resolve));
+  const { media, turn } = await record(wav(joined(noise(1, 0.1), silence(4))), [{ kind: "speaking_practice" }], { transcript: "xylophone secret" });
+  const child = spawn(process.execPath, ["worker/main.ts"], { env: { ...process.env, WORKER_SECRET: "s3cret-value", WORKER_PORT: String(port), WORKER_HOST: "127.0.0.1" } });
+  let log = "";
+  child.stdout.on("data", (chunk) => (log += chunk));
+  child.stderr.on("data", (chunk) => (log += chunk));
+  const ended = new Promise((resolve) => child.once("exit", (code, signal) => resolve([code, signal])));
+  try {
+    for (let i = 0; i < 100 && (await runOf(media))!.status !== "done"; i++) await wait(100);
+    assert.equal((await runOf(media))!.status, "done");
+    assert.equal((await real(`http://127.0.0.1:${port}/health`)).status, 200);
+  } finally {
+    child.kill("SIGTERM");
+  }
+  assert.deepEqual(await ended, [0, null]);
+  for (const secret of ["xylophone", "s3cret-value", user, turn, process.env.SUPABASE_SECRET_KEY!]) assert.ok(!log.includes(secret));
+});

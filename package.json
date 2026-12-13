@@ -7,11 +7,16 @@
     "start": "next start",
     "test": "node --test 'src/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
-    "db": "supabase start"
+    "db": "supabase start",
+    "stand-in": "node scripts/stand-in.mjs",
+    "worker": "node --env-file-if-exists=.env.development.local worker/main.ts",
+    "test:worker": "node --env-file-if-exists=.env.development.local --test --test-concurrency=1 'tests/worker/*.test.ts'"
   },
   "dependencies": {
     "@spotify/basic-pitch": "^1.0.1",
     "@supabase/supabase-js": "^2.120.0",
+    "@tensorflow/tfjs": "3.21.0",
+    "@tensorflow/tfjs-backend-wasm": "3.21.0",
     "avr-vad": "^1.0.10",
     "next": "^15.5.7",
     "onnxruntime-node": "^1.31.1",

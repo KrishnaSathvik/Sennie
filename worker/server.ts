@@ -1,0 +1,69 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import { isActivityKind } from "../src/lib/activities.ts";
+import { analyze, type Segment } from "./analyze.ts";
+import { Unmeasurable } from "./audio.ts";
+import { withRecording } from "./store.ts";
+
+const MOST_BYTES = 256 * 1024;
+const MOST_SEGMENTS = 20;
+
+const hash = (text: string) => createHash("sha256").update(text).digest();
+
+/** Only folders and a file name in the bucket: nothing that climbs out, no address, no query. */
+export const isPlainPath = (path: unknown): path is string =>
+  typeof path === "string" && path.length <= 300 && /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*(?:\.[A-Za-z0-9]+)?$/.test(path);
+
+const isTime = (value: unknown) => value === null || (Number.isInteger(value) && (value as number) >= 0);
+
+type Body = { path: string; transcript: string; segments: Segment[] };
+
+function check(body: unknown): Body | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { path, kind, transcript, segments } = body as Record<string, unknown>;
+  if (!isPlainPath(path) || (kind !== "audio" && kind !== "video") || typeof transcript !== "string") return null;
+  if (!Array.isArray(segments) || segments.length > MOST_SEGMENTS) return null;
+  if (!segments.every((item) => item && isActivityKind(item.kind) && isTime(item.startMs) && isTime(item.endMs))) return null;
+  return { path, transcript, segments: segments.map(({ kind, startMs, endMs }) => ({ kind, startMs, endMs })) };
+}
+
+async function read(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    bytes += chunk.length;
+    if (bytes > MOST_BYTES) return null;
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString());
+  } catch {
+    return null;
+  }
+}
+
+async function answer(request: IncomingMessage, secret: Buffer): Promise<[number, object]> {
+  const route = `${request.method} ${request.url}`;
+  if (route === "GET /health") return [200, { ok: true }];
+  if (route !== "POST /measure") return [404, { error: "not-found" }];
+  if (!timingSafeEqual(hash(request.headers.authorization ?? ""), secret)) return [401, { error: "signed-out" }];
+  const body = check(await read(request));
+  if (!body) return [400, { error: "bad-request" }];
+  try {
+    const { measurements } = await withRecording(body.path, (file) => analyze(file, body.segments, body.transcript, null));
+    return [200, { measurements: measurements.flat() }];
+  } catch (error) {
+    if (error instanceof Unmeasurable) return [422, { error: error.message }];
+    console.error("measure", error instanceof Error ? error.message : "unknown error");
+    return [500, { error: "failed" }];
+  }
+}
+
+export function serve(secret: string, port: number, host: string): Promise<Server> {
+  const expected = hash(`Bearer ${secret}`);
+  const server = createServer(async (request, response) => {
+    const [status, body] = await answer(request, expected).catch((): [number, object] => [400, { error: "bad-request" }]);
+    response.writeHead(status, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(body));
+  });
+  return new Promise((resolve, reject) => server.once("error", reject).listen(port, host, () => resolve(server)));
+}
