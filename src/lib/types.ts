@@ -1,46 +1,155 @@
+import type { ActivityKind } from "./activities.ts";
+
 export type VoiceId = "calm" | "playful" | "neutral";
+export type MediaKind = "audio" | "video" | "image";
+
+export type Media = {
+  id: string;
+  kind: MediaKind;
+  type: string;
+  seconds: number;
+  /** Loudness 0 to 1, at most 60 steps. Empty for images and for files whose sound is not measured yet. */
+  peaks: number[];
+};
+
+export type Observation = { text: string; mediaId: string | null; startMs: number | null; endMs: number | null; uncertainty: string | null };
+export type Source = { id: string; url: string; title: string; publisher: string; excerpt: string | null; saved: boolean };
+
+export type Activity = {
+  id: string;
+  kind: ActivityKind;
+  title: string;
+  mediaId: string | null;
+  startMs: number | null;
+  endMs: number | null;
+  project: string | null;
+  /** The piece, song or exercise. Only the same one is ever compared. */
+  target: string | null;
+  excluded: boolean;
+};
 
 export type Turn = {
   id: string;
   conversationId: string;
   createdAt: string;
+  /** What they typed. */
+  request: string;
+  /** What they said out loud. */
   transcript: string;
   reply: string;
   crisis: boolean;
+  media: Media[];
+  heard: Observation[];
+  activities: Activity[];
+  sources: Source[];
+  helpful: boolean | null;
 };
 
 export type ConversationSummary = { id: string; title: string; createdAt: string };
 
-/** One line of the /api/turn response body. */
+export type TurnRequest = {
+  id: string;
+  conversation: string;
+  text: string;
+  media: string[];
+  zone: string;
+  /** Nothing is kept: no history, memory or patterns, and the recording is deleted after the reply. */
+  private: boolean;
+  /** Only for private talks, which the server cannot look up. */
+  earlier?: { you: string; lilt: string }[];
+};
+
+/** One line of the POST /api/turns response body (newline-delimited JSON). */
 export type TurnEvent =
-  | { type: "heard" }
-  | { type: "voice"; audio: string }
+  | { type: "stage"; stage: "understanding" | "researching" | "measuring" }
+  /** What Lilt noticed, before it replies. */
+  | { type: "heard"; notes: string[] }
+  /** One spoken piece (base64 MP3) and its words, for captions. */
+  | { type: "voice"; audio: string; text: string }
   | { type: "voice-end" }
+  /** Last line on success. In a private talk the turn is real but was not stored. */
   | { type: "saved"; turn: Turn }
+  | { type: "cancelled" }
   | { type: "error"; code: "failed" };
 
-/** Something that can be tapped to hear the real clip. turnId is null in the sample. */
-export type Moment = { turnId: string | null; startAt: number };
+// Measurements ---------------------------------------------------------------
 
-export type TopicBar = Moment & { name: string; amount: number };
+export type Quality = "valid" | "estimated" | "unreliable";
 
-export type RangePatterns = {
-  headline: string;
-  talks: number;
-  seconds: number;
-  lightestDay: string | null;
-  lifts: TopicBar[];
-  weighs: TopicBar[];
-  times: { name: string; amount: number }[];
-  timesNote: string | null;
-  returning: { name: string; count: number }[];
-  mismatches: (Moment & { quote: string; when: string; note: string })[];
+export type Measurement = {
+  metric: string;
+  label: string;
+  value: number;
+  unit: string;
+  startMs: number | null;
+  endMs: number | null;
+  method: string;
+  quality: Quality;
 };
 
-export type Patterns = {
+/** Stored as one document per recording in analysis_runs.artifacts. Anything not measured is left out. */
+export type Artifacts = {
+  peaks?: number[];
+  /** Where someone is speaking, in ms: [start, end]. */
+  speech?: [number, number][];
+  /** One voice's pitch as MIDI note numbers (69 = A4), null where there is none. */
+  pitch?: { stepMs: number; midi: (number | null)[] };
+  notes?: { startMs: number; endMs: number; midi: number; level: number }[];
+};
+
+export type RecordingView = {
+  turn: Turn;
+  /** null when there is nothing to measure, for example an image or with insights off. */
+  analysis: "queued" | "running" | "done" | "failed" | null;
+  artifacts: Record<string, Artifacts>;
+  measurements: { activityId: string; items: Measurement[] }[];
+  moments: Moment[];
+  /** Other recordings of the same piece, exercise or project, oldest first. */
+  comparable: { turnId: string; at: string; title: string }[];
+};
+
+export type Moment = { id: string; turnId: string; mediaId: string; startMs: number; endMs: number | null; note: string; createdAt: string };
+
+export type Comparison = {
+  basis: string;
+  first: { turnId: string; at: string };
+  latest: { turnId: string; at: string };
+  rows: { metric: string; label: string; unit: string; first: number; latest: number }[];
+};
+
+// Patterns -------------------------------------------------------------------
+
+export type Period = "week" | "month" | "year";
+
+/** The page can only draw these. Nothing a model writes can add another. */
+export type Widget =
+  | { type: "stats"; items: { label: string; value: string }[] }
+  | { type: "trend"; label: string; unit: string; basis: string; points: { turnId: string; at: string; value: number; quality: Quality }[] }
+  | { type: "compare"; comparison: Comparison }
+  | { type: "sessions"; items: { turnId: string; title: string; at: string; seconds: number }[] }
+  | { type: "topics"; items: { name: string; count: number }[] }
+  | { type: "moments"; items: Moment[] }
+  | { type: "sources"; items: Source[] }
+  | { type: "projects"; items: { id: string; name: string; sessions: number; seconds: number; turnIds: string[] }[] }
+  | { type: "goals"; items: Goal[] };
+
+export type PatternSection = { kind: ActivityKind; title: string; summary: string; seconds: number; sessions: number; widgets: Widget[] };
+
+export type PatternsView = {
+  period: Period;
+  starts: string;
+  ends: string;
+  /** True when nothing has been shared yet. The page then shows a clearly marked example. */
   sample: boolean;
-  days: { date: string; label: string; name: string; height: number | null; best: boolean }[];
-  bestDay: string | null;
-  month: { name: string; lead: number; days: { date: string; number: number; level: number | null }[] };
-  ranges: { week: RangePatterns; month: RangePatterns };
+  headline: string;
+  reflection: { text: string; turnIds: string[] } | null;
+  overview: { conversations: number; recordings: number; seconds: number; activeDays: number; days: { date: string; seconds: number; talks: number }[] };
+  sections: PatternSection[];
 };
+
+// Kept in mind ----------------------------------------------------------------
+
+export type MemoryKind = "person" | "ongoing_activity" | "preference" | "plan" | "fact";
+export type Memory = { id: string; kind: MemoryKind; content: string; enabled: boolean; createdAt: string; turnId: string | null };
+export type Goal = { id: string; content: string; kind: ActivityKind | null; status: "suggested" | "active" | "done"; createdAt: string };
+export type Me = { voice: VoiceId; memoryEnabled: boolean; insightsEnabled: boolean };
