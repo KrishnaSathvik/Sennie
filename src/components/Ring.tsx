@@ -34,8 +34,20 @@ function target(mode: RingMode, w: number, h: number) {
     case "problem": return at(w / 2, h * 0.38, size * 0.85, 1, 0, 0, 0);
     case "chat": return at(w / 2, h - 64, 46, 4, 0, 0, 0); // At rest in a chat, the lines settle around the mic.
     case "landing": return at(w / 2, h / 2, Math.min(w, h) * 0.36, 4.6, 0, 0.28, 0.28);
-    default: return at(w / 2, h * (h < 560 ? 0.52 : 0.5), size, 4.6, 0, 0.28, 0.28);
+    default: return at(w / 2, h * 0.5, size, 4.6, 0, 0.28, 0.28);
   }
+}
+
+/** Keeps the resting ring clear of the words above it and the hint below it, smaller if it has to be. */
+function between(ring: ReturnType<typeof target>, area: HTMLElement, h: number) {
+  const words = area.querySelector<HTMLElement>(".opener");
+  if (!words) return ring;
+  const hint = area.querySelector<HTMLElement>(".hint");
+  const gap = Math.max(20, Math.min(48, h * 0.06));
+  const top = words.offsetTop + words.offsetHeight + gap;
+  const bottom = (hint?.offsetHeight ? hint.offsetTop : h - 128) - gap;
+  const r = Math.max(0, Math.min(ring.r, (bottom - top) / 2.12)); // The wobble reaches 6% past the radius.
+  return { ...ring, r, y: Math.max(top + r * 1.06, Math.min(bottom - r * 1.06, ring.y)) };
 }
 
 /** Two voices share the circle: orange is the person, blue is Lilt. Loudness enters at the top and travels down both sides. */
@@ -115,7 +127,8 @@ export function Ring({ mode, level }: { mode: RingMode; level?: React.RefObject<
         }
       }
 
-      const goal = target(state, w, h);
+      const rest = target(state, w, h);
+      const goal = state === "idle" ? between(rest, element.parentElement!, h) : rest;
       const share = ring && !still ? 1 - Math.exp(-step * 6.5) : 1;
       const from = ring ?? goal;
       ring = { ...goal };
