@@ -147,8 +147,10 @@ def flow(p):
     expect(page.get_by_label("Type to Lilt")).to_have_value("slow one", timeout=10_000)
     button("Stop typing").click(); page.reload(); quiet(6); step("cancel gives the words back and saves nothing")
 
+    page.evaluate("localStorage.removeItem('lilt-save-offered')")  # Nothing may cover the help numbers, not even this.
     button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("crisis"); page.keyboard.press("Enter"); quiet(7)
-    expect(page.get_by_role("link", name="Call 988")).to_be_visible(); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
+    expect(page.get_by_role("link", name="Call 988")).to_be_visible(); page.wait_for_timeout(1500)
+    expect(page.get_by_role("heading", name="Keep this talk")).to_have_count(0); page.evaluate("localStorage.setItem('lilt-save-offered', 'yes')"); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
 
     context.set_offline(True); button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("sent without a connection"); page.keyboard.press("Enter")
     expect(page.get_by_text("No connection")).to_be_visible(); context.set_offline(False); quiet(8); step("waits for the connection, then sends itself")

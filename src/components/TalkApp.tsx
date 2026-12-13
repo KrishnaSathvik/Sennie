@@ -124,8 +124,8 @@ export function TalkApp() {
     read<Me>("me").then((me) => me && setVoice(me.voice)).catch(() => {});
   }, []);
 
-  // Offered once, after the first talk, when Lilt has finished speaking.
-  const quiet = state === "idle" && turns.length > 0;
+  // Offered once, after the first talk, when Lilt has finished speaking. Never over the help numbers.
+  const quiet = state === "idle" && turns.length > 0 && !turns.some((turn) => turn.crisis);
   useEffect(() => {
     if (!quiet || opened === null || localStorage.getItem(SAVE_OFFERED)) return;
     auth()

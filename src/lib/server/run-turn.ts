@@ -72,7 +72,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       if (job.isPrivate) return (kept = true), privateTurn(job, answer, found);
       if (!must(await db().rpc("save_turn", { p: payload(job, answer, found) }))) return null;
       kept = true;
-      if (answer.opener) must(await db().from("turns").update({ opener: answer.opener.slice(0, 160) }).eq("id", job.id).select("id"));
+      if (answer.opener && !answer.crisis) must(await db().from("turns").update({ opener: answer.opener.slice(0, 160) }).eq("id", job.id).select("id"));
       return (await findTurn(job.id, job.userId))!.turn;
     };
     const [turn] = await Promise.all([save(), voice.finished().then(() => send({ type: "voice-end" }))]);
@@ -150,6 +150,8 @@ function payload(job: Job, answer: Answer, found: Awaited<ReturnType<typeof rese
     const description = text(item.note, 240);
     return description ? [{ media_id: media?.id ?? null, description, ...span(media, item.start, item.end), uncertainty: text(item.uncertainty, 160) }] : [];
   });
+  // A talk about being in danger is kept, but never named, remembered or counted as a topic.
+  if (answer.crisis) answer = { ...answer, activities: [], topics: [], memories: [], goals: [] };
   const activities = answer.activities.slice(0, 8).map((item) => {
     const media = pick(job, item.attachment);
     const at = span(media, item.start, item.end);
@@ -181,7 +183,7 @@ function payload(job: Job, answer: Answer, found: Awaited<ReturnType<typeof rese
     },
     media: job.media.map((item) => item.id),
     observations,
-    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: "other", title: "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null }],
+    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: answer.crisis ? "personal_conversation" : "other", title: answer.crisis ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
     memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ ...item, content: item.content.trim().slice(0, 300) }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),

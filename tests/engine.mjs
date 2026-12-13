@@ -160,6 +160,15 @@ test("crisis is flagged and never searched", async () => {
   assert.equal(result.turn.crisis, true);
   assert.equal(result.turn.sources.length, 0);
   assert.equal(await a.json("opener"), null);
+  assert.deepEqual(result.turn.activities.map((item) => [item.kind, item.title]), [["personal_conversation", "A talk"]]);
+  assert.equal(sql(`select count(*) from turn_topics where turn_id='${result.turn.id}'`), "0");
+});
+test("a later message knows what was noticed before", async () => {
+  const conversation = crypto.randomUUID();
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  await turn(a, { text: "piano", media: [media.id], conversation });
+  await turn(a, { text: "what did you notice?", conversation });
+  assert.match((await astraCalls()).at(-1).text, /you noticed: /);
 });
 test("search and paging in earlier talks", async () => {
   assert.ok((await a.json("conversations?q=clair")).length >= 1);

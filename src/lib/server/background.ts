@@ -61,11 +61,15 @@ async function recent(userId: string, conversationId: string): Promise<Backgroun
   const rows = must(
     await db()
       .from("turns")
-      .select("request_text, transcript, reply")
+      .select("request_text, transcript, reply, observations(description)")
       .eq("user_id", userId)
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(6),
   );
-  return rows.reverse().map((row) => ({ you: `${row.request_text} ${row.transcript}`.trim() || "(shared something)", lilt: row.reply }));
+  // What it noticed goes along, so "how did I sound?" can be answered a message later.
+  return rows.reverse().map((row) => {
+    const noticed = row.observations.map((item) => item.description).join("; ");
+    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: row.reply };
+  });
 }
