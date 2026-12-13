@@ -263,7 +263,7 @@ test("asking for a number out loud", async () => {
     const { measurements } = await answer.json();
     assert.equal(answer.status, 200);
     assert.equal(measurements.find((item: { metric: string }) => item.metric === "highest_note").value, 72);
-    assert.deepEqual(Object.keys(measurements[0]).sort(), ["endMs", "label", "method", "metric", "quality", "startMs", "unit", "value"]);
+    assert.deepEqual(Object.keys(measurements[0]).sort(), ["endMs", "label", "method", "metric", "quality", "segment", "startMs", "unit", "value"]);
     for (const secret of ["wrong", "", "right "]) assert.equal((await ask(good, secret)).status, secret === "right " ? 200 : 401);
     for (const bad of ["{", "null", { ...good, segments: [{ kind: "nope", startMs: 0, endMs: 1 }] }, { ...good, kind: "image" }, "x".repeat(300_000)]) assert.equal((await ask(bad)).status, 400);
     assert.equal((await ask({ ...good, path: broken.path })).status, 422);
