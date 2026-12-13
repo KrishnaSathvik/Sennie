@@ -1,0 +1,7 @@
+node_modules
+.next
+.git
+.env*
+*.mp4
+design
+docs
