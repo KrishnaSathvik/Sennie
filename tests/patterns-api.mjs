@@ -61,6 +61,9 @@ const test = (name, work) => tests.push([name, work]);
 let a, b;
 const s = {};
 
+// The worker would take the jobs these tests look for.
+if (await fetch("http://127.0.0.1:4020/health").then(() => true, () => false)) throw new Error("Stop the worker (npm run worker) first.");
+
 test("someone new sees the marked example for every period", async () => {
   for (const period of ["week", "month", "year"]) {
     const { status: code, body } = await a.call(`patterns?period=${period}&zone=UTC`);
@@ -78,7 +81,7 @@ test("numbers are right and only what was done is there", async () => {
   seed(a, ago(1), { conversation: talk, seconds: 60, measured: { speaking_pace: 200 }, topics: ["work"] });
   s.first = seed(a, ago(3), { kind: "instrument_practice", target: "Clair de Lune", seconds: 120, measured: { tempo: 60 } });
   s.second = seed(a, ago(1), { kind: "instrument_practice", target: "Clair de Lune", seconds: 180, measured: { tempo: 66 } });
-  s.bad = seed(a, today, { kind: "instrument_practice", target: "Clair de Lune", seconds: 60, measured: { tempo: 999 }, quality: "unreliable" });
+  s.bad = seed(a, today, { kind: "instrument_practice", target: "Clair de Lune", seconds: 60, measured: { tempo: 987654321 }, quality: "unreliable" });
   seed(a, today, { kind: "singing", seconds: 500, excluded: true });
   s.paint = seed(a, today, { kind: "creative_project", project: "Harbor", media: "image", seconds: 0, run: null });
 
@@ -94,7 +97,7 @@ test("numbers are right and only what was done is there", async () => {
   assert.equal(stat(music, "Days practiced"), "3");
   assert.deepEqual(widget(music, "compare").comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 60, latest: 66 }]);
   assert.equal(widget(section(body, "creative_project"), "projects").items[0].name, "Harbor");
-  assert.ok(!JSON.stringify(body).includes("999"));
+  assert.ok(!JSON.stringify(body).includes("987654321"));
   assert.equal(body.headline, "You practiced on 3 days in the last 7 days, most often Clair de Lune.");
   assert.equal(body.reflection, null);
 });

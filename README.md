@@ -24,10 +24,14 @@ Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 npm test
 npm run typecheck
 node --env-file=.env.development.local tests/engine.mjs
-node --env-file=.env.development.local tests/patterns-api.mjs
+node --env-file=.env.development.local tests/measure.mjs
+node --env-file=.env.development.local tests/patterns-api.mjs   # worker stopped
+npm run test:worker                                             # worker stopped
+python3 tests/ui/run.py /tmp/lilt-pictures
+python3 tests/ui/account.py
 ```
 
-The last two need everything above running. They make guests, then delete them.
+Everything after `typecheck` needs the app and the stand-in running. They make guests, then delete them. `tests/ui/demo.py` fills a guest with sample history and takes the pictures in `design/screens`.
 
 ## Where things are
 
