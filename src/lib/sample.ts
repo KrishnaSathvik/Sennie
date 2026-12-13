@@ -1,72 +1,94 @@
-import { addDays, formatDay } from "./dates.ts";
-import { monthGrid } from "./patterns.ts";
-import type { Patterns, RangePatterns } from "./types.ts";
+import type { ActivityKind } from "./activities.ts";
+import { addDays } from "./dates.ts";
+import { METRICS } from "./metrics.ts";
+import { buildPatterns, periodDays, type HistoryActivity, type HistoryTurn } from "./patterns.ts";
+import type { MediaKind, PatternsView, Period } from "./types.ts";
 
-// Shown, clearly marked, until someone has talked enough for their own patterns to be true.
-// 0 is lightest, 4 is heaviest. A missing day had no talk.
-const levels: Record<number, number> = {
-  2: 1, 4: 3, 5: 2, 6: 1, 8: 0, 9: 2, 10: 3, 11: 0, 12: 1, 15: 4, 16: 3, 17: 2, 18: 1, 20: 2, 21: 0, 24: 1, 27: 3, 28: 2,
-};
-const weekHeights = [34, 40, 36, 52, 46, 96, 70];
-
-const shared: Pick<RangePatterns, "lifts" | "weighs" | "times" | "timesNote" | "returning" | "mismatches"> = {
-  lifts: [
-    { name: "Your sister", amount: 92, turnId: null, startAt: 0 },
-    { name: "The Colorado trip", amount: 74, turnId: null, startAt: 0 },
-    { name: "Cooking on Sundays", amount: 61, turnId: null, startAt: 0 },
-  ],
-  weighs: [
-    { name: "Work deadlines", amount: 84, turnId: null, startAt: 0 },
-    { name: "The move", amount: 58, turnId: null, startAt: 0 },
-    { name: "Sunday nights", amount: 36, turnId: null, startAt: 0 },
-  ],
-  times: [
-    { name: "Mornings", amount: 86 },
-    { name: "Afternoons", amount: 48 },
-    { name: "Nights", amount: 34 },
-  ],
-  timesNote: "Mornings, so far.",
-  returning: [
-    { name: "The job decision", count: 6 },
-    { name: "The move", count: 4 },
-    { name: "Your sister", count: 3 },
-    { name: "Sleep", count: 2 },
-  ],
-  mismatches: [
-    { turnId: null, startAt: 0, quote: "It's fine, I'm over it.", when: "Tuesday night", note: "Your voice dropped and slowed." },
-    { turnId: null, startAt: 0, quote: "Work's good, honestly.", when: "Thursday afternoon", note: "You paused a lot and spoke quietly." },
-  ],
+type Example = {
+  ago: number;
+  kind: ActivityKind;
+  title: string;
+  seconds: number;
+  media?: MediaKind;
+  topics?: string[];
+  measured?: Record<string, number>;
+  note?: string;
 };
 
-export function samplePatterns(today: string): Patterns {
-  const days = weekHeights.map((height, index) => {
-    const date = addDays(today, index - 6);
-    return { date, label: formatDay(date, { weekday: "narrow" }), name: formatDay(date, { weekday: "long" }), height, best: index === 5 };
-  });
-  const month = monthGrid(
-    today,
-    new Map(Object.entries(levels).map(([day, level]) => [`${today.slice(0, 8)}${day.padStart(2, "0")}`, level])),
-  );
-  return {
-    sample: true,
-    days,
-    bestDay: days[5].name,
-    month,
-    ranges: {
-      week: {
-        ...shared,
-        headline: `You sounded heavier at first, and lighter since ${days[3].name}.`,
-        talks: 6,
-        seconds: 31 * 60,
-        lightestDay: formatDay(days[5].date, { weekday: "short" }),
-      },
-      month: {
-        ...shared,
-        headline: "This month you sounded lighter around the Colorado trip, and heavier around work deadlines.",
-        talks: 18,
-        seconds: 134 * 60,
-        lightestDay: formatDay(`${today.slice(0, 8)}11`, { month: "short", day: "numeric" }),
-      },
-    },
+const PIECE = { id: "sample-piece", name: "Clair de Lune", referenceMediaId: null };
+const PAINTING = { id: "sample-project", name: "Harbor painting" };
+
+const EXAMPLES: Example[] = [
+  { ago: 6, kind: "instrument_practice", title: "Clair de Lune, first page", seconds: 312, measured: { tempo: 52, timing_evenness: 19 } },
+  { ago: 6, kind: "personal_conversation", title: "Plans for the weekend", seconds: 145, topics: ["Weekend", "Maya"] },
+  { ago: 5, kind: "creative_project", title: "Sketching the harbor", seconds: 0, media: "image" },
+  { ago: 4, kind: "instrument_practice", title: "Clair de Lune, slowly", seconds: 405, measured: { tempo: 48, timing_evenness: 16 } },
+  { ago: 4, kind: "personal_conversation", title: "A call with Maya", seconds: 210, topics: ["Maya", "Work"] },
+  { ago: 3, kind: "instrument_practice", title: "Clair de Lune, middle section", seconds: 380, measured: { tempo: 54, timing_evenness: 15 } },
+  { ago: 2, kind: "creative_project", title: "First layer of color", seconds: 265, media: "video" },
+  { ago: 1, kind: "instrument_practice", title: "Clair de Lune, both pages", seconds: 450, measured: { tempo: 56, timing_evenness: 13 }, note: "The quiet part" },
+  { ago: 1, kind: "personal_conversation", title: "The new job starts", seconds: 180, topics: ["Work"] },
+  { ago: 0, kind: "instrument_practice", title: "Clair de Lune, start to end", seconds: 490, measured: { tempo: 58, timing_evenness: 12 } },
+];
+
+function exampleTurn(example: Example, index: number, day: string): HistoryTurn {
+  const id = `sample-${index + 1}`;
+  const mediaId = `${id}-media`;
+  const at = `${day}T10:${String(index * 5).padStart(2, "0")}:00.000Z`;
+  const activity: HistoryActivity = {
+    id: `${id}-activity`,
+    kind: example.kind,
+    title: example.title,
+    language: null,
+    mediaId,
+    startMs: null,
+    endMs: null,
+    project: example.kind === "creative_project" ? PAINTING : null,
+    target: example.kind === "instrument_practice" ? PIECE : null,
+    excluded: false,
+    measurements: Object.entries(example.measured ?? {}).map(([metric, value]) => ({
+      metric,
+      label: METRICS[metric].label,
+      value,
+      unit: METRICS[metric].unit,
+      startMs: 0,
+      endMs: example.seconds * 1000,
+      method: METRICS[metric].method,
+      quality: "estimated",
+      referenceId: null,
+    })),
   };
+  return {
+    id,
+    conversationId: `${id}-talk`,
+    at,
+    day,
+    topics: example.topics ?? [],
+    media: [{ id: mediaId, kind: example.media ?? "audio", seconds: example.seconds }],
+    activities: [activity],
+    moments: example.note ? [{ id: `${id}-moment`, turnId: id, mediaId, startMs: 62_000, endMs: 81_000, note: example.note, createdAt: at }] : [],
+    sources: [],
+  };
+}
+
+/** A made-up person, counted by the same code as a real one. Shown until something has been shared. */
+export function samplePatterns(today: string, period: Period): PatternsView {
+  const { starts } = periodDays(today, period);
+  const turns = EXAMPLES.map((example, index) => {
+    const day = addDays(today, -example.ago);
+    // Early in a month or year, the older ones move up to its first day.
+    return exampleTurn(example, index, day < starts ? starts : day);
+  });
+  const goals = [
+    {
+      id: "sample-goal",
+      content: "Play Clair de Lune from memory",
+      kind: "instrument_practice" as const,
+      status: "active" as const,
+      createdAt: turns[0].at,
+      turnId: turns[0].id,
+      doneDay: null,
+    },
+  ];
+  return { ...buildPatterns({ turns, goals }, today, period), sample: true };
 }

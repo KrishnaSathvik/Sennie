@@ -1,181 +1,562 @@
-import { addDays, formatDay } from "./dates.ts";
-import type { Moment, Patterns, RangePatterns, TopicBar } from "./types.ts";
+import { ACTIVITY_KINDS, ACTIVITY_LABELS, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
+import { addDays } from "./dates.ts";
+import { eligible, formatMetric, METRICS, type MetricDefinition } from "./metrics.ts";
+import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Source, Widget } from "./types.ts";
 
-export type PatternTurn = {
+// What the database knows, before anything is counted.
+export type HistoryActivity = {
   id: string;
-  day: string;
-  hour: number;
-  seconds: number;
-  lightness: number;
-  topics: { name: string; effect: "lifts" | "weighs" | "neutral" }[];
-  mismatch: { quote: string; note: string; atSeconds: number } | null;
+  kind: ActivityKind;
+  title: string;
+  language: string | null;
+  mediaId: string | null;
+  startMs: number | null;
+  endMs: number | null;
+  project: { id: string; name: string } | null;
+  target: { id: string; name: string; referenceMediaId: string | null } | null;
+  excluded: boolean;
+  measurements: (Measurement & { referenceId: string | null })[];
 };
+export type HistoryTurn = {
+  id: string;
+  conversationId: string;
+  at: string;
+  day: string;
+  topics: string[];
+  media: { id: string; kind: MediaKind; seconds: number }[];
+  activities: HistoryActivity[];
+  moments: Moment[];
+  sources: Source[];
+};
+export type HistoryGoal = Goal & { turnId: string | null; doneDay: string | null };
+export type History = { turns: HistoryTurn[]; goals: HistoryGoal[] };
 
-/** Below this many talks the page shows the sample instead. */
-export const ENOUGH_TALKS = 3;
+type Item = { turn: HistoryTurn; activity: HistoryActivity; media: HistoryTurn["media"][number] | null };
+type Span = { mediaId: string; start: number; end: number };
+type Basis = { type: "target" | "project" | "language"; key: string; name: string };
 
-const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+/** These only count when there is a recording. Asking about the piano is not playing it. */
+const RECORDED_KINDS: readonly ActivityKind[] = [...PRACTICE_KINDS, "music_creation"];
+const TOPIC_KINDS: readonly ActivityKind[] = ["personal_conversation", "learning", "general_question", "other"];
+const SESSIONS_SHOWN = 10;
+const GROUPS_SHOWN = 3;
+
+const PERIOD_WORDS: Record<Period, string> = { week: "in the last 7 days", month: "this month", year: "this year" };
+
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-const weekday = (day: string) => formatDay(day, { weekday: "long" });
+const count = (amount: number, one: string, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
+const distinct = <T>(values: T[]) => new Set(values).size;
+const total = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
+const round = (value: number) => Math.round(value * 10) / 10;
+const byTime = (a: { at: string; id: string }, b: { at: string; id: string }) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
 
-function partOfDay(hour: number): "morning" | "afternoon" | "night" {
-  if (hour >= 5 && hour < 12) return "morning";
-  if (hour >= 12 && hour < 18) return "afternoon";
-  return "night";
-}
-
-/** Average lightness per day, oldest first. */
-function byDay(turns: PatternTurn[]): { day: string; lightness: number }[] {
-  const days = new Map<string, number[]>();
-  for (const turn of turns) days.set(turn.day, [...(days.get(turn.day) ?? []), turn.lightness]);
-  return [...days]
-    .map(([day, values]) => ({ day, lightness: mean(values) }))
-    .sort((a, b) => a.day.localeCompare(b.day));
-}
-
-/** The one day that stands out, or null when none does. */
-function lightest(days: { day: string; lightness: number }[]): string | null {
-  if (days.length < 2) return null;
-  const top = Math.max(...days.map((day) => day.lightness));
-  const best = days.filter((day) => day.lightness === top);
-  return best.length === 1 ? best[0].day : null;
-}
-
-function sounded(lightness: number): string {
-  if (lightness < 1.25) return "heavy";
-  if (lightness < 2) return "a little heavy";
-  if (lightness < 2.75) return "steady";
-  if (lightness < 3.5) return "light";
-  return "bright";
-}
-
-function topicBars(turns: PatternTurn[], effect: "lifts" | "weighs"): TopicBar[] {
-  const found = new Map<string, PatternTurn[]>();
-  for (const turn of turns) {
-    for (const topic of turn.topics) {
-      if (topic.effect === effect) found.set(topic.name, [...(found.get(topic.name) ?? []), turn]);
-    }
+function groupBy<T>(values: T[], key: (value: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const value of values) {
+    const group = groups.get(key(value));
+    if (group) group.push(value);
+    else groups.set(key(value), [value]);
   }
-  // Twice is the least that can honestly be called a pattern.
-  const repeated = [...found].filter(([, seen]) => seen.length >= 2).sort((a, b) => b[1].length - a[1].length);
-  const most = repeated[0]?.[1].length ?? 1;
-  return repeated.slice(0, 5).map(([name, seen]) => {
-    const clearest = [...seen].sort((a, b) =>
-      effect === "lifts" ? b.lightness - a.lightness : a.lightness - b.lightness,
-    )[0];
-    return { name, amount: Math.round((seen.length / most) * 100), turnId: clearest.id, startAt: 0 };
+  return groups;
+}
+
+export function duration(seconds: number): string {
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole} s`;
+  const minutes = Math.round(whole / 60);
+  if (minutes < 60) return `${minutes} min`;
+  return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
+}
+
+export function periodDays(today: string, period: Period): { starts: string; ends: string } {
+  if (period === "week") return { starts: addDays(today, -6), ends: today };
+  if (period === "year") return { starts: `${today.slice(0, 4)}-01-01`, ends: `${today.slice(0, 4)}-12-31` };
+  const starts = `${today.slice(0, 7)}-01`;
+  return { starts, ends: addDays(`${addDays(starts, 31).slice(0, 7)}-01`, -1) };
+}
+
+// Counting -------------------------------------------------------------------
+
+const timed = (media: Item["media"]) => media !== null && media.kind !== "image";
+
+/** Everything that counts: not left out, and recorded when the kind needs a recording. */
+function itemsOf(turn: HistoryTurn): Item[] {
+  return turn.activities
+    .filter((activity) => !activity.excluded)
+    .map((activity) => ({ turn, activity, media: turn.media.find((media) => media.id === activity.mediaId) ?? null }))
+    .filter((item) => !RECORDED_KINDS.includes(item.activity.kind) || timed(item.media));
+}
+
+/** A turn where everything was left out counts nowhere. */
+const counts = (turn: HistoryTurn) => turn.activities.length === 0 || turn.activities.some((activity) => !activity.excluded);
+
+function recordingsOf(turn: HistoryTurn) {
+  return turn.media.filter((media) => {
+    const about = turn.activities.filter((activity) => activity.mediaId === media.id);
+    return timed(media) && (about.length === 0 || about.some((activity) => !activity.excluded));
   });
 }
 
-function timesOfDay(turns: PatternTurn[]): Pick<RangePatterns, "times" | "timesNote"> {
-  const parts = (["morning", "afternoon", "night"] as const).map((part) => ({
-    name: `${capital(part)}s`,
-    values: turns.filter((turn) => partOfDay(turn.hour) === part).map((turn) => turn.lightness),
+function spanOf({ activity, media }: Item): Span | null {
+  if (!media || !timed(media)) return null;
+  const length = media.seconds * 1000;
+  const start = Math.min(activity.startMs ?? 0, length);
+  const end = Math.min(activity.endMs ?? length, length);
+  return end > start ? { mediaId: media.id, start, end } : null;
+}
+
+/** Seconds covered, counting anything that overlaps once. */
+function covered(spans: (Span | null)[]): number {
+  let ms = 0;
+  for (const group of groupBy(spans.filter((span) => span !== null), (span) => span.mediaId).values()) {
+    let reached = 0;
+    for (const { start, end } of group.sort((a, b) => a.start - b.start)) {
+      ms += Math.max(0, end - Math.max(start, reached));
+      reached = Math.max(reached, end);
+    }
+  }
+  return ms / 1000;
+}
+
+const secondsOf = (items: Item[]) => Math.round(covered(items.map(spanOf)));
+
+function turnSpans(turn: HistoryTurn): (Span | null)[] {
+  const live = turn.activities.filter((activity) => !activity.excluded);
+  return recordingsOf(turn).flatMap((media): (Span | null)[] => {
+    const about = live.filter((activity) => activity.mediaId === media.id);
+    return about.length
+      ? about.map((activity) => spanOf({ turn, activity, media }))
+      : [{ mediaId: media.id, start: 0, end: media.seconds * 1000 }];
+  });
+}
+
+// Measurements ---------------------------------------------------------------
+
+/** The measurements of one activity that may be shown. */
+export function usable(activity: Pick<HistoryActivity, "kind" | "target" | "measurements">) {
+  return activity.measurements.filter((item) => {
+    const metric = METRICS[item.metric];
+    if (!metric || item.quality === "unreliable" || !Number.isFinite(item.value)) return false;
+    // Left from before a correction, or measured against an older reference.
+    if (!metric.kinds.includes(activity.kind)) return false;
+    return !metric.needsReference || (item.referenceId !== null && item.referenceId === activity.target?.referenceMediaId);
+  });
+}
+
+/** Overlapping parts of one recording would be added up twice, so only the longest of them is used. */
+function withoutOverlaps(items: Item[]): Item[] {
+  const length = (span: Span | null) => (span ? span.end - span.start : 0);
+  const kept: { item: Item; span: Span | null }[] = [];
+  for (const next of items.map((item) => ({ item, span: spanOf(item) })).sort((a, b) => length(b.span) - length(a.span))) {
+    const { span } = next;
+    if (!span || !kept.some((k) => k.span?.mediaId === span.mediaId && k.span.start < span.end && span.start < k.span.end)) kept.push(next);
+  }
+  return kept.map(({ item }) => item);
+}
+
+function combine(metric: MetricDefinition, items: Item[]): { value: number; quality: Quality } | null {
+  const found = withoutOverlaps(items).flatMap(({ activity }) => {
+    const all = usable(activity);
+    const item = all.find((measurement) => measurement.metric === metric.id);
+    if (!item) return [];
+    const weight =
+      metric.id === "articulation_rate"
+        ? (all.find((measurement) => measurement.metric === "speech_seconds")?.value ?? 0)
+        : (item.endMs ?? 0) - (item.startMs ?? 0);
+    return [{ value: item.value, quality: item.quality, weight }];
+  });
+  if (!found.length) return null;
+  const quality = found.some((item) => item.quality === "estimated") ? "estimated" : "valid";
+  const values = found.map((item) => item.value).sort((a, b) => a - b);
+  if (found.length === 1) return { value: values[0], quality };
+  switch (metric.aggregate) {
+    case "sum":
+      return { value: total(values), quality };
+    case "mean":
+      return { value: total(values) / values.length, quality };
+    case "median": {
+      const middle = Math.floor(values.length / 2);
+      return { value: values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2, quality };
+    }
+    case "ratio": {
+      // Words over time: each rate times its own time gives the words back.
+      const time = total(found.map((item) => item.weight));
+      return time > 0 ? { value: total(found.map((item) => item.value * item.weight)) / time, quality } : null;
+    }
+  }
+}
+
+const shown = (metric: MetricDefinition, { value, quality }: { value: number; quality: Quality }) =>
+  `${quality === "estimated" ? "About " : ""}${formatMetric(metric.id, value)}`;
+
+// Comparing ------------------------------------------------------------------
+
+function languageName(language: string): string {
+  const code = language.trim().split(/[-_]/)[0];
+  if (!/^[a-z]{2,3}$/i.test(code)) return capital(language.trim());
+  return new Intl.DisplayNames("en", { type: "language" }).of(code.toLowerCase()) ?? language;
+}
+
+/** What makes two recordings comparable, or null when nothing does. */
+export function basisOf(activity: Pick<HistoryActivity, "kind" | "language" | "project" | "target">): Basis | null {
+  const { kind, target, project } = activity;
+  const make = (type: Basis["type"], id: string, name: string): Basis => ({ type, key: `${kind}:${type}:${id}`, name });
+  if (kind === "language_learning") {
+    if (!activity.language?.trim()) return null;
+    const language = languageName(activity.language);
+    if (target) return make("target", `${target.id}:${language}`, `${target.name}, ${language}`);
+    if (project) return make("project", `${project.id}:${language}`, `${project.name}, ${language}`);
+    return make("language", language, language);
+  }
+  if (target) return make("target", target.id, target.name);
+  if (kind === "speaking_practice" || kind === "interview_practice") return null;
+  return project ? make("project", project.id, project.name) : null;
+}
+
+function comparableMetrics(kind: ActivityKind, basis: Basis): MetricDefinition[] {
+  if (basis.type === "target") return eligible(kind);
+  // Two clips from one project can be any length, so their length says nothing.
+  return eligible(kind).filter((metric) => !metric.needsTarget && metric.id !== "activity_seconds");
+}
+
+/** One entry per turn, oldest first. Several parts of one recording are still one recording. */
+const byTurn = (items: Item[]) =>
+  [...groupBy(items, (item) => item.turn.id).values()].sort((a, b) => byTime(a[0].turn, b[0].turn));
+
+function compareTurns(kind: ActivityKind, basis: Basis, first: Item[], latest: Item[]): Comparison | null {
+  const rows = comparableMetrics(kind, basis).flatMap((metric) => {
+    const [before, after] = [combine(metric, first), combine(metric, latest)];
+    return before && after
+      ? [{ metric: metric.id, label: metric.label, unit: metric.unit, first: round(before.value), latest: round(after.value) }]
+      : [];
+  });
+  if (!rows.length) return null;
+  const point = ([{ turn }]: Item[]) => ({ turnId: turn.id, at: turn.at });
+  return { basis: basis.name, first: point(first), latest: point(latest), rows };
+}
+
+const bases = (items: Item[]) =>
+  groupBy(items.filter((item) => timed(item.media) && basisOf(item.activity)), (item) => basisOf(item.activity)!.key);
+
+/** Two turns, if they hold the same thing. The older one comes first. */
+export function compare(a: HistoryTurn, b: HistoryTurn): Comparison | null {
+  if (a.id === b.id) return null;
+  const [first, latest] = [a, b].sort(byTime).map((turn) => bases(itemsOf(turn)));
+  let best: Comparison | null = null;
+  for (const [key, items] of first) {
+    const others = latest.get(key);
+    if (!others) continue;
+    const found = compareTurns(items[0].activity.kind, basisOf(items[0].activity)!, items, others);
+    if (found && found.rows.length > (best?.rows.length ?? 0)) best = found;
+  }
+  return best;
+}
+
+/** The other turns that hold the same piece, exercise, language or project, oldest first. */
+export function comparableTurns(turn: HistoryTurn, others: HistoryTurn[]): { turnId: string; at: string; title: string }[] {
+  const mine = bases(itemsOf(turn));
+  return others
+    .filter((other) => other.id !== turn.id)
+    .sort(byTime)
+    .flatMap((other) => {
+      const same = [...bases(itemsOf(other))].find(([key]) => mine.has(key));
+      return same ? [{ turnId: other.id, at: other.at, title: titleOf(same[1][0].activity) }] : [];
+    });
+}
+
+function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
+  const possible = comparableMetrics(kind, basis).flatMap((metric) => {
+    const points = turns.flatMap((items) => {
+      const found = combine(metric, items);
+      return found ? [{ turnId: items[0].turn.id, at: items[0].turn.at, value: round(found.value), quality: found.quality }] : [];
+    });
+    return points.length >= metric.minimumSamples ? [{ metric, points }] : [];
+  });
+  // Totals mostly follow how long a recording is, so they are the last choice.
+  const rank = ({ metric }: { metric: MetricDefinition }) => (metric.needsReference ? 0 : metric.aggregate === "sum" ? 2 : 1);
+  const ranked = possible.sort((a, b) => rank(a) - rank(b));
+  const best = ranked.filter((item) => rank(item) < 2).slice(0, 2);
+  return (best.length ? best : ranked.slice(0, 1)).map(({ metric, points }) => ({
+    type: "trend",
+    label: metric.label,
+    unit: metric.unit,
+    basis: basis.name,
+    points,
   }));
-  const known = parts.filter((part) => part.values.length >= 2);
-  if (known.length < 2) return { times: [], timesNote: null };
-  const ranked = known.map((part) => ({ name: part.name, value: mean(part.values) })).sort((a, b) => b.value - a.value);
-  return {
-    times: known.map((part) => ({ name: part.name, amount: barHeight(mean(part.values)) })),
-    timesNote: ranked[0].value - ranked[1].value >= 0.25 ? `${ranked[0].name}, so far.` : "About the same, so far.",
-  };
 }
 
-/** Even the heaviest day keeps a visible bar. */
-const barHeight = (lightness: number) => Math.round(16 + (lightness / 4) * 80);
+// Sections -------------------------------------------------------------------
 
-function headline(turns: PatternTurn[], range: "week" | "month", lifts: TopicBar[], weighs: TopicBar[]): string {
-  const days = byDay(turns);
-  if (days.length === 0) return `No talks this ${range} yet.`;
-  if (range === "month" && lifts[0] && weighs[0] && lifts[0].name !== weighs[0].name) {
-    return `This month you sounded lighter around ${lifts[0].name}, and heavier around ${weighs[0].name}.`;
-  }
-  if (days.length >= 3) {
-    // Where the change was sharpest, if it was sharp enough to say out loud.
-    let split = { at: 0, change: 0 };
-    for (let at = 1; at < days.length; at++) {
-      const change =
-        mean(days.slice(at).map((day) => day.lightness)) - mean(days.slice(0, at).map((day) => day.lightness));
-      if (Math.abs(change) > Math.abs(split.change)) split = { at, change };
-    }
-    if (Math.abs(split.change) >= 0.75) {
-      const since =
-        range === "week" ? weekday(days[split.at].day) : formatDay(days[split.at].day, { month: "long", day: "numeric" });
-      return split.change > 0
-        ? `You sounded heavier at first, and lighter since ${since}.`
-        : `You sounded lighter at first, and heavier since ${since}.`;
-    }
-  }
-  return `You sounded ${sounded(mean(days.map((day) => day.lightness)))} this ${range}.`;
+const titleOf = (activity: HistoryActivity) => activity.title || activity.target?.name || activity.project?.name || ACTIVITY_LABELS[activity.kind];
+
+function measuredStats(kind: ActivityKind, items: Item[]): { label: string; value: string }[] {
+  const measured = items.filter((item) => usable(item.activity).some((found) => found.metric !== "activity_seconds"));
+  const metrics = eligible(kind).filter((metric) => metric.id !== "activity_seconds");
+  const single = byTurn(measured).length === 1;
+  // Across several recordings only totals and weighted rates mean anything.
+  const usedHere = single ? metrics : metrics.filter((metric) => !metric.needsTarget && ["sum", "ratio"].includes(metric.aggregate));
+  const language = ({ activity }: Item) => (kind === "language_learning" && activity.language ? languageName(activity.language) : "");
+  const groups = groupBy(measured, language);
+  return [...groups].flatMap(([name, group]) =>
+    usedHere.flatMap((metric) => {
+      const found = combine(metric, group);
+      return found ? [{ label: groups.size > 1 && name ? `${metric.label}, ${name}` : metric.label, value: shown(metric, found) }] : [];
+    }),
+  );
 }
 
-function forRange(turns: PatternTurn[], range: "week" | "month"): RangePatterns {
-  const lifts = topicBars(turns, "lifts");
-  const weighs = topicBars(turns, "weighs");
-  const best = lightest(byDay(turns));
-  const titled = (bars: TopicBar[]) => bars.map((bar) => ({ ...bar, name: capital(bar.name) }));
-  const counts = new Map<string, number>();
-  for (const turn of turns) for (const topic of turn.topics) counts.set(topic.name, (counts.get(topic.name) ?? 0) + 1);
-  return {
-    headline: headline(turns, range, lifts, weighs),
-    talks: turns.length,
-    seconds: turns.reduce((sum, turn) => sum + turn.seconds, 0),
-    lightestDay: best && formatDay(best, range === "week" ? { weekday: "short" } : { month: "short", day: "numeric" }),
-    lifts: titled(lifts),
-    weighs: titled(weighs),
-    ...timesOfDay(turns),
-    returning: [...counts]
-      .filter(([, count]) => count >= 2)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 5)
-      .map(([name, count]) => ({ name: capital(name), count })),
-    mismatches: turns
-      .filter((turn) => turn.mismatch !== null)
-      .sort((a, b) => b.day.localeCompare(a.day) || b.hour - a.hour)
-      .slice(0, 5)
-      .map((turn) => {
-        const { quote, note, atSeconds } = turn.mismatch!;
-        const moment: Moment = { turnId: turn.id, startAt: Math.max(0, Math.min(atSeconds, turn.seconds) - 1) };
-        return { ...moment, quote, note, when: `${weekday(turn.day)} ${partOfDay(turn.hour)}` };
+/** Recordings with nothing to compare them to are shown one by one. */
+function separateStats(kind: ActivityKind, turns: Item[][]): Widget[] {
+  const metrics = eligible(kind).filter((metric) => metric.needsTarget || !["sum", "ratio"].includes(metric.aggregate));
+  return turns
+    .map((items): Widget & { type: "stats" } => ({
+      type: "stats",
+      items: metrics.flatMap((metric) => {
+        const found = combine(metric, items);
+        return found ? [{ label: `${metric.label}, ${titleOf(items[0].activity)}`, value: shown(metric, found) }] : [];
       }),
-  };
+    }))
+    .filter((widget) => widget.items.length > 0)
+    .slice(0, GROUPS_SHOWN);
 }
 
-export function monthGrid(today: string, levels: Map<string, number>): Patterns["month"] {
-  const first = `${today.slice(0, 8)}01`;
-  const days: Patterns["month"]["days"] = [];
-  for (let day = first; day.slice(0, 7) === first.slice(0, 7); day = addDays(day, 1)) {
-    days.push({ date: day, number: days.length + 1, level: levels.get(day) ?? null });
+function evidence(kind: ActivityKind, items: Item[]): Widget[] {
+  const measured = items.filter((item) => timed(item.media) && usable(item.activity).length > 0);
+  const groups = [...bases(measured).values()].map(byTurn);
+  const together = groups.filter((turns) => turns.length > 1);
+  const newest = (turns: Item[][]) => turns[turns.length - 1][0].turn;
+  together.sort((a, b) => byTime(newest(b), newest(a)));
+  const widgets = together.slice(0, GROUPS_SHOWN).flatMap((turns): Widget[] => {
+    const basis = basisOf(turns[0][0].activity)!;
+    const comparison = compareTurns(kind, basis, turns[0], turns[turns.length - 1]);
+    return [...trends(kind, basis, turns), ...(comparison ? [{ type: "compare" as const, comparison }] : [])];
+  });
+  if (!RECORDED_KINDS.includes(kind) || byTurn(measured).length < 2) return widgets;
+  const alone = [
+    ...groups.filter((turns) => turns.length === 1).map((turns) => turns[0]),
+    ...byTurn(measured.filter((item) => !basisOf(item.activity))),
+  ].sort((a, b) => byTime(b[0].turn, a[0].turn));
+  return [...widgets, ...separateStats(kind, alone)];
+}
+
+function topicsOf(turns: HistoryTurn[]): { name: string; count: number }[] {
+  const seen = groupBy(
+    turns.flatMap((turn) => [...new Set(turn.topics.map((topic) => topic.trim().toLowerCase()))]),
+    (topic) => topic,
+  );
+  return [...seen]
+    .filter(([name, found]) => name && found.length >= 2)
+    .map(([name, found]) => ({ name: capital(name), count: found.length }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+    .slice(0, 8);
+}
+
+function projectsOf(items: Item[]): (Widget & { type: "projects" })["items"] {
+  return [...groupBy(items.filter((item) => item.activity.project), (item) => item.activity.project!.id).values()]
+    .map((group) => {
+      const turnIds = byTurn(group).map(([{ turn }]) => turn.id).reverse();
+      return { ...group[0].activity.project!, sessions: turnIds.length, seconds: secondsOf(group), turnIds };
+    })
+    .sort((a, b) => b.sessions - a.sessions || a.name.localeCompare(b.name));
+}
+
+/** A moment belongs to whatever was going on at that point. */
+function momentKind(moment: Moment, items: Item[]): ActivityKind | undefined {
+  const here = items.filter((item) => item.activity.mediaId === moment.mediaId);
+  const during = here.find((item) => {
+    const span = spanOf(item);
+    return span && span.start <= moment.startMs && moment.startMs < span.end;
+  });
+  return (during ?? here[0] ?? items[0])?.activity.kind;
+}
+
+/** Its own section first, then where it came up. A goal about something not done lately stays away. */
+function goalKind(goal: HistoryGoal, kinds: ActivityKind[], items: Item[]): ActivityKind | undefined {
+  if (goal.kind && kinds.includes(goal.kind)) return goal.kind;
+  const source = items.find((item) => item.turn.id === goal.turnId)?.activity.kind;
+  if (source || goal.kind) return source;
+  return kinds.includes("personal_conversation") ? "personal_conversation" : kinds[0];
+}
+
+function stats(kind: ActivityKind, sessions: number, items: Item[]): { label: string; value: string }[] {
+  const days = distinct(items.map((item) => item.turn.day));
+  const seconds = secondsOf(items);
+  const label = kind === "personal_conversation" ? "Conversations" : RECORDED_KINDS.includes(kind) ? "Recordings" : "Times";
+  return [
+    { label, value: String(sessions) },
+    { label: PRACTICE_KINDS.includes(kind) ? "Days practiced" : "Days", value: String(days) },
+    ...(seconds ? [{ label: "Time", value: duration(seconds) }] : []),
+    ...measuredStats(kind, items),
+  ];
+}
+
+function summary(kind: ActivityKind, sessions: number, items: Item[]): string {
+  const days = count(distinct(items.map((item) => item.turn.day)), "day");
+  const seconds = secondsOf(items);
+  const what =
+    kind === "personal_conversation" ? count(sessions, "conversation") : RECORDED_KINDS.includes(kind) ? count(sessions, "recording") : count(sessions, "time");
+  return `${what} on ${days}${seconds ? `, ${duration(seconds)} in all` : ""}.`;
+}
+
+/** Only kinds that were really used get a section, the most used first. */
+export function buildSections({ turns, goals }: History, sessionsShown = SESSIONS_SHOWN): PatternSection[] {
+  const items = [...turns].sort(byTime).flatMap(itemsOf);
+  const groups = groupBy(items, (item) => item.activity.kind);
+  const kinds = ACTIVITY_KINDS.filter((kind) => groups.has(kind));
+  const itemsIn = groupBy(items, (item) => item.turn.id);
+  const placed = (turnId: string) => itemsIn.get(turnId) ?? [];
+  const moments = turns.flatMap((turn) => turn.moments);
+
+  return kinds
+    .map((kind): PatternSection => {
+      const mine = groups.get(kind)!;
+      const inTurns = byTurn(mine).reverse();
+      const sessions = kind === "personal_conversation" ? distinct(mine.map((item) => item.turn.conversationId)) : inTurns.length;
+      const lists: Widget[] = [
+        { type: "projects", items: projectsOf(mine) },
+        { type: "topics", items: TOPIC_KINDS.includes(kind) ? topicsOf(inTurns.map(([{ turn }]) => turn)) : [] },
+        {
+          type: "goals",
+          items: goals
+            .filter((goal) => goalKind(goal, kinds, items) === kind)
+            .map(({ id, content, kind: about, status, createdAt }) => ({ id, content, kind: about, status, createdAt })),
+        },
+        {
+          type: "moments",
+          items: moments
+            .filter((moment) => momentKind(moment, placed(moment.turnId)) === kind)
+            .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+        },
+        {
+          type: "sources",
+          items: turns.filter((turn) => placed(turn.id)[0]?.activity.kind === kind).flatMap((turn) => turn.sources.filter((source) => source.saved)),
+        },
+        {
+          type: "sessions",
+          items: inTurns.slice(0, sessionsShown).map((group) => ({
+            turnId: group[0].turn.id,
+            title: titleOf(group[0].activity),
+            at: group[0].turn.at,
+            seconds: secondsOf(group),
+          })),
+        },
+      ];
+      return {
+        kind,
+        title: ACTIVITY_LABELS[kind],
+        summary: summary(kind, sessions, mine),
+        seconds: secondsOf(mine),
+        sessions,
+        widgets: [
+          { type: "stats", items: stats(kind, sessions, mine) },
+          ...evidence(kind, mine),
+          ...lists.filter((widget) => "items" in widget && widget.items.length > 0),
+        ],
+      };
+    })
+    .sort((a, b) => b.sessions - a.sessions || b.seconds - a.seconds);
+}
+
+function headline(turns: HistoryTurn[], overview: PatternsView["overview"], period: Period): string {
+  const when = PERIOD_WORDS[period];
+  if (!turns.length) return `Nothing shared ${when} yet.`;
+  const practice = turns.flatMap(itemsOf).filter((item) => PRACTICE_KINDS.includes(item.activity.kind));
+  if (practice.length) {
+    const days = count(distinct(practice.map((item) => item.turn.day)), "day");
+    const targets = [...groupBy(practice.filter((item) => item.activity.target), (item) => item.activity.target!.id).values()]
+      .map((group) => ({ name: group[0].activity.target!.name, times: byTurn(group).length }))
+      .sort((a, b) => b.times - a.times);
+    const most = targets[0]?.times >= 2 && targets[0].times > (targets[1]?.times ?? 0) ? `, most often ${targets[0].name}` : "";
+    return `You practiced on ${days} ${when}${most}.`;
   }
-  return {
-    name: formatDay(first, { month: "long" }),
-    lead: (new Date(`${first}T00:00:00Z`).getUTCDay() + 6) % 7,
+  const recordings = overview.recordings ? ` and shared ${count(overview.recordings, "recording")}` : "";
+  return `You had ${count(overview.conversations, "conversation")}${recordings} on ${count(overview.activeDays, "day")} ${when}.`;
+}
+
+export function buildPatterns(history: History, today: string, period: Period): PatternsView {
+  const { starts, ends } = periodDays(today, period);
+  const turns = history.turns.filter((turn) => turn.day >= starts && turn.day <= ends && counts(turn));
+  const goals = history.goals.filter((goal) => goal.status !== "done" || (goal.doneDay !== null && goal.doneDay >= starts && goal.doneDay <= ends));
+  const onDay = groupBy(turns, (turn) => turn.day);
+  const days: PatternsView["overview"]["days"] = [];
+  for (let date = starts; date <= ends; date = addDays(date, 1)) {
+    const those = onDay.get(date) ?? [];
+    days.push({ date, seconds: Math.round(covered(those.flatMap(turnSpans))), talks: distinct(those.map((turn) => turn.conversationId)) });
+  }
+  const overview = {
+    conversations: distinct(turns.map((turn) => turn.conversationId)),
+    recordings: total(turns.map((turn) => recordingsOf(turn).length)),
+    seconds: Math.round(covered(turns.flatMap(turnSpans))),
+    activeDays: onDay.size,
     days,
   };
+  return {
+    period,
+    starts,
+    ends,
+    sample: false,
+    headline: headline(turns, overview, period),
+    reflection: null,
+    overview,
+    sections: buildSections({ turns, goals }),
+  };
 }
 
-export function buildPatterns(turns: PatternTurn[], today: string): Patterns {
-  const weekStart = addDays(today, -6);
-  const week = turns.filter((turn) => turn.day >= weekStart && turn.day <= today);
-  const month = turns.filter((turn) => turn.day.slice(0, 7) === today.slice(0, 7));
-  const weekDays = new Map(byDay(week).map((day) => [day.day, day.lightness]));
-  const best = lightest(byDay(week));
-  return {
-    sample: false,
-    days: Array.from({ length: 7 }, (_, index) => {
-      const date = addDays(weekStart, index);
-      const lightness = weekDays.get(date);
-      return {
-        date,
-        label: formatDay(date, { weekday: "narrow" }),
-        name: weekday(date),
-        height: lightness === undefined ? null : barHeight(lightness),
-        best: date === best,
-      };
+// Reflection -----------------------------------------------------------------
+
+/** The facts a written reflection may use, and the turns it may point to. */
+export function reflectionInput(view: PatternsView) {
+  const turnIds = new Set<string>();
+  const sections = view.sections.map(({ title, summary, widgets }) => ({
+    title,
+    summary,
+    facts: widgets.flatMap((widget): unknown[] => {
+      switch (widget.type) {
+        case "stats":
+        case "topics":
+          return [widget];
+        case "trend":
+          widget.points.forEach((point) => turnIds.add(point.turnId));
+          return [widget];
+        case "compare":
+          turnIds.add(widget.comparison.first.turnId).add(widget.comparison.latest.turnId);
+          return [widget];
+        case "sessions":
+          widget.items.forEach((item) => turnIds.add(item.turnId));
+          return [widget];
+        case "projects":
+          widget.items.forEach((item) => item.turnIds.forEach((id) => turnIds.add(id)));
+          return [widget];
+        case "goals":
+          return [{ type: "goals", items: widget.items.filter((goal) => goal.status !== "suggested").map(({ content, status }) => ({ content, status })) }];
+        default:
+          return [];
+      }
     }),
-    bestDay: best && weekday(best),
-    // The calendar runs the other way: 0 is lightest.
-    month: monthGrid(today, new Map(byDay(month).map((day) => [day.day, 4 - Math.round(day.lightness)]))),
-    ranges: { week: forRange(week, "week"), month: forRange(month, "month") },
+  }));
+  const { conversations, recordings, seconds, activeDays } = view.overview;
+  return {
+    period: view.period,
+    starts: view.starts,
+    ends: view.ends,
+    headline: view.headline,
+    overview: { conversations, recordings, seconds, activeDays },
+    sections,
+    turnIds: [...turnIds],
   };
+}
+
+/** Changes whenever anything on the page does. Not for security, only for spotting a change (cyrb53). */
+export function fingerprint(view: PatternsView): string {
+  const text = JSON.stringify({ ...view, reflection: null });
+  let a = 0xdeadbeef;
+  let b = 0x41c6ce57;
+  for (let at = 0; at < text.length; at++) {
+    const code = text.charCodeAt(at);
+    a = Math.imul(a ^ code, 2654435761);
+    b = Math.imul(b ^ code, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
 }

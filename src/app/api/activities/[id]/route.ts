@@ -1,0 +1,61 @@
+import { z } from "zod";
+import { ACTIVITY_KINDS, isActivityKind, type ActivityKind } from "@/lib/activities";
+import { validZone } from "@/lib/dates";
+import { db, isUuid, must, withUser } from "@/lib/server/db";
+import { badRequest, idForName, notFound, readSection, requeue } from "@/lib/server/patterns";
+import { findTurn } from "@/lib/server/turns";
+
+type Context = { params: Promise<{ id: string }> };
+
+/** Here the segment is a kind, such as singing. */
+export const GET = withUser<Context>(async (request, user, { params }) => {
+  const { id: kind } = await params;
+  if (!isActivityKind(kind)) return notFound();
+  const section = await readSection(user.id, kind, validZone(new URL(request.url).searchParams.get("zone")));
+  return section ? Response.json(section) : notFound();
+});
+
+const name = z.string().trim().min(1).max(120).nullable();
+const Body = z
+  .strictObject({ kind: z.enum(ACTIVITY_KINDS), target: name, project: name, excluded: z.boolean() })
+  .partial()
+  .refine((body) => Object.keys(body).length > 0);
+
+/** Here the segment is the id of one activity. */
+export const PATCH = withUser<Context>(async (request, user, { params }) => {
+  const { id } = await params;
+  if (!isUuid(id)) return notFound();
+  const body = Body.safeParse(await request.json().catch(() => null));
+  if (!body.success) return badRequest();
+  const { kind, target, project, excluded } = body.data;
+
+  const { data: old, error } = await db()
+    .from("activities")
+    .select("kind, turn_id, media_assets(id, kind), practice_targets(name)")
+    .eq("id", id)
+    .eq("user_id", user.id)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!old) return notFound();
+  // The untyped client says these are lists. They are single rows.
+  const media = old.media_assets as unknown as { id: string; kind: string } | null;
+  const oldTarget = old.practice_targets as unknown as { name: string } | null;
+
+  const change: Record<string, unknown> = {};
+  if (excluded !== undefined) change.excluded = excluded;
+  if (kind) change.kind = kind;
+  if (project !== undefined) change.project_id = project && (await idForName("projects", { user_id: user.id }, project));
+  if (target !== undefined || kind) {
+    // A target belongs to a kind, so a new kind needs its own one of the same name.
+    const wanted = target === undefined ? (oldTarget?.name ?? null) : target;
+    change.target_id = wanted && (await idForName("practice_targets", { user_id: user.id, kind: kind ?? (old.kind as ActivityKind) }, wanted));
+  }
+  const corrected = kind !== undefined || target !== undefined || project !== undefined;
+  if (corrected) change.corrected = true;
+
+  must(await db().from("activities").update(change).eq("id", id).eq("user_id", user.id).select("id"));
+  if ((corrected || excluded === false) && media && media.kind !== "image") await requeue(user.id, [{ id: media.id, turnId: old.turn_id }]);
+
+  const activity = (await findTurn(old.turn_id, user.id))?.turn.activities.find((item) => item.id === id);
+  return activity ? Response.json(activity) : notFound();
+});

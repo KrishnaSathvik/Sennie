@@ -2,6 +2,7 @@ import "server-only";
 import { reflect, type Spent } from "@/lib/server/astra";
 import { db, must } from "@/lib/server/db";
 import { limits } from "@/lib/server/limits";
+import { insightsOn } from "@/lib/server/patterns";
 import { fingerprint, reflectionInput } from "@/lib/patterns";
 import type { PatternsView } from "@/lib/types";
 
@@ -13,7 +14,8 @@ const REST = 6 * 60 * 60 * 1000;
  * Runs after the page is sent, so nobody waits. It shows the next time the page loads.
  */
 export async function refreshReflection(userId: string, network: string, view: PatternsView): Promise<void> {
-  if (view.sample || view.reflection || view.overview.conversations < ENOUGH_TALKS) return;
+  if (view.period === "year" || view.sample || view.reflection || view.overview.conversations < ENOUGH_TALKS) return;
+  if (!(await insightsOn(userId))) return;
   const { data: last, error } = await db()
     .from("insight_snapshots")
     .select("created_at")

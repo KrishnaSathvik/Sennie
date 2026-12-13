@@ -218,6 +218,30 @@ test("feedback, memory edits, export, cleanup", async () => {
   assert.ok((await (await fetch(`${APP}/api/cleanup`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json()).removed >= 1);
   assert.equal(sql(`select count(*) from storage.objects where name='${orphan.path}'`), "0");
 });
+test("a reflection is written once, only from enough history, and not with insights off", async () => {
+  const c = await guest();
+  const count = async () => (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.name === "reflection").length;
+  const look = async () => { const view = await c.json("patterns?period=week&zone=America/Chicago"); await new Promise((done) => setTimeout(done, 1500)); return view; };
+  const before = await count();
+  try {
+    for (let at = 0; at < 4; at++) assert.equal((await turn(c, { text: "hello" })).status, 200);
+    await look();
+    assert.equal(await count(), before, "four talks are not enough");
+    await turn(c, { text: "hello" });
+    assert.equal((await c.call("me", { method: "PATCH", json: { insightsEnabled: false } })).status, 200);
+    await look();
+    assert.equal(await count(), before, "insights are off");
+    await c.call("me", { method: "PATCH", json: { insightsEnabled: true } });
+    assert.equal((await look()).reflection, null);
+    assert.equal(await count(), before + 1);
+    assert.ok((await look()).reflection.text);
+    await look();
+    assert.equal(await count(), before + 1, "paid for once");
+    assert.equal(sql(`select turns from daily_usage where user_id='${c.id}'`), "5", "not counted as a talk");
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
 test("deleting a turn takes everything made from it", async () => {
   assert.equal((await a.call(`turns/${piano.turn.id}`, { method: "DELETE" })).status, 200);
   for (const table of ["activities", "observations", "analysis_runs", "media_assets"]) assert.equal(sql(`select count(*) from ${table} where turn_id='${piano.turn.id}'`), "0", table);
