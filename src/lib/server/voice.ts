@@ -16,6 +16,7 @@ const MANNERS: Record<Delivery, string> = {
   soft: "Speak slower and softer than usual, with room between sentences.",
   even: "Speak at an easy conversational pace.",
   lifted: "Speak with lift and energy, genuinely glad for them.",
+  clear: "Speak clearly and evenly, a touch slower on the words that matter.",
 };
 
 /** Says exactly these words. Returns base64 MP3. */

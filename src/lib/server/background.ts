@@ -2,6 +2,10 @@ import "server-only";
 import { db, must } from "@/lib/server/db";
 import type { Background } from "@/lib/server/astra";
 import { ACTIVITY_LABELS, type ActivityKind } from "@/lib/activities";
+import { heardPart } from "@/lib/reply-stream";
+
+/** Words to search with, safe to put in a query. */
+const wordsIn = (text: string, shortest: number) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= shortest).slice(0, 8);
 
 /** What Lilt knows before it listens. Text only, newest first, and short. */
 export async function gatherBackground(
@@ -17,7 +21,7 @@ export async function gatherBackground(
   const talk = earlier ?? (await recent(userId, conversationId));
   if (!memoryOn) return { when, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk };
 
-  const words = typed.match(/[\p{L}\p{N}]{4,}/gu)?.slice(0, 8) ?? [];
+  const words = wordsIn(typed, 4);
   const [memories, goals, projects, targets, topics, sessions, matches] = await Promise.all([
     mine("memories", "content").eq("enabled", true).order("mentioned_at", { ascending: false }).limit(30),
     mine("goals", "content").eq("status", "active").limit(10),
@@ -31,6 +35,7 @@ export async function gatherBackground(
       .limit(8),
     words.length > 0
       ? mine("turns", "created_at, request_text, transcript, reply")
+          .eq("crisis", false) // Never brought up again by Lilt.
           .neq("conversation_id", conversationId)
           .textSearch("search", words.join(" | "), { config: "simple" })
           .order("created_at", { ascending: false })
@@ -61,7 +66,7 @@ async function recent(userId: string, conversationId: string): Promise<Backgroun
   const rows = must(
     await db()
       .from("turns")
-      .select("request_text, transcript, reply, observations(description)")
+      .select("request_text, transcript, reply, heard_words, observations(description)")
       .eq("user_id", userId)
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false })
@@ -70,6 +75,35 @@ async function recent(userId: string, conversationId: string): Promise<Backgroun
   // What it noticed goes along, so "how did I sound?" can be answered a message later.
   return rows.reverse().map((row) => {
     const noticed = row.observations.map((item) => item.description).join("; ");
-    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: row.reply };
+    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: heardPart(row.reply, row.heard_words) };
   });
+}
+
+/** Their own earlier talks about something, for when they ask about it out loud. */
+export async function recall(userId: string, conversationId: string, about: string): Promise<object[] | string> {
+  const words = wordsIn(about, 3);
+  if (words.length === 0) return "Nothing was found.";
+  const rows = must(
+    await db()
+      .from("turns")
+      .select("created_at, request_text, transcript, reply, observations(description)")
+      .eq("user_id", userId)
+      .eq("crisis", false)
+      .neq("conversation_id", conversationId)
+      .textSearch("search", words.join(" | "), { config: "simple" })
+      .order("created_at", { ascending: false })
+      .limit(5),
+  );
+  if (rows.length === 0) return "Nothing was found.";
+  return rows.map((row) => ({
+    date: row.created_at.slice(0, 10),
+    they_said: `${row.request_text} ${row.transcript}`.trim().slice(0, 1200),
+    you_said: row.reply.slice(0, 500),
+    you_noticed: row.observations.map((item) => item.description),
+  }));
+}
+
+/** Notes how much of a reply they heard, so the next one does not act as if they heard it all. */
+export async function markCut(userId: string, conversationId: string, cut: { turn: string; words: number }): Promise<void> {
+  must(await db().from("turns").update({ heard_words: cut.words }).eq("id", cut.turn).eq("user_id", userId).eq("conversation_id", conversationId).select("id"));
 }

@@ -9,3 +9,4 @@ dist
 *.tsbuildinfo
 supabase/.temp
 supabase/.branches
+quality-results

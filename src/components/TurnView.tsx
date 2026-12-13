@@ -8,7 +8,7 @@ import { ACTIVITY_LABELS } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { write } from "@/lib/client/session";
 import { clock, timeLabel } from "@/lib/client/when";
-import type { Activity, Observation, Source, Turn } from "@/lib/types";
+import type { Activity, Observation, Source, Turn, Written } from "@/lib/types";
 
 const LONG = 420;
 
@@ -33,6 +33,7 @@ export function TurnView({ turn, hidden, onChange, onDelete }: Props) {
       </div>
       <div className="lilt-said">
         <Say text={turn.reply} />
+        {turn.written ? <Beside written={turn.written} /> : null}
         <div className="under">
           {turn.heard.length > 0 ? (
             <button type="button" aria-expanded={shown === "heard"} onClick={() => toggle("heard")}>
@@ -70,6 +71,38 @@ export function TurnView({ turn, hidden, onChange, onDelete }: Props) {
       ) : null}
       {more ? <MoreSheet turn={turn} onClose={() => setMore(false)} onChange={onChange} onDelete={onDelete} /> : null}
     </article>
+  );
+}
+
+/** What is easier to read than to hear: the steps, and numbers that were measured. */
+function Beside({ written: { title, items, numbers } }: { written: Written }) {
+  return (
+    <div className="beside">
+      {numbers.length > 0 ? (
+        <dl>
+          {numbers.map((item) => (
+            <div key={item.label}>
+              <dt>{item.label}</dt>
+              <dd>
+                {item.rough ? "About " : ""}
+                {item.value}
+                {item.before ? <small>{item.before === item.value ? "Same as last time" : `${item.before} last time`}</small> : null}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {items.length > 0 ? (
+        <>
+          {title ? <b>{title}</b> : null}
+          <ul>
+            {items.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </div>
   );
 }
 

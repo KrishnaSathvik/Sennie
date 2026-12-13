@@ -1,7 +1,7 @@
 import { after } from "next/server";
 import { z } from "zod";
 import { localMoment, validZone } from "@/lib/dates";
-import { gatherBackground } from "@/lib/server/background";
+import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { limits, networkOf, reserve } from "@/lib/server/limits";
 import { runTurn, speaker, type MediaRow } from "@/lib/server/run-turn";
@@ -19,6 +19,7 @@ const bodySchema = z.object({
   zone: z.string().max(80),
   private: z.boolean(),
   earlier: z.array(z.object({ you: z.string().max(4000), lilt: z.string().max(2000) })).max(6).optional(),
+  cut: z.object({ turn: z.uuid(), words: z.number().int().min(0).max(5000) }).optional(),
 });
 
 /** The turns in one talk, or on one day. */
@@ -96,7 +97,10 @@ export const POST = withUser(async (request, user) => {
         voice: profile.voice,
         memoryOn: profile.memory_enabled && !body.private,
         isPrivate: body.private,
-        background: () => gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private),
+        background: async () => {
+          if (body.cut && !body.private) await markCut(user.id, body.conversation, body.cut);
+          return gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private);
+        },
       },
       send,
     ),

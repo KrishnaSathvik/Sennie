@@ -51,7 +51,7 @@ async function answer(request: IncomingMessage, secret: Buffer): Promise<[number
   if (!body) return [400, { error: "bad-request" }];
   try {
     const { measurements } = await withRecording(body.path, (file) => analyze(file, body.segments, body.transcript, null));
-    return [200, { measurements: measurements.flat() }];
+    return [200, { measurements: measurements.flatMap((items, segment) => items.map((item) => ({ ...item, segment }))) }];
   } catch (error) {
     if (error instanceof Unmeasurable) return [422, { error: error.message }];
     console.error("measure", error instanceof Error ? error.message : "unknown error");

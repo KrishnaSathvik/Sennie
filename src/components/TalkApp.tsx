@@ -15,7 +15,8 @@ import { usePlayer } from "@/lib/client/player";
 import { auth, consent, read } from "@/lib/client/session";
 import { useTalk, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
 import { clock, dayLabel, sentenceDay } from "@/lib/client/when";
-import type { Me, Turn, VoiceId } from "@/lib/types";
+import { heardPart } from "@/lib/reply-stream";
+import type { Me, Turn, TurnRequest, VoiceId } from "@/lib/types";
 
 const STATES: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow"];
 
@@ -32,6 +33,9 @@ const STAGES: Record<Exclude<Stage["name"], "uploading">, string> = {
   listening: "Listening back",
   looking: "Looking closely",
   researching: "Looking it up",
+  opening: "Reading the page",
+  recalling: "Looking back",
+  comparing: "Comparing with last time",
   measuring: "Measuring",
   heard: "I heard",
   noticed: "I noticed",
@@ -55,6 +59,9 @@ export function TalkApp() {
   const [typing, setTyping] = useState(false);
   const [sheet, setSheet] = useState<"add" | "camera" | "save" | null>(forced === "save" ? "save" : null);
   const conversation = useRef<string | null>(null);
+  // Replies they spoke over. A private talk sends only the part that was heard, other talks say where it stopped.
+  const cuts = useRef(new Map<string, number>());
+  const cut = useRef<TurnRequest["cut"]>(undefined);
   const thread = useRef<HTMLDivElement>(null);
   const { keep, stop } = usePlayer();
 
@@ -71,8 +78,13 @@ export function TalkApp() {
     about: () => ({
       conversationId: (conversation.current ??= crypto.randomUUID()),
       private: hidden,
-      earlier: hidden ? turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: turn.reply.slice(0, 2000) })) : undefined,
+      earlier: hidden ? turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 2000) })) : undefined,
+      cut: hidden ? undefined : cut.current,
     }),
+    onCut(next) {
+      cut.current = next;
+      cuts.current.set(next.turn, next.words);
+    },
     onSaved(turn, sent) {
       if (turn.conversationId !== conversation.current) return;
       sent.forEach((item) => keep(item.id, item.url));
@@ -89,6 +101,7 @@ export function TalkApp() {
 
   const fresh = useCallback(() => {
     conversation.current = null;
+    cut.current = undefined;
     reset();
     stop();
     setTurns([]);

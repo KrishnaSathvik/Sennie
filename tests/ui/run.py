@@ -1,8 +1,9 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
 Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
-  python3 tests/ui/run.py PICTURE_FOLDER [flow|screens|drawn|clean]
-"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all four.
+  python3 tests/ui/run.py PICTURE_FOLDER [flow|beside|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all five.
+"beside" has its own guest and needs the worker on 4020.
 """
 import json, os, pathlib, re, subprocess, sys, urllib.request
 from playwright.sync_api import expect, sync_playwright
@@ -182,6 +183,66 @@ def flow(p):
     context.storage_state(path=STATE); browser.close()
 
 
+def beside(p):
+    """Steps and measured numbers under a reply, a comparison, a page they linked, and cutting in."""
+    def notes(name, gap):
+        pitch = f"261.63*pow(2,(mod(floor(t/{gap}),5)*2)/12)"
+        return make(name, "-f", "lavfi", "-i", f"aevalsrc='0.5*exp(-6*mod(t,{gap}))*(sin(2*PI*{pitch}*t)+0.4*sin(4*PI*{pitch}*t))':d=16:s=44100")
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"])
+    context.add_init_script("localStorage.setItem('lilt-save-offered', 'yes')")
+    page = context.new_page(); watch(page)
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    turns = page.locator("article.turn")
+    quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), page.wait_for_timeout(400))
+    def write(words):
+        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+    def share(path, words):
+        button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(path)
+        expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
+        page.get_by_label("Say what it is").fill(words); button("Send").click()
+
+    page.goto(APP + "/talk")
+    write("give me the steps"); quiet(1)
+    expect(turns.last.locator(".beside li")).to_have_count(3); step("steps under the reply")
+
+    share(notes("quick.wav", 0.5), "piano"); quiet(2)
+    with page.expect_response(re.compile(r"/api/turns\?")) as answer: page.reload()
+    first = answer.value.json()[-1]["id"]
+    quiet(2)
+    for _ in range(60):  # The worker measures it on its own time.
+        done = subprocess.run(["docker", "exec", "supabase_db_lilt", "psql", "-U", "postgres", "-Atc", f"select count(*) from measurements m join media_assets a on a.id = m.media_id where a.turn_id = '{first}' and metric = 'tempo'"], capture_output=True, text=True).stdout.strip()
+        if done == "1": break
+        page.wait_for_timeout(1000)
+    assert done == "1", "the first recording was never measured"
+    share(notes("slow.wav", 0.8), "compare")
+    expect(page.get_by_text("Comparing with last time")).to_be_visible(timeout=30_000); quiet(3)
+    tempo = turns.last.locator(".beside dl > div").filter(has_text="Tempo")
+    expect(tempo).to_contain_text("75 BPM"); expect(tempo).to_contain_text("120 BPM last time")
+    page.reload(); quiet(3); expect(tempo).to_contain_text("120 BPM last time"); step("a comparison shows both real numbers, and keeps them")
+
+    write("what does https://example.com/guide say"); quiet(4)
+    expect(turns.last.get_by_role("button", name="Sources")).to_be_visible(); step("a page they linked")
+
+    write("hello there"); expect(page.locator(".caption i.on").nth(3)).to_be_attached(timeout=30_000)
+    button("Jump in").click(); expect(button("Stop and send")).to_be_visible(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(6)
+    asked = [c for c in calls() if c.get("name") == "turn"][-1]["text"]
+    heard = re.search(r"You: (I can read[^\n]*)… \(they stopped you here", asked)
+    assert heard and 4 <= len(heard[1].split()) < 20, asked[-600:]
+    step(f"cutting in: Lilt knows they only heard “{heard[1]}”")
+
+    for width, height, theme in ((320, 640, "light"), (390, 844, "dark"), (1280, 800, "light")):
+        page.set_viewport_size({"width": width, "height": height}); page.emulate_media(color_scheme=theme)
+        for at, name in ((0, "steps"), (2, "numbers")):
+            turns.nth(at).locator(".beside").scroll_into_view_if_needed(); page.wait_for_timeout(400)
+            page.screenshot(path=OUT / f"beside-{name}-{width}.png")
+            found = page.evaluate(CHECK); assert not any(found.values()), found
+    step("the card fits a small phone, a phone and a desktop")
+    page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
+      await fetch('/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + access_token } }) }""")
+    browser.close()
+
+
 SCREENS = [
     ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?state=private"),
     ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
@@ -304,6 +365,7 @@ def clean(p):
 
 with sync_playwright() as p:
     if PART in ("all", "flow"): flow(p)
+    if PART in ("all", "beside"): beside(p)
     if PART in ("all", "screens"): screens(p)
     if PART in ("all", "drawn"): drawn(p)
     if PART in ("all", "clean"): clean(p)

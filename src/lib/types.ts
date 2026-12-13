@@ -28,6 +28,13 @@ export type Activity = {
   excluded: boolean;
 };
 
+/** What is easier to read than to hear. The numbers come from measuring, never from a model. */
+export type Written = {
+  title: string | null;
+  items: string[];
+  numbers: { label: string; value: string; before: string | null; rough: boolean }[];
+};
+
 export type Turn = {
   id: string;
   conversationId: string;
@@ -37,6 +44,7 @@ export type Turn = {
   /** What they said out loud. */
   transcript: string;
   reply: string;
+  written: Written | null;
   crisis: boolean;
   media: Media[];
   heard: Observation[];
@@ -57,11 +65,13 @@ export type TurnRequest = {
   private: boolean;
   /** Only for private talks, which the server cannot look up. */
   earlier?: { you: string; lilt: string }[];
+  /** The reply they cut in on, and how many of its words had been played. */
+  cut?: { turn: string; words: number };
 };
 
 /** One line of the POST /api/turns response body (newline-delimited JSON). */
 export type TurnEvent =
-  | { type: "stage"; stage: "understanding" | "researching" | "measuring" }
+  | { type: "stage"; stage: "understanding" | "researching" | "opening" | "recalling" | "comparing" | "measuring" }
   /** What Lilt noticed, before it replies. */
   | { type: "heard"; notes: string[] }
   /** One spoken piece (base64 MP3) and its words, for captions. */

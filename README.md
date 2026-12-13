@@ -14,7 +14,7 @@ npm run worker      # measures recordings, on 4020
 npm run dev -- -p 3001
 ```
 
-**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up") and the kind of file. To try the real model, clear those two addresses on purpose; that spends real money.
+**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. To try the real model, clear those two addresses on purpose; that spends real money.
 
 Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 
@@ -29,15 +29,31 @@ node --env-file=.env.development.local tests/patterns-api.mjs   # worker stopped
 npm run test:worker                                             # worker stopped
 python3 tests/ui/run.py /tmp/lilt-pictures
 python3 tests/ui/account.py
+node --env-file=.env.development.local tests/quality/run.mjs quality-results
 ```
 
 Everything after `typecheck` needs the app and the stand-in running. They make guests, then delete them. `tests/ui/demo.py` fills a guest with sample history and takes the pictures in `design/screens`.
+
+### How good are the replies?
+
+`tests/quality/cases.mjs` has 107 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, danger flagged, nothing but words), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
+
+Against the stand-in this only proves that the test works. For real scores, which **cost money**, start the gate with a limit and point the app and the judge at it:
+
+```
+GATE_USD=10 node scripts/gate.mjs
+# the app: OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL set to http://127.0.0.1:4030/v1
+JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
+```
+
+The last word is optional: a number runs that many talks from across the list, an area (`safety`) or one name (`cut-stop`) runs only those. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
 
 ## Where things are
 
 - `docs/API.md`: every route and what it returns. `src/lib/types.ts` has the shapes.
 - `src/lib/server/run-turn.ts`: one turn, from attachments to a saved reply.
-- `src/lib/server/astra.ts`: the prompt, the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
+- `src/lib/server/prompts/`: who Lilt is, how it talks, what it may claim, and what it never does.
+- `src/lib/server/astra.ts`: the answer's shape and the model calls. `src/lib/effort.ts` decides how hard it thinks. `voice.ts` is the only file that knows how speech is made.
 - `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day.
 - `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
 - `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.

@@ -1,10 +1,10 @@
 import "server-only";
 import { db, must } from "@/lib/server/db";
 import type { ActivityKind } from "@/lib/activities";
-import type { Media, Source, Turn } from "@/lib/types";
+import type { Media, Source, Turn, Written } from "@/lib/types";
 
 /** Everything needed to show a turn, in one query. */
-export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis,
+export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, written,
   media_assets!media_assets_turn_id_fkey(id, kind, type, seconds, peaks, created_at),
   observations(media_id, description, start_ms, end_ms, uncertainty, created_at),
   activities(id, kind, title, media_id, start_ms, end_ms, excluded, projects(name), practice_targets(name)),
@@ -20,6 +20,7 @@ type Row = {
   reply: string;
   delivery: string;
   crisis: boolean;
+  written: Written | null;
   media_assets: (Media & { created_at: string })[];
   observations: { media_id: string | null; description: string; start_ms: number | null; end_ms: number | null; uncertainty: string | null }[];
   activities: {
@@ -47,6 +48,7 @@ export function toTurn(value: unknown): Turn {
     request: row.request_text,
     transcript: row.transcript,
     reply: row.reply,
+    written: row.written,
     crisis: row.crisis,
     media: [...row.media_assets]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))

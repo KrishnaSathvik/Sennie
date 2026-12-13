@@ -20,7 +20,7 @@ export default function PrivacyPage() {
       <p>Once you have had a few talks, we may also send OpenAI a short summary of your patterns so it can write the “Looking back” note.</p>
 
       <h2>When Lilt looks something up</h2>
-      <p>Only a short search query goes to a search service called Context.dev. Your recording and your conversation do not.</p>
+      <p>Only a short search query goes to a search service called Context.dev. Your recording and your conversation do not. If you type a web address and ask about it, that address goes to Context.dev too, so it can fetch the page.</p>
 
       <h2>What we keep</h2>
       <ul>

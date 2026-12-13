@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { firstSentence, readStringField } from "./reply-stream.ts";
+import { addressIn, firstSentence, heardPart, readStringField, speakable } from "./reply-stream.ts";
 
 test("every prefix of a reply decodes to a prefix of the reply", () => {
   const reply = 'She said "no".\nThat’s \\ hard 😔 café. What now?';
@@ -23,4 +23,21 @@ test("a sentence is only taken once something follows it", () => {
   assert.equal(firstSentence("You don't sound fine."), null);
   assert.equal(firstSentence("You don't sound fine. What"), "You don't sound fine.");
   assert.equal(firstSentence("Oh. You got the job! When"), "Oh. You got the job!");
+});
+
+test("only words are spoken", () => {
+  assert.equal(speakable("## Try **this** 🎉:\n- first (https://a.co/x)\n2. `second`"), "Try this:\nfirst\nsecond");
+  for (const plain of ["1969. That was the year.", "Is 5 * 3 the same as 3 * 5?", "Café, naïve, Don't.", "She said “no”…"]) assert.equal(speakable(plain), plain);
+});
+
+test("a reply is cut where they stopped it", () => {
+  assert.equal(heardPart("One two three.", null), "One two three.");
+  assert.equal(heardPart("One two three.", 3), "One two three.");
+  assert.match(heardPart("One two three.", 2), /^One two… \(they stopped you/);
+  assert.match(heardPart("One two three.", 0), /before you said anything/);
+});
+
+test("only a public web address they typed can be opened", () => {
+  assert.equal(addressIn("look at https://example.com/a?b=1, please"), "https://example.com/a?b=1");
+  for (const no of ["no link", "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]/", "https://me:pass@example.com", "http://db.internal/x", "file:///etc/passwd"]) assert.equal(addressIn(no), null, no);
 });

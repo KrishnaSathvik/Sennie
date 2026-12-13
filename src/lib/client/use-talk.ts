@@ -10,7 +10,7 @@ import type { Turn, TurnEvent, TurnRequest, VoiceId } from "@/lib/types";
 export type TalkState = "idle" | "permission" | "denied" | "listening" | "thinking" | "replying" | "limit" | "offline" | "failed" | "slow";
 
 /** What is happening while someone waits. */
-export type Stage = { name: "uploading"; share: number } | { name: "reading" | "listening" | "looking" | "researching" | "measuring" | "heard" | "noticed" };
+export type Stage = { name: "uploading"; share: number } | { name: "reading" | "listening" | "looking" | "heard" | "noticed" | Exclude<Extract<TurnEvent, { type: "stage" }>["stage"], "understanding"> };
 
 /** A caption word and when it is spoken, on the speaker's clock. Infinity until its piece of sound begins. */
 export type Word = { text: string; at: number };
@@ -24,7 +24,7 @@ const UPLOAD_PATIENCE = 60_000;
 const replyPatience = (seconds: number) => 30_000 + seconds * 100;
 const SECOND_WIND = 8_000;
 
-type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; deliveries: Delivery[]; asked: boolean };
+type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; cut?: TurnRequest["cut"]; deliveries: Delivery[]; asked: boolean };
 
 /** Throws away uploads that will never be sent. */
 function discard(message: Pending | null) {
@@ -47,7 +47,9 @@ type Options = {
   voice: VoiceId;
   original: boolean;
   /** Read when a message is first sent, not when it is tried again. */
-  about: () => { conversationId: string; private: boolean; earlier?: TurnRequest["earlier"] };
+  about: () => { conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; cut?: TurnRequest["cut"] };
+  /** They spoke over a reply after hearing this many of its words. */
+  onCut: (cut: NonNullable<TurnRequest["cut"]>) => void;
   onSaved: (turn: Turn, sent: Draft[]) => void;
   /** Hands back something they had put together, so cancelling does not lose it. */
   onReturned: (message: Message) => void;
@@ -71,6 +73,8 @@ export function useTalk(options: Options) {
   const speaker = useRef<Speaker | null>(null);
   const request = useRef<AbortController | null>(null);
   const pending = useRef<Pending | null>(null);
+  /** The reply being spoken and its words so far. */
+  const saying = useRef<{ turn: string; words: Word[] } | null>(null);
   const cap = useRef(0);
   // Every tap starts a new round. Anything still arriving from an older round is ignored.
   const round = useRef(0);
@@ -102,6 +106,8 @@ export function useTalk(options: Options) {
     setStage(message.deliveries.every((item) => item.done) ? waiting : { name: "uploading", share: 0 });
     setNotes([]);
     setWords([]);
+    saying.current = { turn: message.id, words: [] };
+    const said = saying.current.words;
     setState("thinking");
 
     const controller = new AbortController();
@@ -160,6 +166,7 @@ export function useTalk(options: Options) {
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         private: message.private,
         earlier: message.earlier,
+        cut: message.cut,
       };
       patience(replyPatience(seconds));
       message.asked = true;
@@ -199,6 +206,7 @@ export function useTalk(options: Options) {
           window.clearTimeout(nudge);
           const bytes = Uint8Array.from(atob(event.audio), (char) => char.charCodeAt(0));
           const piece = event.text.split(/\s+/).filter(Boolean).map((text) => ({ text, at: Infinity }));
+          said.push(...piece);
           if (current()) setWords((list) => [...list, ...piece]);
           playing = voice.play(bytes.buffer, (sound, at) => {
             if (!current()) return;
@@ -244,7 +252,7 @@ export function useTalk(options: Options) {
   const submit = useCallback(
     async (message: Message) => {
       void wakeAudio(); // Inside the tap, or phones refuse to play the reply.
-      const { conversationId, private: hidden, earlier } = latest.current.about();
+      const { conversationId, private: hidden, earlier, cut } = latest.current.about();
       drop();
       pending.current = {
         ...message,
@@ -252,6 +260,7 @@ export function useTalk(options: Options) {
         conversationId,
         private: hidden,
         earlier,
+        cut,
         deliveries: message.media.map((draft) => new Delivery(draft)),
         asked: false,
       };
@@ -281,6 +290,10 @@ export function useTalk(options: Options) {
   }, [submit]);
 
   const listen = useCallback(async () => {
+    if (state === "replying" && saying.current) {
+      const now = clock.current();
+      latest.current.onCut({ turn: saying.current.turn, words: saying.current.words.filter((word) => word.at <= now).length });
+    }
     quiet();
     const mine = round.current;
     drop();
@@ -297,7 +310,7 @@ export function useTalk(options: Options) {
       console.error("mic", error);
       if (mine === round.current) setState("denied");
     }
-  }, [drop, finish, quiet]);
+  }, [drop, finish, quiet, state]);
 
   const tap = useCallback(async () => {
     if (state === "listening") return finish();

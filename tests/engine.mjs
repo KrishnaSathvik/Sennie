@@ -163,12 +163,79 @@ test("crisis is flagged and never searched", async () => {
   assert.deepEqual(result.turn.activities.map((item) => [item.kind, item.title]), [["personal_conversation", "A talk"]]);
   assert.equal(sql(`select count(*) from turn_topics where turn_id='${result.turn.id}'`), "0");
 });
+test("a crisis talk is never brought up again", async () => {
+  await turn(a, { text: "crisis about the lighthouse" });
+  await turn(a, { text: "draw me a lighthouse" });
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /crisis about/);
+  await turn(a, { text: "remember when lighthouse" });
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /crisis about/);
+});
 test("a later message knows what was noticed before", async () => {
   const conversation = crypto.randomUUID();
   const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   await turn(a, { text: "piano", media: [media.id], conversation });
   await turn(a, { text: "what did you notice?", conversation });
   assert.match((await astraCalls()).at(-1).text, /you noticed: /);
+});
+test("a link they typed is read, only that one, and kept as a source", async () => {
+  const result = await turn(a, { text: "what does https://example.com/guide? say" });
+  assert.match(result.kinds, /^understanding opening voice /);
+  assert.deepEqual([result.turn.sources.length, result.turn.sources[0].url], [1, "https://example.com/guide"]);
+  const scrapes = (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "scrape");
+  assert.equal(scrapes.at(-1).url, "https://example.com/guide");
+  const broken = await turn(a, { text: "and https://example.com/broken" });
+  assert.match(broken.turn.reply, /couldn't open/);
+  const inside = await turn(a, { text: "read http://127.0.0.1:4010/calls" });
+  assert.match(inside.turn.reply, /couldn't open/);
+  assert.equal((await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "scrape").length, scrapes.length + 1);
+});
+test("looking back searches their own talks, but not in private or with memory off", async () => {
+  const found = await turn(a, { text: "remember when gap year" });
+  assert.match(found.kinds, /recalling/);
+  await turn(b, { text: "my gap year secret" });
+  const again = await turn(a, { text: "remember when secret" });
+  assert.match(again.turn.reply, /can't find/);
+  const before = (await astraCalls()).length;
+  const hidden = await turn(a, { text: "remember when Clair", private: true });
+  assert.doesNotMatch(hidden.kinds, /recalling/);
+  assert.match((await astraCalls()).at(-1).text, /private talk, so nothing from before/);
+  await a.call("me", { method: "PATCH", json: { memoryEnabled: false } });
+  await turn(a, { text: "remember when Clair" });
+  assert.match((await astraCalls()).at(-1).text, /memory off/);
+  await a.call("me", { method: "PATCH", json: { memoryEnabled: true } });
+  assert.equal((await astraCalls()).length, before + 4);
+});
+test("a comparison uses the last one of the same piece, and says when there is none", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const same = await turn(a, { text: "compare", media: [media.id] });
+  assert.match(same.kinds, /comparing/);
+  const { text } = (await astraCalls()).at(-1);
+  assert.match(text, /"earlier_one":\{"date":"[\d-]+","noticed":\["The opening is soft and even/);
+  const other = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const fresh = await turn(a, { text: "compare new piece", media: [other.id] });
+  assert.match(fresh.turn.reply, /don't have an earlier one/);
+  assert.equal(fresh.turn.written, null);
+});
+test("what they did not hear is marked, and what was typed decides how hard it thinks", async () => {
+  const conversation = crypto.randomUUID();
+  const first = await turn(a, { conversation, text: "hello there" });
+  await turn(a, { conversation, text: "wait, explain why in detail", cut: { turn: first.turn.id, words: 3 } });
+  const call = (await astraCalls()).at(-1);
+  assert.match(call.text, /You: I can read… \(they stopped you here/);
+  assert.deepEqual([call.effort, call.most], ["medium", 8000]);
+  await turn(b, { conversation: crypto.randomUUID(), text: "hi", cut: { turn: first.turn.id, words: 1 } });
+  assert.equal(sql(`select heard_words from turns where id='${first.turn.id}'`), "3");
+  assert.equal((await turn(a, { text: "hi", cut: { turn: "x", words: -1 } })).status, 400);
+});
+test("steps are written, never in a crisis, and spoken words are only words", async () => {
+  const steps = await turn(a, { text: "give me the steps" });
+  assert.deepEqual(steps.turn.written, { title: "A short warm-up", items: ["Hum down from a comfortable note, five times", "Sing the two notes of the jump, slowly", "Put the line back together"], numbers: [] });
+  const [again] = await a.json(`turns?conversation=${steps.turn.conversationId}`);
+  assert.deepEqual(again.written, steps.turn.written);
+  const marked = await turn(a, { text: "markdown" });
+  assert.equal(marked.turn.reply, "Here's one idea. Have a look at the guide when you can. It's a good one.");
+  assert.equal(marked.events.filter((event) => event.type === "voice").map((event) => event.text).join(" "), marked.turn.reply);
+  assert.equal((await turn(a, { text: "crisis steps" })).turn.written, null);
 });
 test("search and paging in earlier talks", async () => {
   assert.ok((await a.json("conversations?q=clair")).length >= 1);
@@ -273,7 +340,8 @@ test("deleting an account leaves nothing", async () => {
   for (const who of [a, b]) {
     assert.equal((await who.call("me", { method: "DELETE" })).status, 200);
     const tables = sql("select table_name from information_schema.columns where table_schema='public' and column_name='user_id'").split("\n");
-    for (const table of tables) assert.equal(sql(`select count(*) from ${table} where user_id='${who.id}'`), "0", table);
+    // In one go: many slow checks would outlast the server's idle connection, and the next request would use a closed one.
+    assert.equal(sql(tables.map((table) => `select '${table}' where exists (select 1 from ${table} where user_id='${who.id}')`).join(" union all ")), "");
     assert.equal(sql(`select count(*) from storage.objects where name like '${who.id}/%'`), "0");
     assert.equal(sql(`select count(*) from auth.users where id='${who.id}'`), "0");
   }
@@ -286,7 +354,7 @@ for (const [name, work] of tests) {
     console.log("ok  ", name);
   } catch (error) {
     failed++;
-    console.log("FAIL", name, "\n     ", String(error.stack).split("\n").slice(0, 8).join("\n      "));
+    console.log("FAIL", name, "\n     ", `${error.stack}${error.cause ? `\ncause: ${error.cause}` : ""}`.split("\n").slice(0, 12).join("\n      "));
   }
 }
 await Promise.all([a, b].map((who) => who.call("me", { method: "DELETE" }).catch(() => {})));
