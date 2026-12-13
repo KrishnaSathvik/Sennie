@@ -47,6 +47,7 @@ const astraCalls = async () => (await (await fetch("http://127.0.0.1:4010/calls"
 const tests = [];
 const test = (name, work) => tests.push([name, work]);
 
+sql("delete from network_usage"); // Earlier runs today count towards the limit for one network.
 const a = await guest();
 const b = await guest();
 let piano;

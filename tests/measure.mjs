@@ -16,6 +16,7 @@ const pitch = "261.63*pow(2,(mod(floor(t*2),5)*2)/12)";
 execFileSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", `aevalsrc='0.5*exp(-6*mod(t,0.5))*(sin(2*PI*${pitch}*t)+0.4*sin(4*PI*${pitch}*t))':d=16:s=44100`, path]);
 const bytes = readFileSync(path);
 
+execFileSync("docker", ["exec", "supabase_db_lilt", "psql", "-U", "postgres", "-qc", "delete from network_usage"]); // Earlier runs today count.
 const signup = await (await fetch(`${SUPABASE}/auth/v1/signup`, { method: "POST", headers: { apikey: PUBLIC, "content-type": "application/json" }, body: "{}" })).json();
 const call = (route, method = "GET", json) => fetch(`${APP}/api/${route}`, { method, headers: { authorization: `Bearer ${signup.access_token}`, "content-type": "application/json" }, body: json && JSON.stringify(json) });
 try {
