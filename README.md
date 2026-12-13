@@ -1,28 +1,46 @@
 # Lilt
 
-The friend who hears how you sound. Product and design notes are in [docs](docs/README.md).
+A companion you can talk to, sing to, play for, or show things to. It listens to the recording itself, answers out loud, remembers what you let it, and keeps track of what you keep coming back to.
 
 ## Run it
 
-Needs Docker running and `OPENAI_API_KEY` in `.env.local`. The local Supabase keys are in `.env.development.local`; `supabase status -o env` prints them again.
+Needs Docker, `ffmpeg` and Node 26 (the worker runs TypeScript directly). The spoken stand-in voice needs macOS.
 
 ```
 npm install
-npm run db      # local accounts, database and clip storage
+npm run db          # accounts, database, file storage and the queue
+npm run stand-in    # free stand-in for OpenAI and Context.dev, on 4010
+npm run worker      # measures recordings, on 4020
 npm run dev -- -p 3001
-npm test
 ```
 
-Sign-in codes sent locally arrive at http://127.0.0.1:55324. Every screen is listed at `/screens` while developing.
+**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up") and the kind of file. To try the real model, clear those two addresses on purpose; that spends real money.
+
+Sign-in codes sent locally arrive at http://127.0.0.1:55324.
+
+## Test it
+
+```
+npm test
+npm run typecheck
+node --env-file=.env.development.local tests/engine.mjs
+node --env-file=.env.development.local tests/patterns-api.mjs
+```
+
+The last two need everything above running. They make guests, then delete them.
 
 ## Where things are
 
-- `src/app/api/turn` is one turn: clip in, voice out as it is written, then saved.
-- `src/lib/server/astra.ts` holds the prompt, the answer shape and the voices.
-- `src/lib/patterns.ts` decides what the patterns page may claim, and when to stay quiet.
-- `src/lib/client/use-talk.ts` runs the talk screen. `voice.ts` records and plays.
-- `supabase/migrations` is the database. Browsers cannot read the tables; only the server can.
+- `docs/API.md`: every route and what it returns. `src/lib/types.ts` has the shapes.
+- `src/lib/server/run-turn.ts`: one turn, from attachments to a saved reply.
+- `src/lib/server/astra.ts`: the prompt, the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
+- `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day.
+- `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
+- `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.
+- `supabase/migrations`: the database. Browsers cannot read any table; only the server can.
 
 ## Before going live
 
-`.env.example` lists the settings. The hosted Supabase project needs anonymous sign-ins turned on, the code email template from `supabase/templates`, and its own email sender.
+`.env.example` lists the settings. Also needed: a hosted Supabase project with anonymous sign-ins on, the code email from `supabase/templates` and its own email sender; somewhere to run `Dockerfile.worker`; and real company details in the privacy and terms pages.
+
+`gpt-4o-mini-tts`, the voice, shuts down on January 6, 2027. Replace it in `voice.ts` before then.
