@@ -1,0 +1,294 @@
+"""Uses the whole app the way a person would, then looks at every screen.
+
+Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
+  python3 tests/ui/run.py PICTURE_FOLDER [flow|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all four.
+"""
+import json, pathlib, re, subprocess, sys, urllib.request
+from playwright.sync_api import expect, sync_playwright
+
+APP = "http://localhost:3001"
+OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
+PART = sys.argv[2] if len(sys.argv) > 2 else "all"
+STATE, IDS = OUT / "guest.json", OUT / "ids.json"
+FAKE = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required"]
+problems = []
+
+
+def calls():
+    return json.load(urllib.request.urlopen("http://127.0.0.1:4010/calls"))
+
+
+def make(name, *args):
+    path = OUT / name
+    if not path.exists():
+        subprocess.run(["ffmpeg", "-v", "error", "-y", *args, str(path)], check=True)
+    return str(path)
+
+
+def watch(page):
+    # The ones left out are failures made on purpose below.
+    page.on("pageerror", lambda e: problems.append(f"{page.url} {e}"))
+    page.on("console", lambda m: m.type == "error" and not re.search("Failed to load resource|talk DetailedError|talk Error: turn 500", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+
+
+def step(name):
+    print("ok", name, flush=True)
+
+
+def flow(p):
+    piano = make("piano.m4a", "-f", "lavfi", "-i", "sine=440:d=8,volume='if(lt(t,4),0.2,0.9)':eval=frame")
+    big = make("big.wav", "-f", "lavfi", "-i", "anoisesrc=d=100:a=0.3", "-ar", "48000", "-ac", "2")
+    photo = make("plant.png", "-f", "lavfi", "-i", "testsrc=d=1:s=640x480", "-frames:v", "1")
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone", "camera"])
+    page = context.new_page(); watch(page)
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    turns = page.locator("article.turn")
+    quiet = lambda count: (expect(turns).to_have_count(count, timeout=40_000), page.wait_for_timeout(400))
+
+    page.goto(APP + "/talk")
+    expect(page.get_by_text("Talk, play something, or show me")).to_be_visible()
+    button("Type", exact=True).click()
+    page.get_by_label("Type to Lilt").fill("I finally called my sister")
+    page.keyboard.press("Enter")
+    expect(page.locator(".caption i.on").first).to_be_attached(timeout=30_000)
+    page.screenshot(path=OUT / "flow-caption.png")
+    quiet(1); step("typed message, spoken captions, saved turn")
+    if page.get_by_role("heading", name="Keep this talk").is_visible():
+        button("Not now").click()
+    talk = page.url
+
+    button("Talk", exact=True).click()
+    expect(button("Stop and send")).to_be_visible()
+    page.wait_for_timeout(2500); page.screenshot(path=OUT / "flow-listening.png")
+    button("Stop and send").click()
+    expect(page.locator(".caption")).to_be_visible(timeout=30_000)
+    button("Jump in").click()
+    expect(button("Stop and send")).to_be_visible()
+    button("Discard").click(); quiet(2); step("spoken recording, jumping in, the cut-off reply is still saved")
+
+    button("Add", exact=True).click()
+    page.get_by_role("switch", name="Keep original sound").click()
+    page.locator("input[type=file]").set_input_files(piano)
+    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
+    page.get_by_label("Say what it is").fill("piano goal")
+    page.wait_for_timeout(400); page.screenshot(path=OUT / "flow-preview.png")
+    button("Play your recording").click(); expect(button("Stop", exact=True)).to_be_visible(); button("Stop", exact=True).click()
+    button("Send").click()
+    quiet(3); step("recording and words together")
+
+    last = turns.last
+    last.get_by_role("button", name="What I").click()
+    last.get_by_role("button", name=re.compile("^Play from")).last.click()
+    expect(last.get_by_role("button", name="Stop", exact=True)).to_be_visible(timeout=10_000)
+    page.wait_for_timeout(700)
+    lit = last.locator(".bars i.on").count()
+    assert lit > 20, f"a note half way in should start half way in, lit {lit}"
+    last.get_by_role("button", name="Stop", exact=True).click(); step("a note plays its moment")
+
+    last.locator(".chip").first.click()
+    page.get_by_role("textbox", name="Project").fill("Recital"); button("Save", exact=True).click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    last.get_by_role("button", name="More").click()
+    button("Yes", exact=True).click(); expect(button("Yes", exact=True)).to_have_attribute("aria-pressed", "true")
+    button("Save this moment").click(); page.get_by_label("A note, if you like").fill("The quiet part"); button("Save", exact=True).click()
+    expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); step("correct, helpful, save a moment")
+
+    button("Add", exact=True).click(); button("Record video").click()
+    button("Start recording").click(timeout=15_000)
+    page.wait_for_timeout(2500); page.screenshot(path=OUT / "flow-camera.png")
+    button("Stop recording").click()
+    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=15_000)
+    page.get_by_label("Say what it is").fill("look up how to blend the sky")
+    button("Add another").click(); page.locator("input[type=file]").set_input_files(photo)
+    expect(page.locator(".ready li")).to_have_count(2); page.wait_for_timeout(800); page.screenshot(path=OUT / "flow-two.png")
+    button("Send").click()
+    expect(page.locator(".notes li").first).to_be_visible(timeout=30_000); page.screenshot(path=OUT / "flow-heard.png"); quiet(4)
+    last = turns.last
+    last.get_by_role("button", name="Sources").click()
+    last.get_by_role("button", name=re.compile("^Save: ")).first.click()
+    expect(last.get_by_role("button", name=re.compile("^Saved: "))).to_have_count(1); step("video and photo, looking something up, saving a source")
+
+    # A large file that loses its connection half way goes on from where it was.
+    sent = []
+    def note(request):
+        if "/upload/resumable" in request.url and request.method in ("POST", "PATCH"):
+            sent.append(int(request.headers.get("upload-offset", 0)))
+    page.on("request", note)
+    cut = {"on": True}
+    def stop_pieces(route):
+        offset = int(route.request.headers.get("upload-offset", 0))
+        route.abort() if cut["on"] and route.request.method == "PATCH" and offset > 0 else route.continue_()
+    page.route("**/upload/resumable/**", stop_pieces)
+    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(big)
+    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
+    button("Send").click()
+    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=60_000)
+    page.screenshot(path=OUT / "flow-failed.png")
+    cut["on"] = False; sent.clear()
+    button("Try again").click(); quiet(5)
+    assert sent and min(sent) > 0, f"started again from nothing: {sent}"
+    page.unroute("**/upload/resumable/**"); step(f"large upload goes on from byte {min(sent)}")
+
+    # The reply fails. The clip is already there, so only the question is asked again.
+    inits = []
+    page.on("request", lambda r: r.url.endswith("/media/init") and inits.append(r.url))
+    page.route("**/api/turns", lambda r: r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.continue_())
+    button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click()
+    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=30_000)
+    page.unroute("**/api/turns"); button("Try again").click(); quiet(6)
+    assert len(inits) == 1, f"sent the clip {len(inits)} times"; step("a failed reply is asked again without sending the clip again")
+
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow one"); page.keyboard.press("Enter")
+    expect(button("Cancel")).to_be_visible(); page.wait_for_timeout(1200); button("Cancel").click()
+    expect(page.get_by_label("Type to Lilt")).to_have_value("slow one", timeout=10_000)
+    button("Stop typing").click(); page.reload(); quiet(6); step("cancel gives the words back and saves nothing")
+
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("crisis"); page.keyboard.press("Enter"); quiet(7)
+    expect(page.get_by_role("link", name="Call 988")).to_be_visible(); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
+
+    context.set_offline(True); button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("sent without a connection"); page.keyboard.press("Enter")
+    expect(page.get_by_text("No connection")).to_be_visible(); context.set_offline(False); quiet(8); step("waits for the connection, then sends itself")
+
+    turns.last.get_by_role("button", name="More").click(); button("Delete this turn").click(); button("Delete it").click(); quiet(7); step("delete a turn")
+
+    asked = len(calls())
+    button("Private").click(); expect(page.get_by_text("Nothing from this one is kept")).to_be_visible()
+    for words in ("my secret plan", "and one more thing"):
+        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+        page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
+    button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(3)
+    assert "my secret plan" in [c for c in calls()[asked:] if c.get("name") == "turn"][1]["text"], "the second turn should know the first"
+    expect(turns.last.get_by_role("button", name="More")).to_have_count(0)
+    turns.last.get_by_role("button", name="Play your recording").click(); expect(turns.last.get_by_role("button", name="Stop", exact=True)).to_be_visible()
+    page.screenshot(path=OUT / "flow-private.png")
+    assert "id=" not in page.url
+    page.goto(talk); quiet(7)
+    button("Talks").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
+    page.get_by_label("Search your talks").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
+    page.keyboard.press("Escape")
+
+    page.goto(talk); quiet(7)
+    with page.expect_response(re.compile("/api/turns")) as answer: page.reload()
+    piano_turn = next(t for t in answer.value.json() if t["request"] == "piano goal")
+    page.goto(f"{APP}/recordings/{piano_turn['id']}")
+    expect(page.get_by_text("The quiet part")).to_be_visible();
+    IDS.write_text(json.dumps({"talk": talk, "recording": piano_turn["id"]}))
+    context.storage_state(path=STATE); browser.close()
+
+
+SCREENS = [
+    ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?state=private"),
+    ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
+    ("week", "/patterns"), ("month", "/patterns?period=month"), ("year", "/patterns?period=year"), ("activity", "/patterns/instrument_practice"),
+    ("settings", "/settings"), ("privacy", "/privacy"), ("terms", "/terms"),
+]
+# Sideways scrolling, small targets and controls with no name.
+CHECK = """() => {
+  const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && !e.closest('[inert]') };
+  const all = [...document.querySelectorAll('button,a[href],input,select,textarea,summary')].filter(seen);
+  const name = e => e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '';
+  // Seven days across a 320 wide phone can only be 40 each.
+  const small = all.filter(e => !e.closest('.days') && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
+  const wide = [...document.querySelectorAll('.page,.thread,.side,.ready,.sheet,html')].filter(e => e.scrollWidth > e.clientWidth + 1);
+  return { wide: wide.map(e => e.className || e.tagName), small: small.map(e => name(e).slice(0, 30) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height)), nameless: all.filter(e => !name(e).trim()).map(e => e.outerHTML.slice(0, 90)) } }"""
+
+
+def screens(p):
+    ids = json.loads(IDS.read_text())
+    where = {"TALK": ids["talk"], "RECORDING": f"{APP}/recordings/{ids['recording']}"}
+    engines = [("chromium", p.chromium, FAKE, [320, 390, 768, 1024, 1440], ["light", "dark"]), ("webkit", p.webkit, [], [390, 1440], ["light"])]
+    for engine, kind, args, widths, themes in engines:
+        try:
+            browser = kind.launch(args=args)
+        except Exception as error:
+            print("skipped", engine, str(error).splitlines()[0]); continue
+        for theme in themes:
+            for width in widths:
+                context = browser.new_context(viewport={"width": width, "height": {320: 568, 390: 844, 768: 1024}.get(width, 900)}, color_scheme=theme, storage_state=str(STATE))
+                page = context.new_page(); watch(page)
+                for name, path in SCREENS:
+                    page.goto(where.get(path, APP + path)); page.wait_for_timeout(1100)
+                    page.screenshot(path=OUT / f"{engine}-{theme}-{width}-{name}.png")
+                    found = {key: value for key, value in page.evaluate(CHECK).items() if value}
+                    if found: print(engine, theme, width, name, found)
+                    inner = page.locator(".page")
+                    if inner.count() and width in (390, 1440):
+                        # The page scrolls inside the frame, so make the window as tall as what it holds.
+                        tall = inner.evaluate("e => e.scrollHeight") + 60
+                        size = page.viewport_size
+                        page.set_viewport_size({"width": width, "height": min(tall, 6000)}); page.wait_for_timeout(300)
+                        page.screenshot(path=OUT / f"{engine}-{theme}-{width}-{name}-full.png"); page.set_viewport_size(size)
+                context.close()
+        browser.close()
+
+
+def drawn(p):
+    """Things that need weeks of history or real singing, from written answers."""
+    ids = json.loads(IDS.read_text()); rid = ids["recording"]
+    at = lambda day: f"2026-12-{day:02}T15:00:00Z"
+    browser = p.chromium.launch(args=FAKE)
+    for theme, width in (("light", 390), ("dark", 1440)):
+        page = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, storage_state=str(STATE)).new_page(); watch(page)
+        done = []
+        def recording(route):
+            view = json.loads(route.fetch().text())
+            media = view["turn"]["media"][0]; act = view["turn"]["activities"][0]["id"]
+            fact = lambda metric, label, value, quality: {"metric": metric, "label": label, "value": value, "unit": "", "startMs": None, "endMs": None, "method": "Worked out from the sound", "quality": quality}
+            pitch = {"stepMs": 40, "midi": [None if i % 50 > 40 else 60 + (i // 50) * 2 + (i % 7) / 20 for i in range(200)]}
+            notes = [{"startMs": i * 400, "endMs": i * 400 + 350, "midi": 60 + [0, 4, 7, 12, 7, 4][i % 6], "level": 1} for i in range(20)]
+            ready = bool(done)
+            view.update(analysis="done" if ready else "running", artifacts={media["id"]: {"peaks": media["peaks"], **({"pitch": pitch} if width == 390 else {"notes": notes})}} if ready else {},
+                measurements=[{"activityId": act, "items": [fact("lowest_note", "Lowest note", 60, "valid"), fact("tempo", "Tempo", 58.2, "estimated")]}] if ready else [],
+                comparable=[{"turnId": "11111111-1111-4111-8111-111111111111", "at": at(2), "title": "Clair de lune, slowly"}])
+            route.fulfill(json=view)
+        comparison = {"basis": "Clair de lune", "first": {"turnId": rid, "at": at(2)}, "latest": {"turnId": rid, "at": at(12)}, "rows": [{"metric": "tempo", "label": "Tempo", "unit": "BPM", "first": 48, "latest": 58}, {"metric": "highest_note", "label": "Highest note", "unit": "note", "first": 72, "latest": 76}]}
+        page.route("**/api/recordings/*", recording)
+        page.route("**/api/compare", lambda route: route.fulfill(json=comparison))
+        page.goto(f"{APP}/recordings/{rid}")
+        expect(page.get_by_text("Still measuring this one")).to_be_visible(timeout=15_000); done.append(True)
+        expect(page.get_by_role("img", name=re.compile("^(Pitch|Notes), from"))).to_be_visible(timeout=20_000)
+        page.get_by_label("Compare with").select_option(index=1)
+        expect(page.get_by_role("cell", name="58 BPM")).to_be_visible()
+        page.set_viewport_size({"width": width, "height": 2400}); page.wait_for_timeout(400); page.screenshot(path=OUT / f"drawn-{theme}-recording.png")
+
+        def patterns(route):
+            view = json.loads(route.fetch().text())
+            points = [{"turnId": rid, "at": at(day), "value": value, "quality": "estimated" if day == 5 else "valid"} for day, value in ((2, 128), (4, 141), (5, 133), (9, 119), (12, 122))]
+            view["reflection"] = {"text": "You came back to the same piece four times, and each time started a little further in.", "turnIds": [rid]}
+            view["sections"] = [{"kind": "instrument_practice", "title": "Music practice", "summary": "5 recordings.", "seconds": 900, "sessions": 5, "widgets": [
+                {"type": "mood-score", "items": [{"label": "Never drawn", "value": "9"}]},
+                {"type": "trend", "label": "Speaking pace", "unit": "wpm", "basis": "Thursday’s talk", "points": points},
+                {"type": "trend", "label": "Highest note", "unit": "note", "basis": "Moon River", "points": [{**point, "value": 70 + index} for index, point in enumerate(points)]},
+                {"type": "compare", "comparison": comparison}]}]
+            route.fulfill(json=view)
+        page.route("**/api/patterns*", patterns)
+        page.goto(APP + "/patterns")
+        dot = page.get_by_role("link", name=re.compile("Dec 5: 133 words a minute, estimated"))
+        dot.focus(); expect(dot.locator("span")).to_be_visible()
+        expect(page.get_by_text("Never drawn")).to_have_count(0)
+        page.locator(".days button:not(:disabled)").first.click(); expect(page.locator(".daycard li").first).to_be_visible()
+        dot.focus(); page.set_viewport_size({"width": width, "height": 2300}); page.wait_for_timeout(400); page.screenshot(path=OUT / f"drawn-{theme}-patterns.png")
+        dot.press("Enter"); page.wait_for_url("**/recordings/*")
+    step("pitch, notes, waiting for measurements, comparing, trends, unknown widgets left out"); browser.close()
+
+
+def clean(p):
+    browser = p.chromium.launch(); page = browser.new_context(storage_state=str(STATE)).new_page()
+    page.goto(APP + "/settings")
+    with page.expect_download() as file: page.get_by_role("button", name="Export my data").click()
+    assert len(json.loads(pathlib.Path(file.value.path()).read_text())["turns"]) == 7; step("export")
+    page.get_by_role("button", name="Delete everything").click()
+    page.get_by_role("dialog").get_by_role("button", name="Delete everything").click()
+    expect(page.get_by_text("Everything is gone")).to_be_visible(timeout=20_000); step("delete everything")
+    browser.close()
+
+
+with sync_playwright() as p:
+    if PART in ("all", "flow"): flow(p)
+    if PART in ("all", "screens"): screens(p)
+    if PART in ("all", "drawn"): drawn(p)
+    if PART in ("all", "clean"): clean(p)
+print("\n".join(problems) or "no script errors")
+sys.exit(bool(problems))

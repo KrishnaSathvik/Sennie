@@ -2,92 +2,36 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { BackIcon, LockIcon, PlayIcon, StopIcon } from "@/components/icons";
+import { useEffect, useRef, useState } from "react";
+import { MiniRing } from "@/components/Ring";
+import { Shell } from "@/components/Shell";
+import { Example, Widgets } from "@/components/widgets";
 import { CHANGED, read } from "@/lib/client/session";
-import { useClip, type Playing } from "@/lib/client/use-clip";
-import { timeLabel } from "@/lib/client/when";
+import { howLong } from "@/lib/client/when";
 import { formatDay, localMoment } from "@/lib/dates";
 import { samplePatterns } from "@/lib/sample";
-import type { Moment, Patterns, TopicBar, Turn } from "@/lib/types";
+import type { PatternsView, Period, Turn } from "@/lib/types";
 
-const weekdays = ["M", "T", "W", "T", "F", "S", "S"] as const;
-const levelFill = ["#dfe4fb", "#b3bef5", "#8092ee", "#4f65e4", "#1c2ea8"] as const;
-const LOAD_FAILED = "Your patterns did not load. Check your connection and try again.";
-
-function talked(seconds: number): string {
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  if (seconds === 0) return "0 min";
-  return minutes < 60 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} hr`;
-}
+const PERIODS: Period[] = ["week", "month", "year"];
+const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function PatternsApp() {
-  const day = useSearchParams().get("day");
-  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? <Day key={day} day={day} /> : <Overview />;
-}
-
-function Day({ day }: { day: string }) {
-  const [turns, setTurns] = useState<Turn[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const clip = useClip();
-
-  useEffect(() => {
-    read<Turn[]>(`turns?day=${day}`).then((list) => setTurns(list ?? []), () => setFailed(true));
-  }, [day]);
-
-  return (
-    <main className="column patterns">
-      <Link className="text-back" href="/patterns">
-        <BackIcon />
-        Your patterns
-      </Link>
-      <h1>{formatDay(day, { month: "long", day: "numeric" })}</h1>
-      {failed ? <p className="empty-copy">{LOAD_FAILED}</p> : null}
-      {turns?.length === 0 ? <p className="empty-copy">No talk on this day.</p> : null}
-      <ul className="day-talks">
-        {turns?.map((turn) => {
-          const when = timeLabel(turn.createdAt);
-          const on = clip.playing?.key === turn.id;
-          return (
-            <li key={turn.id}>
-              <button
-                className="play"
-                type="button"
-                aria-pressed={on}
-                aria-label={`Play ${when}`}
-                onClick={() => void clip.toggle(turn.id, turn.id, when)}
-              >
-                {on ? <StopIcon /> : <PlayIcon />}
-              </button>
-              <div>
-                <p className="when">{when}</p>
-                <p className="you">{turn.transcript}</p>
-                <p className="lilt-said">{turn.reply}</p>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-      {clip.playing ? <Player playing={clip.playing} onClose={clip.stop} /> : null}
-    </main>
-  );
-}
-
-function Overview() {
-  const params = useSearchParams();
   const router = useRouter();
-  const range = params.get("range") === "month" ? "month" : "week";
-  const [patterns, setPatterns] = useState<Patterns | null>(null);
+  const asked = useSearchParams().get("period");
+  const period = PERIODS.find((item) => item === asked) ?? "week";
+  const [view, setView] = useState<PatternsView | null>(null);
   const [failed, setFailed] = useState(false);
-  const [sampleTapped, setSampleTapped] = useState<string | null>(null);
-  const clip = useClip();
 
   useEffect(() => {
     let active = true;
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const load = () =>
-      read<Patterns>(`patterns?zone=${encodeURIComponent(zone)}`).then(
-        (data) => active && setPatterns(data ?? samplePatterns(localMoment(zone).day)),
+      read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`).then(
+        (found) => {
+          if (!active) return;
+          // Nobody has an account before their first talk, so the example is made here.
+          setView(found ?? samplePatterns(localMoment(zone()).day, period));
+          setFailed(false);
+        },
         () => active && setFailed(true),
       );
     void load();
@@ -96,230 +40,175 @@ function Overview() {
       active = false;
       window.removeEventListener(CHANGED, load);
     };
-  }, []);
+  }, [period]);
 
-  if (!patterns) {
-    return <main className="column patterns">{failed ? <p className="empty-copy">{LOAD_FAILED}</p> : null}</main>;
-  }
-
-  const { sample, days, bestDay, month } = patterns;
-  const now = patterns.ranges[range];
-
-  function play(key: string, label: string, moment: Moment) {
-    if (moment.turnId) void clip.toggle(key, moment.turnId, label, moment.startAt);
-    else setSampleTapped(sampleTapped === key ? null : key);
-  }
-
-  const playing: Playing | null =
-    clip.playing ?? (sampleTapped ? { key: sampleTapped, label: "This is a sample. Your own clips play here.", elapsed: 0, failed: false } : null);
-
+  const stale = view?.period !== period;
   return (
-    <main className="column patterns">
-      <div className="page-head">
-        <p className="eyebrow">Your patterns</p>
-        <div className="switch" role="group" aria-label="Range">
-          {(["week", "month"] as const).map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-pressed={range === option}
-              onClick={() => router.replace(option === "month" ? "/patterns?range=month" : "/patterns", { scroll: false })}
-            >
-              {option === "week" ? "Week" : "Month"}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {sample ? <p className="sample-banner">Sample. Talk a few more times to see your own.</p> : null}
-
-      <h1>{now.headline}</h1>
-
-      <div className="numbers">
-        <Figure value={String(now.talks)} caption={now.talks === 1 ? "talk" : "talks"} />
-        <Figure value={talked(now.seconds)} caption="talked" />
-        {now.lightestDay ? <Figure value={now.lightestDay} caption="lightest day" /> : null}
-      </div>
-
-      {days.some((day) => day.height !== null) ? (
-        <section>
-          <h2>Your last 7 days</h2>
-          <p className="section-note">Taller means you sounded lighter.</p>
-          <div className="bars" role="img" aria-label={bestDay ? `${bestDay} was the lightest of your last 7 days.` : "How light you sounded on each of your last 7 days."}>
-            {days.map((day) => (
-              <div key={day.date} className="bar-col">
-                <div className="bar-track">
-                  {day.height === null ? null : (
-                    <div className="bar-fill" data-best={day.best ? "true" : "false"} style={{ height: `${day.height}%` }} />
-                  )}
-                </div>
-                <span>{day.label}</span>
-              </div>
-            ))}
+    <Shell>
+      <main className="page">
+        <div>
+          <div className="rowtop">
+            {view?.sample && !failed ? <p className="example">An example, not you. Yours starts with your first talk.</p> : <p className="soft">Your patterns</p>}
+            <div className="seg" role="group" aria-label="Period">
+              {PERIODS.map((item) => (
+                <button key={item} type="button" aria-pressed={item === period} onClick={() => router.replace(`/patterns?period=${item}`, { scroll: false })}>
+                  {item[0].toUpperCase() + item.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
-          {bestDay ? <p className="section-end">{bestDay} was your lightest day.</p> : null}
-        </section>
-      ) : null}
-
-      <section>
-        <h2>How your month sounded</h2>
-        <div className="legend" aria-hidden="true">
-          <span>lighter</span>
-          {levelFill.map((fill) => (
-            <i key={fill} style={{ background: fill }} />
-          ))}
-          <span>heavier</span>
-        </div>
-        <div className="calendar">
-          {weekdays.map((label, index) => (
-            <span key={index} className="cal-label">
-              {label}
-            </span>
-          ))}
-          {month.days.map(({ date, number, level }, index) => (
-            <button
-              key={date}
-              type="button"
-              className="cal-day"
-              disabled={level === null || sample}
-              data-level={level ?? undefined}
-              style={{
-                gridColumnStart: index === 0 ? month.lead + 1 : undefined,
-                background: level === null ? undefined : levelFill[level],
-              }}
-              aria-label={level === null ? `${month.name} ${number}, no talk` : `${month.name} ${number}, open that day`}
-              onClick={() => router.push(`/patterns?day=${date}`)}
-            >
-              {number}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <Topics title="What lifts you" tone="lift" items={now.lifts} onPlay={play} />
-      <Topics title="What weighs on you" tone="" items={now.weighs} onPlay={play} />
-
-      {now.times.length > 0 ? (
-        <section>
-          <h2>When you sound your best</h2>
-          <div className="times">
-            {now.times.map((item) => (
-              <div key={item.name}>
-                <div className="bar-track time-track">
-                  <div className="bar-fill" style={{ height: `${item.amount}%` }} />
-                </div>
-                <span>{item.name}</span>
+          {failed ? (
+            <>
+              <h1>That did not load.</h1>
+              <p className="lead">Check your connection and open this page again.</p>
+            </>
+          ) : view ? (
+            <Example.Provider value={view.sample}>
+              <div style={{ opacity: stale ? 0.5 : 1 }} aria-busy={stale} key={`${view.period}${view.starts}`}>
+                <View view={view} />
               </div>
-            ))}
-          </div>
-          <p className="section-end">{now.timesNote}</p>
-        </section>
-      ) : null}
+            </Example.Provider>
+          ) : (
+            <h1 className="sr">Patterns</h1>
+          )}
+        </div>
+      </main>
+    </Shell>
+  );
+}
 
-      {now.returning.length > 0 ? (
-        <section>
-          <h2>What you keep coming back to</h2>
-          <ul className="returns">
-            {now.returning.map((item) => (
-              <li key={item.name}>
-                <span>{item.name}</span>
-                <span className="count">{item.count} times</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ) : null}
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-      {now.mismatches.length > 0 ? (
-        <section>
-          <h2>Said fine, didn’t sound fine</h2>
-          <ul className="cards">
-            {now.mismatches.map((item, index) => {
-              const key = `mismatch-${item.turnId ?? index}`;
-              return (
-                <li key={key}>
-                  <button
-                    className="play"
-                    type="button"
-                    aria-pressed={playing?.key === key}
-                    aria-label={`Play “${item.quote}”`}
-                    onClick={() => play(key, item.when, item)}
-                  >
-                    {playing?.key === key ? <StopIcon /> : <PlayIcon />}
-                  </button>
-                  <div>
-                    <p className="quote">“{item.quote}”</p>
-                    <p className="when">{item.when}</p>
-                    <p className="note">{item.note}</p>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ) : null}
-
-      <p className="privacy">
-        <LockIcon />
-        Only you can see this, and you can delete it any time.
+function View({ view }: { view: PatternsView }) {
+  const { overview } = view;
+  return (
+    <>
+      <h1>{view.headline}</h1>
+      <p className="lead">
+        {plural(overview.conversations, "talk")}, {plural(overview.recordings, "recording")}
+        {overview.seconds > 0 ? `, ${howLong(overview.seconds)} in all` : ""}, on {plural(overview.activeDays, "day")}.
       </p>
-
-      {playing ? (
-        <Player
-          playing={playing}
-          onClose={() => {
-            clip.stop();
-            setSampleTapped(null);
-          }}
-        />
+      {view.reflection ? (
+        <section>
+          <h2>Looking back</h2>
+          <p className="lead" style={{ color: "inherit" }}>{view.reflection.text}</p>
+          {view.reflection.turnIds.length > 0 ? (
+            <p className="soft small acts">
+              From
+              {view.reflection.turnIds.map((id, index) => (
+                <Link key={id} href={`/recordings/${id}`}>
+                  recording {index + 1}
+                </Link>
+              ))}
+            </p>
+          ) : null}
+        </section>
       ) : null}
-    </main>
+      <Days view={view} />
+      {view.sections.map((section) => (
+        <section key={section.kind}>
+          <div className="rowtop">
+            <h2>{section.title}</h2>
+            {view.sample ? null : (
+              <Link className="link" href={`/patterns/${section.kind}`} aria-label={`${section.title}, all time`}>
+                All time
+              </Link>
+            )}
+          </div>
+          <p className="lead">{section.summary}</p>
+          <Widgets items={section.widgets} />
+        </section>
+      ))}
+      <p className="soft small" style={{ marginTop: 56 }}>
+        Only you can see this. Turn it off or delete it any time in <Link href="/settings">Settings</Link>.
+      </p>
+    </>
   );
 }
 
-function Figure({ value, caption }: { value: string; caption: string }) {
-  return (
-    <div>
-      <p className="figure">{value}</p>
-      <p className="caption">{caption}</p>
-    </div>
-  );
-}
+type Slot = { key: string; short: string; name: string; seconds: number; talks: number };
 
-function Topics({ title, tone, items, onPlay }: { title: string; tone: string; items: TopicBar[]; onPlay: (key: string, label: string, moment: Moment) => void }) {
-  if (items.length === 0) return null;
+/** One ring for each day, or each month of a year. Bigger means more time. All sit on one line, because height would look like a mood. */
+function Days({ view }: { view: PatternsView }) {
+  const { period, overview, sample } = view;
+  const slots: Slot[] =
+    period === "year"
+      ? [...Map.groupBy(overview.days, (day) => day.date.slice(0, 7))].map(([key, days]) => ({
+          key,
+          short: formatDay(`${key}-01`, { month: "short" }),
+          name: formatDay(`${key}-01`, { month: "long", year: "numeric" }),
+          seconds: days.reduce((sum, day) => sum + day.seconds, 0),
+          talks: days.reduce((sum, day) => sum + day.talks, 0),
+        }))
+      : overview.days.map((day) => ({
+          ...day,
+          key: day.date,
+          short: formatDay(day.date, period === "week" ? { weekday: "short" } : { day: "numeric" }),
+          name: formatDay(day.date, { weekday: "long", month: "long", day: "numeric" }),
+        }));
+  const [picked, setPicked] = useState<string | null>(null);
+  const slot = slots.find((item) => item.key === picked);
+  const most = Math.max(1, ...slots.map((item) => item.seconds));
+  const largest = period === "month" ? 18 : 34;
+  // The area grows with the time, so twice the time looks twice as big.
+  const radius = (seconds: number) => Math.max(8, Math.sqrt(seconds / most) * largest);
+
   return (
     <section>
-      <h2>{title}</h2>
-      <ul className="meters">
-        {items.map((item) => (
-          <li key={item.name}>
-            <button type="button" className="meter-button" aria-label={`Play a talk about ${item.name}`} onClick={() => onPlay(`${title}-${item.name}`, item.name, item)}>
-              <span>{item.name}</span>
-              <span className="meter">
-                <span className={`meter-fill ${tone}`} style={{ width: `${item.amount}%` }} />
-              </span>
-            </button>
-          </li>
+      <h2>{period === "week" ? "Your week" : period === "month" ? "Your month" : "Your year"}</h2>
+      <p className="lead">A bigger ring means more time shared{period === "year" ? " that month" : " that day"}.</p>
+      <div className={`days ${period}`}>
+        {period === "month" ? [..."SMTWTFS"].map((letter, index) => <span className="head" key={index} aria-hidden="true">{letter}</span>) : null}
+        {slots.map((item, index) => (
+          <button
+            key={item.key}
+            type="button"
+            style={period === "month" && index === 0 ? { gridColumnStart: new Date(`${item.key}T00:00:00Z`).getUTCDay() + 1 } : undefined}
+            disabled={item.talks === 0}
+            aria-pressed={item.talks > 0 ? picked === item.key : undefined}
+            aria-label={`${item.name}, ${item.talks === 0 ? "nothing shared" : `${plural(item.talks, "talk")}, ${howLong(item.seconds)}`}`}
+            onClick={() => setPicked(picked === item.key ? null : item.key)}
+          >
+            {item.talks > 0 ? <MiniRing radius={radius(item.seconds)} seed={index * 1.7} /> : <i className="none" />}
+            <span>{item.short}</span>
+          </button>
         ))}
-      </ul>
+      </div>
+      {slot ? <DayCard slot={slot} open={period !== "year" && !sample} /> : null}
     </section>
   );
 }
 
-function Player({ playing, onClose }: { playing: Playing; onClose: () => void }) {
-  const at = Math.floor(playing.elapsed);
+function DayCard({ slot, open }: { slot: Slot; open: boolean }) {
+  const [turns, setTurns] = useState<Turn[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const wanted = useRef(slot.key);
+  useEffect(() => {
+    wanted.current = slot.key;
+    setTurns(null);
+    setFailed(false);
+    if (!open) return;
+    read<Turn[]>(`turns?day=${slot.key}`).then(
+      (list) => wanted.current === slot.key && setTurns(list ?? []),
+      () => wanted.current === slot.key && setFailed(true),
+    );
+  }, [slot.key, open]);
   return (
-    <div className="player">
-      <button className="play play-on-ink" type="button" aria-label="Stop" onClick={onClose}>
-        <StopIcon />
-      </button>
-      <div>
-        <p>{playing.label}</p>
-        <p className="player-meta" role={playing.failed ? "status" : undefined}>
-          {playing.failed ? "That clip did not play. Try again." : `${Math.floor(at / 60)}:${String(at % 60).padStart(2, "0")}`}
-        </p>
-      </div>
+    <div className="daycard" role="status">
+      <h3>{slot.name}</h3>
+      <p className="soft small">
+        {plural(slot.talks, "talk")}, {howLong(slot.seconds)}
+      </p>
+      {failed ? <p className="problem small">That day did not load. Pick it again.</p> : null}
+      {turns ? (
+        <ul className="rows">
+          {turns.map((turn) => (
+            <li key={turn.id}>
+              <Link href={turn.media.length > 0 ? `/recordings/${turn.id}` : `/talk?id=${turn.conversationId}`}>{(turn.activities[0]?.title || turn.request || turn.transcript || "A talk").slice(0, 90)}</Link>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

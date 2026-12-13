@@ -1,104 +1,64 @@
-type IconProps = { className?: string };
+const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-export function MicIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-      />
-      <path
-        d="M7 11.5a5 5 0 0 0 10 0M12 16.5v4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+const Icon = ({ size, children }: { size: number; children: React.ReactNode }) => (
+  <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true">
+    {children}
+  </svg>
+);
 
-export function StopIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="7" y="7" width="10" height="10" rx="2.2" fill="currentColor" />
-    </svg>
-  );
-}
+export const MicIcon = () => (
+  <Icon size={28}>
+    <g {...stroke}>
+      <rect x="10" y="3.5" width="8" height="13" rx="4" />
+      <path d="M5.5 13.5a8.5 8.5 0 0 0 17 0M14 22v3" />
+    </g>
+  </Icon>
+);
 
-export function PlayIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M9.2 7.4v9.2l8-4.6-8-4.6Z" fill="currentColor" />
-    </svg>
-  );
-}
+export const StopIcon = () => (
+  <Icon size={28}>
+    <rect x="7" y="7" width="14" height="14" rx="3.5" fill="currentColor" />
+  </Icon>
+);
 
-export function BackIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M14.5 6.5 8.8 12l5.7 5.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
+export const PlayIcon = () => (
+  <Icon size={18}>
+    <path fill="currentColor" d="M5 2.8v12.4c0 .8.9 1.2 1.5.8l9-6.2a1 1 0 0 0 0-1.6l-9-6.2c-.6-.4-1.5 0-1.5.8Z" />
+  </Icon>
+);
 
-export function PatternsIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M6 16.5v-3.2M12 16.5V7.5M18 16.5v-6"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+export const PauseIcon = () => (
+  <Icon size={18}>
+    <path fill="currentColor" d="M5.2 3h1.2a1.2 1.2 0 0 1 1.2 1.2v9.6A1.2 1.2 0 0 1 6.4 15H5.2A1.2 1.2 0 0 1 4 13.8V4.2A1.2 1.2 0 0 1 5.2 3Zm6.4 0h1.2A1.2 1.2 0 0 1 14 4.2v9.6a1.2 1.2 0 0 1-1.2 1.2h-1.2a1.2 1.2 0 0 1-1.2-1.2V4.2A1.2 1.2 0 0 1 11.6 3Z" />
+  </Icon>
+);
 
-export function MenuIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M5 7.5h14M5 12h14M5 16.5h14"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+export const DownIcon = () => (
+  <Icon size={14}>
+    <path d="m3 5 4 4 4-4" {...stroke} />
+  </Icon>
+);
 
-export function LockIcon({ className }: IconProps) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <rect
-        x="6"
-        y="10.5"
-        width="12"
-        height="8.5"
-        rx="2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-      />
-      <path
-        d="M8.5 10.5V8.2a3.5 3.5 0 0 1 7 0v2.3"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
-  );
-}
+export const PlusIcon = () => (
+  <Icon size={20}>
+    <path d="M10 4v12M4 10h12" {...stroke} />
+  </Icon>
+);
+
+export const CloseIcon = () => (
+  <Icon size={20}>
+    <path d="m5 5 10 10M15 5 5 15" {...stroke} />
+  </Icon>
+);
+
+export const TurnIcon = () => (
+  <Icon size={24}>
+    <path d="M4 10a8 8 0 0 1 14-3.5L20 9M20 4v5h-5M20 14a8 8 0 0 1-14 3.5L4 15M4 20v-5h5" {...stroke} />
+  </Icon>
+);
+
+export const LockIcon = () => (
+  <Icon size={16}>
+    <path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);

@@ -1,0 +1,119 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { TurnIcon } from "@/components/icons";
+import { LIMITS, type Draft } from "@/lib/client/media-file";
+import { consent } from "@/lib/client/session";
+import { film, release, soundWanted, type Recording } from "@/lib/client/voice";
+import { clock } from "@/lib/client/when";
+
+/** Records a video. Nothing is kept until it is stopped. */
+export function Camera({ original, onDone, onClose }: { original: boolean; onDone: (draft: Draft) => void; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const view = useRef<HTMLVideoElement>(null);
+  const stream = useRef<MediaStream | null>(null);
+  const recording = useRef<Recording | null>(null);
+  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [state, setState] = useState<"opening" | "ready" | "recording" | "off">("opening");
+  const [note, setNote] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setState("opening");
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: soundWanted(original) })
+      .then((opened) => {
+        if (!active) return release(opened);
+        stream.current = opened;
+        view.current!.srcObject = opened;
+        consent("camera", true);
+        setState("ready");
+      })
+      .catch((error) => {
+        console.error("camera", error);
+        if (active) setState("off");
+      });
+    return () => {
+      active = false;
+      recording.current?.cancel();
+      recording.current = null;
+      if (stream.current) release(stream.current);
+      stream.current = null;
+    };
+  }, [facing, original]);
+
+  const stop = useCallback(async () => {
+    const running = recording.current;
+    if (!running) return;
+    recording.current = null;
+    const clip = await running.stop();
+    onDone({ id: crypto.randomUUID(), kind: "video", type: clip.blob.type, seconds: clip.seconds, peaks: clip.peaks, blob: clip.blob, url: URL.createObjectURL(clip.blob), originalSound: original });
+  }, [onDone, original]);
+
+  async function start() {
+    const running = await film(stream.current!, original, () => void stop());
+    recording.current = running;
+    setNote(running.note);
+    setSeconds(0);
+    setState("recording");
+  }
+
+  useEffect(() => {
+    if (state !== "recording") return;
+    const started = performance.now();
+    const timer = window.setInterval(() => {
+      const passed = (performance.now() - started) / 1000;
+      setSeconds(passed);
+      if (passed >= LIMITS.videoSeconds) void stop();
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [state, stop]);
+
+  return (
+    <dialog
+      className="camera"
+      ref={dialog}
+      aria-label="Record a video"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <video ref={view} autoPlay muted playsInline data-mirror={facing === "user"} aria-label="What the camera sees" />
+      <div className="said">
+        {state === "recording" ? <p className="time" role="timer">{clock(seconds)}</p> : null}
+        {state === "opening" ? <p role="status">Opening the camera</p> : null}
+        {state === "ready" ? <p>Up to 5 minutes. If someone else is in it, ask them first.</p> : null}
+        {state === "off" ? <p role="alert">The camera or microphone is off. Allow both in your browser’s settings, then open this again.</p> : null}
+        {note ? <p className="small">{note}</p> : null}
+      </div>
+      <div className="bar">
+        <button type="button" onClick={onClose}>
+          {state === "recording" ? "Discard" : "Close"}
+        </button>
+        <button
+          className="shoot"
+          type="button"
+          aria-pressed={state === "recording"}
+          aria-label={state === "recording" ? "Stop recording" : "Start recording"}
+          disabled={state !== "ready" && state !== "recording"}
+          onClick={() => void (state === "recording" ? stop() : start())}
+        />
+        {state === "recording" ? (
+          <span />
+        ) : (
+          <button type="button" aria-label={facing === "user" ? "Use the back camera" : "Use the front camera"} onClick={() => setFacing(facing === "user" ? "environment" : "user")}>
+            <TurnIcon />
+          </button>
+        )}
+      </div>
+    </dialog>
+  );
+}

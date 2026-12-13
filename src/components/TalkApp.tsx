@@ -1,79 +1,127 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { MicIcon, PlayIcon, StopIcon } from "@/components/icons";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Camera } from "@/components/Camera";
+import { AddSheet, Preview, TypeBar } from "@/components/Composer";
+import { LockIcon, MicIcon, StopIcon } from "@/components/icons";
+import { Ring, type RingMode } from "@/components/Ring";
+import { Sheet } from "@/components/Sheet";
+import { Shell } from "@/components/Shell";
 import { SignIn } from "@/components/SignIn";
-import { VoiceShape } from "@/components/VoiceShape";
-import { auth, read } from "@/lib/client/session";
-import { useClip } from "@/lib/client/use-clip";
-import { useTalk, type TalkState } from "@/lib/client/use-talk";
-import { dayLabel, timeLabel } from "@/lib/client/when";
-import type { Turn, VoiceId } from "@/lib/types";
+import { TurnView } from "@/components/TurnView";
+import { LIMITS, type Draft } from "@/lib/client/media-file";
+import { usePlayer } from "@/lib/client/player";
+import { auth, consent, read } from "@/lib/client/session";
+import { useTalk, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
+import { clock, dayLabel, sentenceDay } from "@/lib/client/when";
+import type { Me, Turn, VoiceId } from "@/lib/types";
 
-const states: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow"];
+const STATES: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow"];
 
-const composer: Record<TalkState, string> = {
-  idle: "Tap to talk",
-  permission: "Tap to talk",
-  denied: "The microphone is off. Allow it in your browser settings, then tap to try again.",
-  listening: "Tap when you are done",
-  thinking: "",
-  replying: "",
-  limit: "That’s enough for today. You can talk again tomorrow.",
-  offline: "No connection. Your clip is kept.",
-  failed: "That did not go through. Tap to try again.",
-  slow: "That took too long. Tap to try again.",
+const PROBLEMS: Partial<Record<TalkState, [string, string]>> = {
+  denied: ["The microphone is off", "Allow it in your browser’s settings, then tap the mic. You can also type."],
+  offline: ["No connection", "What you sent is kept. It goes again when you’re back."],
+  slow: ["That took too long", "What you sent is kept. Tap to try again."],
+  failed: ["That did not go through", "What you sent is kept. Tap to try again."],
+  limit: ["That’s enough for today", "You can talk again tomorrow."],
+};
+
+const STAGES: Record<Exclude<Stage["name"], "uploading">, string> = {
+  reading: "Reading",
+  listening: "Listening back",
+  looking: "Looking closely",
+  researching: "Looking it up",
+  measuring: "Measuring",
+  heard: "I heard",
+  noticed: "I noticed",
 };
 
 const SAVE_OFFERED = "lilt-save-offered";
 
 export function TalkApp() {
   const params = useSearchParams();
-  const id = params.get("id");
-  const opened = id && id !== "new" ? id : null;
+  const opened = params.get("id");
   // For looking at a screen from /screens while developing.
   const forced = process.env.NODE_ENV === "development" ? params.get("state") : null;
 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [voice, setVoice] = useState<VoiceId>("calm");
-  const [offerSave, setOfferSave] = useState(forced === "save");
+  const [hidden, setHidden] = useState(forced === "private");
+  const [original, setOriginal] = useState(false);
+  const [text, setText] = useState("");
+  const [media, setMedia] = useState<Draft[]>([]);
+  const [typing, setTyping] = useState(false);
+  const [sheet, setSheet] = useState<"add" | "camera" | "save" | null>(forced === "save" ? "save" : null);
   const conversation = useRef<string | null>(null);
-  const newest = useRef<HTMLDivElement>(null);
-  const clip = useClip();
+  const thread = useRef<HTMLDivElement>(null);
+  const { keep, stop } = usePlayer();
+
+  function add(drafts: Draft[]) {
+    drafts.forEach((item) => keep(item.id, item.url));
+    setMedia((list) => [...list, ...drafts]);
+    setSheet(null);
+  }
 
   const talk = useTalk({
-    initial: states.find((state) => state === forced) ?? "idle",
+    initial: STATES.find((state) => state === forced) ?? "idle",
     voice,
-    conversationId: () => (conversation.current ??= crypto.randomUUID()),
-    onSaved(turn) {
+    original,
+    about: () => ({
+      conversationId: (conversation.current ??= crypto.randomUUID()),
+      private: hidden,
+      earlier: hidden ? turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: turn.reply.slice(0, 2000) })) : undefined,
+    }),
+    onSaved(turn, sent) {
       if (turn.conversationId !== conversation.current) return;
+      sent.forEach((item) => keep(item.id, item.url));
       setTurns((list) => (list.some((item) => item.id === turn.id) ? list : [...list, turn]));
-      window.history.replaceState(null, "", `/talk?id=${turn.conversationId}`);
+      if (!hidden) window.history.replaceState(null, "", `/talk?id=${turn.conversationId}`);
+    },
+    onReturned(message) {
+      setText(message.text);
+      add(message.media);
+      setTyping(message.media.length === 0);
     },
   });
   const { state, reset } = talk;
 
-  useEffect(() => {
-    if (opened && opened === conversation.current) return; // The talk already on screen.
-    const first = conversation.current === null && !opened;
-    conversation.current = opened;
-    if (!first) reset();
+  const fresh = useCallback(() => {
+    conversation.current = null;
+    reset();
+    stop();
     setTurns([]);
     setLoadFailed(false);
-    if (!opened) return;
+    setText("");
+    setMedia([]);
+    setTyping(false);
+  }, [reset, stop]);
+
+  const before = useRef(opened);
+  useEffect(() => {
+    const was = before.current;
+    before.current = opened;
+    if (!opened) {
+      if (was) fresh(); // Without this, going back would leave the old talk on screen.
+      return;
+    }
+    if (opened === conversation.current) return; // Just saved, and already on screen.
+    fresh();
+    conversation.current = opened;
+    setHidden(false);
     let active = true;
     read<Turn[]>(`turns?conversation=${opened}`)
-      .then((list) => active && setTurns((already) => [...(list ?? []), ...already]))
+      .then((list) => active && setTurns((already) => [...(list ?? []).filter((turn) => !already.some((item) => item.id === turn.id)), ...already]))
       .catch(() => active && setLoadFailed(true));
     return () => {
       active = false;
+      conversation.current = null;
     };
-  }, [opened, reset]);
+  }, [opened, fresh]);
 
   useEffect(() => {
-    read<{ voice: VoiceId }>("me").then((me) => me && setVoice(me.voice)).catch(() => {});
+    read<Me>("me").then((me) => me && setVoice(me.voice)).catch(() => {});
   }, []);
 
   // Offered once, after the first talk, when Lilt has finished speaking.
@@ -85,139 +133,294 @@ export function TalkApp() {
       .then(({ data }) => {
         if (!data.session?.user.is_anonymous) return;
         localStorage.setItem(SAVE_OFFERED, "yes");
-        setOfferSave(true);
+        setSheet("save");
       });
   }, [quiet, opened]);
 
   useEffect(() => {
-    newest.current?.scrollIntoView({ block: "end" });
+    if (state === "idle") thread.current?.scrollTo({ top: thread.current.scrollHeight });
   }, [turns.length, state]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      setOfferSave(false);
-      if (state === "permission") reset();
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [reset, state]);
-
-  const mode = state === "listening" || state === "thinking" || state === "replying" ? state : null;
+  const problem = PROBLEMS[state];
+  const busy = state === "listening" || state === "thinking" || state === "replying";
+  const empty = turns.length === 0;
+  const preparing = media.length > 0 && !busy && !problem;
+  const writing = typing && !busy && !preparing;
+  const mode: RingMode = busy ? state : problem ? "problem" : empty ? "idle" : "chat";
   const resting = state === "thinking" || state === "limit";
 
-  function onMic() {
-    clip.stop();
-    void talk.tap();
+  function send() {
+    const message = { text: text.trim(), media };
+    setText("");
+    setMedia([]);
+    setTyping(false);
+    void talk.submit(message);
+  }
+
+  function hide() {
+    fresh();
+    setHidden(!hidden);
+    if (opened) window.history.replaceState(null, "", "/talk");
   }
 
   return (
-    <main className="column talk">
-      <h1 className="sr-only">Talk</h1>
-      <div className="chat">
+    <Shell
+      onNew={fresh}
+      middle={
+        <button className="private" type="button" aria-pressed={hidden} disabled={busy} onClick={hide}>
+          <LockIcon /> Private
+        </button>
+      }
+    >
+      <main className="talk">
+        <h1 className="sr">Talk</h1>
+        <div style={{ visibility: preparing ? "hidden" : undefined }}>
         {loadFailed ? (
-          <p className="chat-empty">That conversation did not load. Check your connection and open it again.</p>
-        ) : turns.length === 0 ? (
-          opened ? null : <p className="chat-empty">Say anything. Lilt hears how you sound.</p>
-        ) : (
-          turns.map((turn, index) => {
-            const day = dayLabel(turn.createdAt);
-            const newDay = index === 0 || day !== dayLabel(turns[index - 1].createdAt);
-            return (
-              <div className="turn" key={turn.id} ref={index === turns.length - 1 ? newest : undefined}>
-                {newDay ? (
-                  <p className="chat-day">
-                    {day} · {timeLabel(turn.createdAt)}
-                  </p>
-                ) : null}
-                <div className="bubble you-bubble">
-                  <button
-                    className="play play-on-light"
-                    type="button"
-                    aria-pressed={clip.playing?.key === turn.id}
-                    aria-label={`Play what you said at ${timeLabel(turn.createdAt)}`}
-                    disabled={mode !== null}
-                    onClick={() => void clip.toggle(turn.id, turn.id, "")}
-                  >
-                    {clip.playing?.key === turn.id && !clip.playing.failed ? <StopIcon /> : <PlayIcon />}
-                  </button>
-                  <p>{turn.transcript}</p>
-                </div>
-                {clip.playing?.key === turn.id && clip.playing.failed ? (
-                  <p className="clip-problem" role="status">
-                    That clip did not play. Tap to try again.
-                  </p>
-                ) : null}
-                <p className="lilt-line">{turn.reply}</p>
-                {turn.crisis ? <Help /> : null}
-              </div>
-            );
-          })
-        )}
-        {mode ? (
-          <div className="listen-stage">
-            <VoiceShape mode={mode} level={talk.level} />
+          <div className="opener">
+            <p className="say">That talk did not load.</p>
+            <p>Check your connection and open it again.</p>
+          </div>
+        ) : !busy && !problem && !empty ? (
+          <div className="thread" ref={thread} tabIndex={-1}>
+            <div>
+              {turns.map((turn, index) => {
+                const day = dayLabel(turn.createdAt);
+                return (
+                  <div key={turn.id}>
+                    {index === 0 || day !== dayLabel(turns[index - 1].createdAt) ? <p className="day">{day}</p> : null}
+                    <TurnView
+                      turn={turn}
+                      hidden={hidden}
+                      onChange={(next) => setTurns((list) => list.map((item) => (item.id === next.id ? next : item)))}
+                      onDelete={(gone) => setTurns((list) => list.filter((item) => item.id !== gone))}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : !busy && !problem && !opened ? (
+          <Opener hidden={hidden} />
+        ) : null}
+
+        {preparing || (writing && mode === "chat") ? null : <Ring mode={mode} level={talk.level} />}
+        <button
+          className="tap"
+          type="button"
+          hidden={writing}
+          data-dim={state === "replying"}
+          aria-disabled={resting}
+          aria-label={state === "listening" ? "Stop and send" : state === "replying" ? "Jump in" : state === "thinking" ? "Lilt is thinking" : state === "limit" ? "Resting until tomorrow" : problem && state !== "denied" ? "Try again" : "Talk"}
+          onClick={() => {
+            stop();
+            void talk.tap();
+          }}
+        >
+          {state === "listening" ? <StopIcon /> : <MicIcon />}
+        </button>
+
+        {state === "thinking" ? (
+          <div className="live" role="status">
+            <p className="stage-name">{talk.stage.name === "uploading" ? `Sending${talk.stage.share > 0 ? ` ${Math.round(talk.stage.share * 100)}%` : ""}` : STAGES[talk.stage.name]}</p>
+            <ul className="notes">
+              {talk.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
           </div>
         ) : null}
-      </div>
-      <div className="composer">
-        <div className="composer-bar">
-          <p className="composer-copy" aria-live="polite">
-            {composer[state]}
-          </p>
-          <button
-            className="voice-btn"
-            type="button"
-            onClick={onMic}
-            disabled={resting}
-            data-dim={resting || state === "replying" ? "true" : "false"}
-            aria-label={state === "listening" ? "Stop and send" : state === "replying" ? "Interrupt and talk" : "Talk"}
-          >
-            {state === "listening" ? <StopIcon /> : <MicIcon />}
-          </button>
+        {state === "replying" ? (
+          <div className="live">
+            <Caption words={talk.words} clock={talk.clock} />
+          </div>
+        ) : null}
+
+        {state === "listening" ? (
+          <div className="hint">
+            <Timer />
+            <span role="status">{talk.micNote ?? (original ? "Keeping the original sound. Tap when you’re done" : "Tap when you’re done")}</span>
+          </div>
+        ) : (
+          <div className="hint" role="status">
+            {problem ? (
+              <>
+                <b>{problem[0]}</b>
+                <span>{problem[1]}</span>
+              </>
+            ) : state === "replying" ? (
+              <span>Tap to jump in</span>
+            ) : empty && !busy && !writing ? (
+              <b>{original ? "Tap to record, original sound" : "Tap to talk"}</b>
+            ) : null}
+          </div>
+        )}
+
+        <div className="dock" hidden={writing}>
+          {state === "listening" ? (
+            <button type="button" onClick={() => reset()}>
+              Discard
+            </button>
+          ) : state === "thinking" ? (
+            <button type="button" onClick={() => void talk.cancel()}>
+              Cancel
+            </button>
+          ) : state === "offline" || state === "slow" || state === "failed" ? (
+            <button type="button" onClick={() => reset()}>
+              Discard
+            </button>
+          ) : state === "limit" ? (
+            <button type="button" onClick={() => reset()}>
+              Close
+            </button>
+          ) : state === "replying" ? null : (
+            <>
+              <button type="button" onClick={() => setTyping(true)}>
+                Type
+              </button>
+              <button type="button" onClick={() => setSheet("add")}>
+                Add
+              </button>
+            </>
+          )}
         </div>
-      </div>
+        </div>
+
+        {preparing ? (
+          <Preview text={text} media={media} onText={setText} onRemove={(gone) => setMedia((list) => list.filter((item) => item.id !== gone))} onAdd={() => setSheet("add")} onSend={send} />
+        ) : writing ? (
+          <TypeBar text={text} onText={setText} onAdd={() => setSheet("add")} onSend={send} onClose={() => setTyping(false)} />
+        ) : null}
+      </main>
 
       {state === "permission" ? (
-        <div className="sheet-layer">
-          <button className="sheet-backdrop" type="button" aria-label="Close" onClick={() => reset()} />
-          <section className="sheet sheet-short" role="dialog" aria-modal="true" aria-labelledby="mic-title">
-            <h2 id="mic-title">Hear you</h2>
-            <p>Lilt needs the microphone so it can hear how you sound, not only what you say.</p>
-            <p>Lilt is an AI, and so is its voice. Your clips are sent to OpenAI to be heard, and saved so you can play them back.</p>
-            <button className="ink-button" type="button" onClick={() => void talk.listen()}>
-              Allow the microphone
-            </button>
-            <button className="text-button" type="button" onClick={() => reset()}>
-              Not now
-            </button>
-          </section>
-        </div>
-      ) : offerSave ? (
-        <div className="sheet-layer">
-          <button className="sheet-backdrop" type="button" aria-label="Close" onClick={() => setOfferSave(false)} />
-          <section className="sheet sheet-short" role="dialog" aria-modal="true" aria-labelledby="save-title">
-            <h2 id="save-title">Save your conversations</h2>
-            <p>So you can hear them again on any phone, and so your patterns have somewhere to live. You can delete them any time.</p>
-            <SignIn onDone={() => setOfferSave(false)} />
-            <button className="text-button" type="button" onClick={() => setOfferSave(false)}>
-              Not now
-            </button>
-          </section>
-        </div>
+        <Sheet title="Let Lilt hear you" onClose={() => reset()}>
+          <p>It needs the microphone to hear how you sound, not only what you say.</p>
+          <p>Lilt is an AI, and so is its voice. Your recordings go to OpenAI to be understood, and are kept so you can play them back. In a private talk they are not kept.</p>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              consent("microphone", true);
+              void talk.listen();
+            }}
+          >
+            Allow the microphone
+          </button>
+          <button
+            className="btn quiet"
+            type="button"
+            onClick={() => {
+              reset();
+              setTyping(true);
+            }}
+          >
+            Type instead
+          </button>
+        </Sheet>
+      ) : sheet === "add" ? (
+        <AddSheet
+          room={LIMITS.attachments - media.length}
+          original={original}
+          onOriginal={setOriginal}
+          onCamera={() => setSheet("camera")}
+          onFiles={(drafts) => {
+            add(drafts);
+            if (problem) reset();
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : sheet === "camera" ? (
+        <Camera
+          original={original}
+          onDone={(draft) => {
+            add([draft]);
+            if (problem) reset();
+          }}
+          onClose={() => setSheet(null)}
+        />
+      ) : sheet === "save" ? (
+        <Sheet title="Keep this talk" onClose={() => setSheet(null)}>
+          <p>Add your email and your talks follow you to any phone. We send a code, no password.</p>
+          <SignIn onDone={() => setSheet(null)} />
+          <button className="btn quiet" type="button" onClick={() => setSheet(null)}>
+            Not now
+          </button>
+        </Sheet>
       ) : null}
-    </main>
+    </Shell>
   );
 }
 
-function Help() {
+/** Something to pick up from last time, or what Lilt is for. */
+function Opener({ hidden }: { hidden: boolean }) {
+  const [line, setLine] = useState<{ text: string; at: string } | null | undefined>(undefined);
+  useEffect(() => {
+    let active = true;
+    read<{ text: string; at: string }>("opener").then((found) => active && setLine(found), () => active && setLine(null));
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (line === undefined) return null;
+  if (hidden) {
+    return (
+      <div className="opener">
+        <p className="say">Nothing from this one is kept.</p>
+        <p>No history, memory or patterns, and recordings are deleted after the reply. OpenAI still hears it to answer you.</p>
+      </div>
+    );
+  }
   return (
-    <p className="help">
-      In the US or Canada, <a href="tel:988">call 988</a> or <a href="sms:988">text 988</a>, any time. Anywhere else,{" "}
-      <a href="https://findahelpline.com" target="_blank" rel="noreferrer">
-        find a line near you
-      </a>
-      . If you are in danger now, call your local emergency number.
+    <div className="opener">
+      <p className="say">{line ? line.text : "Talk, play something, or show me what you’re up to."}</p>
+      <p>{line ? `From your talk ${sentenceDay(line.at)}.` : "Lilt is an AI you talk to out loud."}</p>
+    </div>
+  );
+}
+
+function Timer() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = performance.now();
+    const timer = window.setInterval(() => setSeconds((performance.now() - started) / 1000), 250);
+    return () => window.clearInterval(timer);
+  }, []);
+  const left = LIMITS.audioSeconds - seconds;
+  return (
+    <b className="time" role="timer">
+      {left < 60 ? `${clock(Math.max(0, left))} left` : clock(seconds)}
+    </b>
+  );
+}
+
+/** Each word lights up as it is said. Long replies move up to keep the current line in view. */
+function Caption({ words, clock: now }: { words: Word[]; clock: React.RefObject<() => number> }) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    let shown = -1;
+    const draw = () => {
+      const time = now.current();
+      const spoken = words.findLastIndex((word) => word.at <= time);
+      if (spoken !== shown && line.current) {
+        shown = spoken;
+        const items = [...line.current.children] as HTMLElement[];
+        items.forEach((item, index) => item.classList.toggle("on", index <= spoken));
+        const height = line.current.parentElement!.clientHeight;
+        const at = items[Math.max(0, spoken)];
+        const hiddenPart = at ? at.offsetTop + at.offsetHeight * 2 - height : 0;
+        line.current.style.transform = `translateY(${-Math.max(0, hiddenPart)}px)`;
+      }
+      frame = requestAnimationFrame(draw);
+    };
+    draw();
+    return () => cancelAnimationFrame(frame);
+  }, [words, now]);
+  return (
+    <p className="caption" ref={line} aria-hidden="true">
+      {words.map((word, index) => (
+        <i key={index}>{word.text} </i>
+      ))}
     </p>
   );
 }

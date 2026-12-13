@@ -1,13 +1,13 @@
-import { Suspense } from "react";
-import { Shell } from "@/components/Shell";
+import type { Metadata } from "next";
 import { TalkApp } from "@/components/TalkApp";
+import { Page } from "@/components/Page";
+
+export const metadata: Metadata = { title: "Talk, Lilt" };
 
 export default function TalkPage() {
   return (
-    <Suspense fallback={null}>
-      <Shell>
-        <TalkApp />
-      </Shell>
-    </Suspense>
+    <Page>
+      <TalkApp />
+    </Page>
   );
 }

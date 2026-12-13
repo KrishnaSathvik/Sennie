@@ -1,13 +1,13 @@
-import { Suspense } from "react";
+import type { Metadata } from "next";
 import { PatternsApp } from "@/components/PatternsApp";
-import { Shell } from "@/components/Shell";
+import { Page } from "@/components/Page";
+
+export const metadata: Metadata = { title: "Patterns, Lilt" };
 
 export default function PatternsPage() {
   return (
-    <Suspense fallback={null}>
-      <Shell>
-        <PatternsApp />
-      </Shell>
-    </Suspense>
+    <Page>
+      <PatternsApp />
+    </Page>
   );
 }

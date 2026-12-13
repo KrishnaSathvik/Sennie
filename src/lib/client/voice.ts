@@ -1,5 +1,7 @@
 "use client";
 
+import { squash } from "@/lib/client/media-file";
+
 /** One audio context for the mic, Lilt's voice and the shape. Phones only allow it after a tap. */
 let context: AudioContext | null = null;
 
@@ -9,68 +11,115 @@ export async function wakeAudio(): Promise<AudioContext> {
   return context;
 }
 
-function meter(analyser: AnalyserNode): () => number {
+function loudness(analyser: AnalyserNode): number {
   const samples = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(samples);
+  return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+}
+
+function meter(analyser: AnalyserNode): () => number {
   let level = 0;
   return () => {
-    analyser.getFloatTimeDomainData(samples);
-    const loudness = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
     // The square root keeps a quiet voice visible. Rise fast, fall slowly.
-    const target = Math.min(1, Math.sqrt(loudness * 3));
+    const target = Math.min(1, Math.sqrt(loudness(analyser) * 3));
     level += (target - level) * (target > level ? 0.45 : 0.12);
     return level;
   };
 }
 
-export type Clip = { blob: Blob; seconds: number };
-
-export type Recording = { level: () => number; stop: () => Promise<Clip>; cancel: () => void };
+export type Clip = { blob: Blob; seconds: number; peaks: number[] };
+export type Recording = { level: () => number; note: string | null; stop: () => Promise<Clip>; cancel: () => void };
 
 // MP4 first: every phone can play it back. Older Chrome and Firefox only record WebM.
-const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
+const SOUND = ["audio/mp4;codecs=mp4a.40.2", "audio/mp4", "audio/webm;codecs=opus", "audio/webm"];
+const FILM = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm"];
 
-export async function record(): Promise<Recording> {
+/** Original sound is for music: the browser is asked to change nothing. */
+export const soundWanted = (original: boolean): MediaTrackConstraints =>
+  // No levelling or noise removal either way: a quiet voice and the room are part of what Lilt hears.
+  ({ echoCancellation: !original, autoGainControl: false, noiseSuppression: false });
+
+/** What the browser did with the request, when it was not what was asked for. */
+function soundGiven(stream: MediaStream, original: boolean): string | null {
+  const given = stream.getAudioTracks()[0]?.getSettings();
+  if (!original || !given) return null;
+  const changes = [
+    given.echoCancellation && "echo removal",
+    given.noiseSuppression && "noise removal",
+    given.autoGainControl && "volume levelling",
+  ].filter(Boolean);
+  if (changes.length > 0) return `This browser kept ${changes.join(" and ")} on, so music may sound a little different.`;
+  const known = [given.echoCancellation, given.noiseSuppression, given.autoGainControl].every((value) => value === false);
+  return known ? null : "This browser can’t confirm that the original sound was kept.";
+}
+
+export async function record(original: boolean): Promise<Recording> {
   const audio = await wakeAudio();
-  const stream = await navigator.mediaDevices.getUserMedia({
-    // No levelling or noise removal: a quiet voice and the room are part of what Lilt hears.
-    audio: { echoCancellation: true, autoGainControl: false, noiseSuppression: false },
-  });
-  const release = () => stream.getTracks().forEach((track) => track.stop());
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: soundWanted(original) });
   try {
     await softTone(audio);
-    const source = audio.createMediaStreamSource(stream);
-    const analyser = audio.createAnalyser();
-    source.connect(analyser);
-
-    // 48 kbps keeps five minutes under 2 MB.
-    const recorder = new MediaRecorder(stream, {
-      mimeType: TYPES.find((type) => MediaRecorder.isTypeSupported(type)),
-      audioBitsPerSecond: 48_000,
-    });
-    const parts: Blob[] = [];
-    recorder.ondataavailable = (event) => parts.push(event.data);
-    const stopped = new Promise<void>((resolve) => recorder.addEventListener("stop", () => resolve()));
-    recorder.start(1000);
-    const started = performance.now();
-    const finish = async () => {
-      if (recorder.state !== "inactive") recorder.stop();
-      await stopped;
-      release();
-      source.disconnect();
-    };
-    return {
-      level: meter(analyser),
-      async stop() {
-        const seconds = (performance.now() - started) / 1000;
-        await finish();
-        return { blob: new Blob(parts, { type: recorder.mimeType }), seconds };
-      },
-      cancel: () => void finish(),
-    };
+    // 48 kbps is plenty for a voice. Music gets more.
+    return capture(audio, stream, { types: SOUND, original, audioBitsPerSecond: original ? 160_000 : 48_000 });
   } catch (error) {
-    release();
+    release(stream);
     throw error;
   }
+}
+
+/** Films what the camera preview is already showing. */
+export async function film(stream: MediaStream, original: boolean, onFull: () => void): Promise<Recording> {
+  // Five minutes at this rate stays under the 50 MB limit.
+  return capture(await wakeAudio(), stream, { types: FILM, original, audioBitsPerSecond: 128_000, videoBitsPerSecond: 1_000_000, onFull });
+}
+
+const FULL = 48 * 1024 * 1024;
+
+export const release = (stream: MediaStream) => stream.getTracks().forEach((track) => track.stop());
+
+function capture(
+  audio: AudioContext,
+  stream: MediaStream,
+  options: { types: string[]; original: boolean; audioBitsPerSecond: number; videoBitsPerSecond?: number; onFull?: () => void },
+): Recording {
+  const source = audio.createMediaStreamSource(stream);
+  const analyser = audio.createAnalyser();
+  analyser.fftSize = 4096; // Wide enough that reading it ten times a second misses little.
+  source.connect(analyser);
+
+  const recorder = new MediaRecorder(stream, {
+    mimeType: options.types.find((type) => MediaRecorder.isTypeSupported(type)),
+    audioBitsPerSecond: options.audioBitsPerSecond,
+    videoBitsPerSecond: options.videoBitsPerSecond,
+  });
+  const parts: Blob[] = [];
+  let size = 0;
+  recorder.ondataavailable = (event) => {
+    parts.push(event.data);
+    size += event.data.size;
+    if (size > FULL) options.onFull?.();
+  };
+  const stopped = new Promise<void>((resolve) => recorder.addEventListener("stop", () => resolve()));
+  recorder.start(1000);
+  const started = performance.now();
+  const levels: number[] = [];
+  const listening = window.setInterval(() => levels.push(loudness(analyser)), 100);
+  const finish = async () => {
+    window.clearInterval(listening);
+    if (recorder.state !== "inactive") recorder.stop();
+    await stopped;
+    release(stream);
+    source.disconnect();
+  };
+  return {
+    level: meter(analyser),
+    note: soundGiven(stream, options.original),
+    async stop() {
+      const seconds = (performance.now() - started) / 1000;
+      await finish();
+      return { blob: new Blob(parts, { type: recorder.mimeType.split(";")[0] }), seconds, peaks: squash(levels) };
+    },
+    cancel: () => void finish(),
+  };
 }
 
 function softTone(audio: AudioContext): Promise<void> {
@@ -102,13 +151,16 @@ export class Speaker {
     this.level = meter(this.analyser);
   }
 
-  play(data: ArrayBuffer, onStart?: () => void): Promise<void> {
+  /** Seconds on the clock the caption times are written in. */
+  now = () => this.audio.currentTime;
+
+  play(data: ArrayBuffer, onStart?: (sound: AudioBuffer, at: number) => void): Promise<void> {
     const decoded = this.audio.decodeAudioData(data);
     decoded.catch(() => {}); // Surfaces through the queue below.
     this.queue = this.queue.then(async () => {
       const buffer = await decoded;
       if (this.stopped) return;
-      onStart?.();
+      onStart?.(buffer, this.audio.currentTime);
       await new Promise<void>((resolve) => {
         const source = this.audio.createBufferSource();
         source.buffer = buffer;
@@ -126,4 +178,23 @@ export class Speaker {
     this.current?.stop();
     this.analyser.disconnect();
   }
+}
+
+/** When each word begins, in seconds: its share of the letters, laid over only the parts of the sound that are not silent. */
+export function wordTimes(words: string[], sound: AudioBuffer): number[] {
+  const samples = sound.getChannelData(0);
+  const size = Math.round(sound.sampleRate / 50);
+  const voiced: number[] = [];
+  for (let at = 0; at < samples.length; at += size) {
+    let top = 0;
+    for (let i = at; i < Math.min(at + size, samples.length); i++) top = Math.max(top, Math.abs(samples[i]));
+    if (top > 0.02) voiced.push(at / sound.sampleRate);
+  }
+  const letters = words.reduce((sum, word) => sum + word.length, 0);
+  let before = 0;
+  return words.map((word) => {
+    const share = before / letters;
+    before += word.length;
+    return voiced.length > 0 ? voiced[Math.floor(share * voiced.length)] : share * sound.duration;
+  });
 }

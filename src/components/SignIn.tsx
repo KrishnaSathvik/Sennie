@@ -29,44 +29,32 @@ export function SignIn({ onDone }: { onDone: () => void }) {
     }
   }
 
+  function again() {
+    setSent(null);
+    setCode("");
+    setProblem("");
+  }
+
   return (
     <form onSubmit={submit}>
       {sent ? (
         <label className="field">
           <span>Code sent to {email.trim()}</span>
-          <input
-            key="code"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            pattern="[0-9]{6}"
-            maxLength={6}
-            required
-            autoFocus
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-          />
+          <input key="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus value={code} onChange={(event) => setCode(event.target.value)} />
         </label>
       ) : (
         <label className="field">
-          <span>Your email</span>
+          <span>Email</span>
           <input key="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
         </label>
       )}
-      {problem ? <p role="alert">{problem}</p> : null}
-      <button className="ink-button" type="submit" disabled={busy}>
-        {sent ? "Save my conversations" : "Email me a code"}
+      {problem ? <p className="problem" role="alert">{problem}</p> : null}
+      <button className="btn" type="submit" disabled={busy}>
+        {sent ? "Save my talks" : "Send the code"}
       </button>
       {sent ? (
-        <button
-          className="text-button"
-          type="button"
-          onClick={() => {
-            setSent(null);
-            setCode("");
-            setProblem("");
-          }}
-        >
-          Use a different email, or get a new code
+        <button className="btn quiet" type="button" onClick={again}>
+          Use another email, or get a new code
         </button>
       ) : null}
     </form>

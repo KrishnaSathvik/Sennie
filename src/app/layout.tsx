@@ -1,24 +1,23 @@
-import type { Metadata } from "next";
-import { Bricolage_Grotesque, Figtree } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Hedvig_Letters_Serif, Instrument_Sans } from "next/font/google";
 import "./globals.css";
 
-const display = Bricolage_Grotesque({
-  subsets: ["latin"],
-  weight: "600",
-  variable: "--font-display",
-  display: "swap",
-});
-
-const body = Figtree({
-  subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-body",
-  display: "swap",
-});
+const display = Hedvig_Letters_Serif({ subsets: ["latin"], weight: "400", variable: "--font-display", display: "swap" });
+const body = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body", display: "swap" });
 
 export const metadata: Metadata = {
   title: "Lilt",
-  description: "The friend who hears how you sound.",
+  description: "A companion for whatever life brings. Talk, play something, or show what you are making.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbf8f3" },
+    { media: "(prefers-color-scheme: dark)", color: "#1b1916" },
+  ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
