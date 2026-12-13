@@ -11,7 +11,7 @@ import { speak } from "@/lib/server/voice";
 import { addressIn, firstSentence, readStringField, speakable } from "@/lib/reply-stream";
 import type { Creation, Music } from "@/lib/blocks";
 import { formatMetric } from "@/lib/metrics";
-import { expected } from "@/lib/score";
+import { expected, noteName } from "@/lib/score";
 import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
 
 export type MediaRow = Media & { path: string };
@@ -342,8 +342,10 @@ async function gather(job: Job, answer: Answer, send: Send, onSpent: (spent: Spe
     let measured: Measured[] = [];
     if (answer.measure || (!past && (await insightsOn(job.userId)))) {
       await step("measurements", answer.compare ? "comparing" : "measuring", async () => {
-        measured = await measure(job.media, parts, answer.transcript);
-        more.numbers = numbersOf(measured);
+        const found = await measure(job.media, parts, answer.transcript);
+        measured = found.measured;
+        more.numbers = numbersOf(measured.some((item) => item.metric !== "activity_seconds" && item.quality !== "unreliable") ? measured : []); // Its length alone says nothing.
+        if (found.notes.length > 0) results.notes_heard = notesInWords(found.notes);
         return measured.filter((item) => item.quality !== "unreliable").map(({ label, value, unit, quality }) => ({ label, value: Math.round(value * 10) / 10, unit, quality }));
       }, "It could not be measured right now.");
     }
@@ -372,11 +374,18 @@ function writtenFor(answer: Answer, numbers: Written["numbers"]): Written | null
   return { title: items.length > 0 ? text(answer.written!.title, 80) : null, items, numbers };
 }
 
-async function measure(media: MediaRow[], parts: Part[], transcript: string): Promise<Measured[]> {
+type Notes = NonNullable<Artifacts["notes"]>;
+const MOST_NOTES_TOLD = 250;
+
+/** When, which note, how long. An ear alone misses a wrong note that a program can point at. */
+const notesInWords = (notes: Notes) =>
+  notes.slice(0, MOST_NOTES_TOLD).map((note) => `${(note.startMs / 1000).toFixed(1)}s ${noteName(note.midi)}${note.cents ? ` ${note.cents > 0 ? "+" : ""}${note.cents}` : ""} ${((note.endMs - note.startMs) / 1000).toFixed(1)}s`).join(", ");
+
+async function measure(media: MediaRow[], parts: Part[], transcript: string): Promise<{ measured: Measured[]; notes: Notes }> {
   const url = process.env.WORKER_URL;
   const timed = media.filter((each) => each.kind !== "image");
   const item = timed[0];
-  if (!item) return [];
+  if (!item) return { measured: [], notes: [] };
   if (!url) throw new Error("WORKER_URL is not set");
   const mine = parts.filter((part) => part.media_id === item.id);
   const response = await fetch(`${url}/measure`, {
@@ -393,8 +402,8 @@ async function measure(media: MediaRow[], parts: Part[], transcript: string): Pr
     signal: AbortSignal.timeout(45_000),
   });
   if (!response.ok) throw new Error(`worker ${response.status}`);
-  const { measurements } = (await response.json()) as { measurements: (Measurement & { segment: number })[] };
-  return measurements.map(({ segment, ...found }) => ({ ...found, part: mine[segment] }));
+  const { measurements, notes = [] } = (await response.json()) as { measurements: (Measurement & { segment: number })[]; notes?: Notes };
+  return { measured: measurements.map(({ segment, ...found }) => ({ ...found, part: mine[segment] })), notes };
 }
 
 async function dropMedia(job: Job): Promise<void> {

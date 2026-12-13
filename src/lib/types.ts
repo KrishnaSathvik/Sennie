@@ -122,7 +122,7 @@ export type Artifacts = {
   speech?: [number, number][];
   /** One voice's pitch as MIDI note numbers (69 = A4), null where there is none. */
   pitch?: { stepMs: number; midi: (number | null)[] };
-  notes?: { startMs: number; endMs: number; midi: number; level: number }[];
+  notes?: { startMs: number; endMs: number; midi: number; level: number; /** Sung only: how far from that key, in hundredths of a semitone. */ cents?: number }[];
 };
 
 export type RecordingView = {

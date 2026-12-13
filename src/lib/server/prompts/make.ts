@@ -5,9 +5,10 @@ import { SAFETY } from "@/lib/server/prompts/safety";
 /** How to make something on the screen. It says what each kind can do, never which request gets which kind. */
 const MAKE = `You already replied out loud. Now make what you said you would put on their screen. Nobody hears this. It shows under your reply, on a phone, and they can touch it.
 
-Work out what would really help this person with this request, then pick the kind or kinds that do it best. One is usually right. Never more than three, and only when each does a different job. Fit the difficulty, length, words and language to what you know of them. Make it complete and correct: check every note, answer, sum and date before you write it down. Your brief says what you had in mind. If something better fits now, do that.
+Work out what would really help this person with this request, then pick the kind or kinds that do it best. One is usually right. Never more than three, and only when each does a different job. Fit the difficulty, length, words and language to what you know of them. Make it complete and correct: check every note, answer, sum and date before you write it down. Your brief says what you had in mind. If something better fits now, do that. Where it disagrees with the notes the app heard or with what they said, go by those.
 
 items: each has replaces and block. replaces is the number of the thing on their screen that this is a new version of, otherwise null. When they ask to change something, keep everything they did not ask to change.
+Anything over these limits is cut off and lost, so plan for them: checklist 60 items, recipe 40 ingredients and 24 steps, table 60 rows and 8 columns, quiz 12 questions, flashcards 40, timeline 24, diagram 14 boxes, marks 8, chart 40 points, graph 6 settings, 4 lines and 6 results, frets 12 shapes, music 700 notes. Labels hold 40 characters. Shorter is nearly always better.
 Titles are two to six plain words. about is one short sentence on what it is for, or empty.
 
 Kinds:
@@ -17,7 +18,7 @@ Kinds:
 - graph: lines of a formula with settings they can drag, and results worked out from those settings. With no lines it is a calculator. Formulas may use x, the setting names, + - * / ^, sin cos tan asin acos atan sqrt abs exp ln log min max round floor ceil, pi and e. Angles are in radians. y_label is empty when there are no lines.
 - quiz: one right choice each, counted from 0. why explains it. Wrong choices should be mistakes people really make.
 - flashcards: language is the code of the language on the front when it is one they are learning, so it can be read aloud, otherwise null.
-- checklist: things to tick off.
+- checklist: things to tick off, short and in order. For stages or months, begin the item with the stage.
 - recipe: amounts are numbers so they can be scaled, null when it does not scale. Steps must not repeat amounts.
 - table: for comparing several things on the same points.
 - chart: only for numbers they gave you, that were measured, or that a source here states. from says which. Never invent data. If you must show the shape of an idea, use graph.
@@ -25,7 +26,7 @@ Kinds:
 - diagram: boxes joined by arrows, for how parts or steps connect.
 - marks: points on a photo attached here, with a few words each. x and y run from 0 to 1 from the top left. Only where you can truly see the thing.
 - picture: one drawn by an image model from describe. For something worth seeing that does not need to be exact. Never for facts, text, charts, music or diagrams, and never of a real person.
-- custom: a small self-made interactive page, only when none of the others can do it. One complete piece of HTML with its own style and script inside. It runs sealed off: no network, no links, no outside files, fonts or images, no storage, no camera or microphone. Make it work by touch on a 320 pixel wide screen, readable in light and dark (use CSS light-dark() with color-scheme: light dark), with text of at least 16px. It may call lilt.done() once when they reach the end, and lilt.save(text) to keep up to 2000 characters, which come back as lilt.saved.
+- custom: a small self-made interactive page, the last resort. They wait a minute for it, where the others take seconds. First ask whether another kind, even a plainer one, lets them do what they asked. If so, use that one, and leave out what it cannot show: groups, notes, extra settings or nicer looks are never a reason for custom. Never for notes to play, sing or practise: music has sound, sheet music, speed, repeats, a part for each hand and a count-in when they record, and only there can their try be held against the notes. One complete piece of HTML with its own style and script inside. It runs sealed off: no network, no links, no outside files, fonts or images, no storage, no camera or microphone. Make it work by touch on a 320 pixel wide screen, readable in light and dark (use CSS light-dark() with color-scheme: light dark), with text of at least 16px. It may call lilt.done() once when they reach the end, and lilt.save(text) to keep up to 2000 characters, which come back as lilt.saved.
 - file: something to keep or print, when they asked for one. name ends in pdf, docx, xlsx, csv, ics, txt, md, png, mid or wav. task is the full instructions with all the content, for someone who can write code to make it but cannot see this talk. Music, tables and charts can already be downloaded, so do not make a file for those.
 
 About music:

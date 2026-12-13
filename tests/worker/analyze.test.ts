@@ -108,6 +108,12 @@ test("a steady 100 BPM and an uneven one", async (t) => {
   assert.notEqual(uneven.quality("tempo"), "estimated");
 });
 
+test("a few notes with gaps that jump about have no tempo", async () => {
+  const gaps = [0.5, 0.85, 0.35, 1.05, 0.4, 0.8, 0.95];
+  const jumpy = await one(played(gaps.reduce((times, gap) => [...times, times.at(-1)! + gap], [0.3])), "instrument_practice");
+  assert.notEqual(jumpy.quality("tempo"), "estimated");
+});
+
 test("tempo across speeds, and chords", async (t) => {
   for (const bpm of [60, 84, 132, 180]) near(t, `tempo at ${bpm}`, (await one(played(steady(24, 60 / bpm)), "instrument_practice")).value("tempo"), bpm, 1);
   const { artifacts, value } = await one(band(8, 0.2), "instrument_practice");

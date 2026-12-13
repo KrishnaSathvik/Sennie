@@ -133,3 +133,11 @@ test("Astra is told what they changed", () => {
   const line = describe({ block: good(piece()), state: { tempo: 60, muted: [1], loop: [0, 1] }, version: 2, finished: false, tries: [{ at: "", turnId: null, right: 81.6, timingMs: null }] });
   assert.match(line, /version 2.*at 90 .*at 60.*Left hand \(off\).*bars 1 to 2.*1 try, 82%/);
 });
+
+test("text that is too long ends after a whole word", () => {
+  const made = clean({ type: "checklist", title: "Open the shop", items: ["word ".repeat(80), "Short"] }, { photos: [], text: "" });
+  assert.ok("block" in made && made.block.type === "checklist");
+  assert.match(made.block.items[0], /^(word )+word…$/);
+  assert.ok(made.block.items[0].length <= 240);
+  assert.equal(made.block.items[1], "Short");
+});

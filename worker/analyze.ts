@@ -8,7 +8,7 @@ import { findSpeech, SPEECH_RATE, speechNumbers, without, type Span } from "./sp
 import { total } from "./stats.ts";
 
 /** Goes up whenever numbers could come out differently. */
-export const VERSION = "1";
+export const VERSION = "2";
 
 export type Segment = {
   kind: ActivityKind;
@@ -73,7 +73,7 @@ export async function analyze(file: string, segments: Segment[], transcript: str
       quality = pitchQuality(line);
       const sung = quality ? sungNotes(line.midi) : [];
       if (!quality || sung.length === 0) continue;
-      notes = sung.map(({ start, end, midi }) => ({ startMs: from + start * STEP_MS, endMs: from + end * STEP_MS, midi: Math.round(midi), level: 1 }));
+      notes = sung.map(({ start, end, midi }) => ({ startMs: from + start * STEP_MS, endMs: from + end * STEP_MS, midi: Math.round(midi), level: 1, cents: Math.round((midi - Math.round(midi)) * 100) }));
       add("pitch_steadiness", steadiness(line.midi, sung) ?? NaN, quality);
       add("vibrato_rate", vibrato(line.midi, sung) ?? NaN, quality);
       add("longest_note", Math.max(...notes.map((note) => note.endMs - note.startMs)) / 1000, quality);
@@ -89,7 +89,8 @@ export async function analyze(file: string, segments: Segment[], transcript: str
       quality = "estimated";
       const starts = onsetsOf(notes);
       const beat = findBeat(starts);
-      const sure = beat && beat.fit >= 0.5;
+      // With few notes, some beat fits nearly anything: of random timings with 8 notes, one in five reaches 0.5.
+      const sure = beat && beat.fit >= (starts.length < 16 ? 0.7 : 0.5);
       if (beat && beat.fit >= 0.3) add("tempo", beat.bpm, sure ? quality : "unreliable");
       add("timing_evenness", unevenness(starts, sure ? beat.bpm : null) ?? NaN, quality);
     }

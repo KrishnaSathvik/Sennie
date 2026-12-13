@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { after, before, beforeEach, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import type { ActivityKind } from "../../src/lib/activities.ts";
+import { VERSION } from "../../worker/analyze.ts";
 import { ffmpeg, joined, noise, place, pluck, silence, tone, wav } from "./sounds.ts";
 
 assert.match(process.env.NEXT_PUBLIC_SUPABASE_URL ?? "", /^http:\/\/(127\.0\.0\.1|localhost):/, "only ever run this against a local database");
@@ -109,7 +110,7 @@ test("measures a recording, and doing it twice changes nothing", async () => {
   assert.equal(await step(), true);
   await isEmpty();
   const run = (await runOf(media))!;
-  assert.deepEqual([run.status, run.attempts, run.version, run.problem], ["done", 1, "1", null]);
+  assert.deepEqual([run.status, run.attempts, run.version, run.problem], ["done", 1, VERSION, null]);
   assert.equal(run.artifacts.notes.length, 8);
   assert.equal(run.artifacts.peaks.length, 60);
   const { peaks } = must(await db.from("media_assets").select("peaks").eq("id", media).single())!;

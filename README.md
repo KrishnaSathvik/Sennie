@@ -49,6 +49,19 @@ JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local t
 
 The last word is optional: a number runs that many talks from across the list, an area (`safety`) or one name (`cut-stop`) runs only those. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
 
+### Trying the real services
+
+`tests/real` has sixteen talks with recordings whose mistakes are known. They give no score: a person reads them. They **cost about $2.50**, and [the last results](docs/REAL-TALKS.md) are kept.
+
+```
+python3 tests/real/recordings.py recordings SINGING.ogg KNITTING.mp4
+GATE_USD=3 GATE_PORT=4031 GATE_FILE=spent.json node scripts/gate.mjs      # GATE_FILE keeps the count when it restarts
+# the app on 3005, with OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL set to http://127.0.0.1:4031/v1
+node --env-file=.env.development.local tests/real/sixteen.mjs recordings quality-results/real
+```
+
+The singing is [Twinkle Twinkle Little Star](https://commons.wikimedia.org/wiki/File:Twinkle_Twinkle_Little_Star_-_sung_with_full_lyrics.ogg) (CC0). The knitting is 12 seconds from 0:20 of [Knitting (close-up)](https://commons.wikimedia.org/wiki/File:Knitting_(close-up).webm) (CC BY-SA 3.0). Neither is kept here.
+
 ## Where things are
 
 - `docs/API.md`: every route and what it returns. `src/lib/types.ts` has the shapes.

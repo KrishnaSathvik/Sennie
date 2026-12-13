@@ -173,7 +173,9 @@ const must = (good: boolean, why: string): void => {
   if (!good) throw new Unfit(why);
 };
 const text = (value: string, most: number, least = 1): string => {
-  const short = value.replace(/\s+/g, " ").trim().slice(0, most);
+  const whole = value.replace(/\s+/g, " ").trim();
+  // Too long: end after a whole word, and show that there was more.
+  const short = whole.length <= most ? whole : `${whole.slice(0, most - 1).replace(/\s+\S*$/, "")}…`;
   must(short.length >= least, "empty text");
   return short;
 };
@@ -287,7 +289,7 @@ function fit(draft: Draft, given: Given): Block {
         cards: some(draft.cards, 1, 40).map((card) => ({ front: text(card.front, 200), back: text(card.back, 400) })),
       };
     case "checklist":
-      return { ...draft, title, items: some(draft.items, 1, 30).map((item) => text(item, 240)) };
+      return { ...draft, title, items: some(draft.items, 1, 60).map((item) => text(item, 240)) };
     case "recipe": {
       finite(draft.serves);
       const ingredients = some(draft.ingredients, 1, 40).map((item) => {
