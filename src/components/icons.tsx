@@ -62,3 +62,55 @@ export const LockIcon = () => (
     <path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" {...stroke} strokeWidth={1.6} />
   </Icon>
 );
+
+export const NextIcon = () => (
+  <Icon size={18}>
+    <path d="m7 4 5 5-5 5" {...stroke} />
+  </Icon>
+);
+
+export const BackIcon = () => (
+  <Icon size={18}>
+    <path d="m11 4-5 5 5 5" {...stroke} />
+  </Icon>
+);
+
+export const MenuIcon = () => (
+  <Icon size={20}>
+    <path d="M3 6.5h14M3 13.5h9" {...stroke} />
+  </Icon>
+);
+
+export const NewIcon = () => (
+  <Icon size={20}>
+    <path d="M10 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V10M8 12l.5-2.5 6.8-6.8 2 2-6.8 6.8Z" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const PatternsIcon = () => (
+  <Icon size={20}>
+    <path d="M4 16.5v-5M10 16.5v-13M16 16.5V8" {...stroke} />
+  </Icon>
+);
+
+export const SettingsIcon = () => (
+  <Icon size={20}>
+    <g {...stroke} strokeWidth={1.6}>
+      <path d="M3 6.5h7M15 6.5h2M3 13.5h2M10 13.5h7" />
+      <circle cx="12.5" cy="6.5" r="2.3" />
+      <circle cx="7.5" cy="13.5" r="2.3" />
+    </g>
+  </Icon>
+);
+
+export const TypeIcon = () => (
+  <Icon size={20}>
+    <path d="M4 6V4.5h12V6M10 4.5v11M7.5 15.5h5" {...stroke} strokeWidth={1.8} />
+  </Icon>
+);
+
+export const EditIcon = () => (
+  <Icon size={14}>
+    <path d="m3 11 .5-2.5L9.6 2.4l2 2-6.1 6.1Z" {...stroke} strokeWidth={1.5} />
+  </Icon>
+);

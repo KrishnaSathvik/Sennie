@@ -1,7 +1,7 @@
 import { ACTIVITY_KINDS, ACTIVITY_LABELS, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
 import { addDays } from "./dates.ts";
-import { eligible, formatMetric, METRICS, type MetricDefinition } from "./metrics.ts";
-import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Source, Widget } from "./types.ts";
+import { eligible, formatMetric, METRICS, showFirst, type MetricDefinition } from "./metrics.ts";
+import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Source, Totals, Widget } from "./types.ts";
 
 // What the database knows, before anything is counted.
 export type HistoryActivity = {
@@ -40,6 +40,7 @@ const RECORDED_KINDS: readonly ActivityKind[] = [...PRACTICE_KINDS, "music_creat
 const TOPIC_KINDS: readonly ActivityKind[] = ["personal_conversation", "learning", "general_question", "other"];
 const SESSIONS_SHOWN = 10;
 const GROUPS_SHOWN = 3;
+const TRENDS_SHOWN = 4;
 
 const PERIOD_WORDS: Record<Period, string> = { week: "in the last 7 days", month: "this month", year: "this year" };
 
@@ -73,6 +74,16 @@ export function periodDays(today: string, period: Period): { starts: string; end
   if (period === "year") return { starts: `${today.slice(0, 4)}-01-01`, ends: `${today.slice(0, 4)}-12-31` };
   const starts = `${today.slice(0, 7)}-01`;
   return { starts, ends: addDays(`${addDays(starts, 31).slice(0, 7)}-01`, -1) };
+}
+
+/** The same stretch of days one period earlier. Part of a month is set against the same part of the month before. */
+export function daysBefore(today: string, period: Period): { starts: string; ends: string } {
+  const { starts } = periodDays(today, period);
+  if (period === "week") return { starts: addDays(starts, -7), ends: addDays(starts, -1) };
+  const last = addDays(starts, -1);
+  const from = period === "month" ? `${last.slice(0, 7)}-01` : `${last.slice(0, 4)}-01-01`;
+  const ends = addDays(from, Math.round((Date.parse(today) - Date.parse(starts)) / 86_400_000));
+  return { starts: from, ends: ends < last ? ends : last };
 }
 
 // Counting -------------------------------------------------------------------
@@ -128,6 +139,36 @@ function turnSpans(turn: HistoryTurn): (Span | null)[] {
       ? about.map((activity) => spanOf({ turn, activity, media }))
       : [{ mediaId: media.id, start: 0, end: media.seconds * 1000 }];
   });
+}
+
+/** A day's time by kind. Where two kinds overlap, the one that was practice or music has the time. */
+function partsOf(turns: HistoryTurn[]): { kind: ActivityKind; seconds: number }[] {
+  const spans = turns.flatMap((turn) => {
+    const live = turn.activities.filter((activity) => !activity.excluded);
+    return recordingsOf(turn).flatMap((media) => {
+      const about = live.filter((activity) => activity.mediaId === media.id);
+      return about.length
+        ? about.map((activity) => ({ kind: activity.kind, span: spanOf({ turn, activity, media }) }))
+        : [{ kind: "other" as const, span: { mediaId: media.id, start: 0, end: media.seconds * 1000 } }];
+    });
+  });
+  const order = [...RECORDED_KINDS, ...ACTIVITY_KINDS.filter((kind) => !RECORDED_KINDS.includes(kind))];
+  const taken: (Span | null)[] = [];
+  return order.flatMap((kind) => {
+    const before = covered(taken);
+    taken.push(...spans.filter((item) => item.kind === kind).map((item) => item.span));
+    const seconds = round(covered(taken) - before);
+    return seconds > 0 ? [{ kind, seconds }] : [];
+  });
+}
+
+function totals(turns: HistoryTurn[]): Totals {
+  return {
+    conversations: distinct(turns.map((turn) => turn.conversationId)),
+    recordings: total(turns.map((turn) => recordingsOf(turn).length)),
+    seconds: Math.round(covered(turns.flatMap(turnSpans))),
+    activeDays: distinct(turns.map((turn) => turn.day)),
+  };
 }
 
 // Measurements ---------------------------------------------------------------
@@ -219,19 +260,22 @@ function comparableMetrics(kind: ActivityKind, basis: Basis): MetricDefinition[]
   return eligible(kind).filter((metric) => !metric.needsTarget && metric.id !== "activity_seconds");
 }
 
+/** The recording to play for one turn, or null when there is nothing to hear. */
+const heardIn = (items: Item[]) => items.find((item) => timed(item.media))?.media?.id ?? null;
+
 /** One entry per turn, oldest first. Several parts of one recording are still one recording. */
 const byTurn = (items: Item[]) =>
   [...groupBy(items, (item) => item.turn.id).values()].sort((a, b) => byTime(a[0].turn, b[0].turn));
 
 function compareTurns(kind: ActivityKind, basis: Basis, first: Item[], latest: Item[]): Comparison | null {
-  const rows = comparableMetrics(kind, basis).flatMap((metric) => {
+  const rows = comparableMetrics(kind, basis).sort((a, b) => showFirst(a) - showFirst(b)).flatMap((metric) => {
     const [before, after] = [combine(metric, first), combine(metric, latest)];
     return before && after
       ? [{ metric: metric.id, label: metric.label, unit: metric.unit, first: round(before.value), latest: round(after.value) }]
       : [];
   });
   if (!rows.length) return null;
-  const point = ([{ turn }]: Item[]) => ({ turnId: turn.id, at: turn.at });
+  const point = (items: Item[]) => ({ turnId: items[0].turn.id, at: items[0].turn.at, mediaId: heardIn(items) });
   return { basis: basis.name, first: point(first), latest: point(latest), rows };
 }
 
@@ -268,20 +312,19 @@ function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
   const possible = comparableMetrics(kind, basis).flatMap((metric) => {
     const points = turns.flatMap((items) => {
       const found = combine(metric, items);
-      return found ? [{ turnId: items[0].turn.id, at: items[0].turn.at, value: round(found.value), quality: found.quality }] : [];
+      return found ? [{ turnId: items[0].turn.id, mediaId: heardIn(items), at: items[0].turn.at, value: round(found.value), quality: found.quality }] : [];
     });
     return points.length >= metric.minimumSamples ? [{ metric, points }] : [];
   });
-  // What the piece decides rather than the playing, such as its highest note, comes after what can change.
-  // Totals mostly follow how long a recording is, so they are the last choice. A flat line says nothing.
-  const rank = ({ metric }: { metric: MetricDefinition }) =>
-    metric.needsReference ? 0 : metric.aggregate === "sum" ? 3 : ["lowest_note", "highest_note", "note_count", "dynamics"].includes(metric.id) ? 2 : 1;
+  // A flat line says nothing.
+  const rank = ({ metric }: { metric: MetricDefinition }) => showFirst(metric);
   const moves = possible.filter(({ points }) => points.some((point) => point.value !== points[0].value));
   const ranked = (moves.length ? moves : possible).sort((a, b) => rank(a) - rank(b));
-  const best = ranked.filter((item) => rank(item) < 3).slice(0, 2);
+  const best = ranked.filter((item) => rank(item) < 3).slice(0, TRENDS_SHOWN);
   return (best.length ? best : ranked.slice(0, 1)).map(({ metric, points }) => ({
     type: "trend",
     label: metric.label,
+    about: metric.about,
     unit: metric.unit,
     basis: basis.name,
     points,
@@ -292,7 +335,9 @@ function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
 
 const titleOf = (activity: HistoryActivity) => activity.title || activity.target?.name || activity.project?.name || ACTIVITY_LABELS[activity.kind];
 
-function measuredStats(kind: ActivityKind, items: Item[]): { label: string; value: string }[] {
+type Stat = { label: string; value: string; about?: string };
+
+function measuredStats(kind: ActivityKind, items: Item[]): Stat[] {
   const measured = items.filter((item) => usable(item.activity).some((found) => found.metric !== "activity_seconds"));
   const metrics = eligible(kind).filter((metric) => metric.id !== "activity_seconds");
   const single = byTurn(measured).length === 1;
@@ -303,7 +348,7 @@ function measuredStats(kind: ActivityKind, items: Item[]): { label: string; valu
   return [...groups].flatMap(([name, group]) =>
     usedHere.flatMap((metric) => {
       const found = combine(metric, group);
-      return found ? [{ label: groups.size > 1 && name ? `${metric.label}, ${name}` : metric.label, value: shown(metric, found) }] : [];
+      return found ? [{ label: groups.size > 1 && name ? `${metric.label}, ${name}` : metric.label, value: shown(metric, found), about: metric.about }] : [];
     }),
   );
 }
@@ -316,7 +361,7 @@ function separateStats(kind: ActivityKind, turns: Item[][]): Widget[] {
       type: "stats",
       items: metrics.flatMap((metric) => {
         const found = combine(metric, items);
-        return found ? [{ label: `${metric.label}, ${titleOf(items[0].activity)}`, value: shown(metric, found) }] : [];
+        return found ? [{ label: `${metric.label}, ${titleOf(items[0].activity)}`, value: shown(metric, found), about: metric.about }] : [];
       }),
     }))
     .filter((widget) => widget.items.length > 0)
@@ -381,14 +426,14 @@ function goalKind(goal: HistoryGoal, kinds: ActivityKind[], items: Item[]): Acti
   return kinds.includes("personal_conversation") ? "personal_conversation" : kinds[0];
 }
 
-function stats(kind: ActivityKind, sessions: number, items: Item[]): { label: string; value: string }[] {
+function stats(kind: ActivityKind, sessions: number, items: Item[]): Stat[] {
   const days = distinct(items.map((item) => item.turn.day));
   const seconds = secondsOf(items);
-  const label = kind === "personal_conversation" ? "Conversations" : RECORDED_KINDS.includes(kind) ? "Recordings" : "Times";
+  const label = `${kind === "personal_conversation" ? "Conversation" : RECORDED_KINDS.includes(kind) ? "Recording" : "Time"}${sessions === 1 ? "" : "s"}`;
   return [
     { label, value: String(sessions) },
-    { label: PRACTICE_KINDS.includes(kind) ? "Days practiced" : "Days", value: String(days) },
-    ...(seconds ? [{ label: "Time", value: duration(seconds) }] : []),
+    { label: `${days === 1 ? "Day" : "Days"}${PRACTICE_KINDS.includes(kind) ? " practiced" : ""}`, value: String(days) },
+    ...(seconds ? [{ label: "In all", value: duration(seconds) }] : []),
     ...measuredStats(kind, items),
   ];
 }
@@ -396,8 +441,10 @@ function stats(kind: ActivityKind, sessions: number, items: Item[]): { label: st
 function summary(kind: ActivityKind, sessions: number, items: Item[]): string {
   const days = count(distinct(items.map((item) => item.turn.day)), "day");
   const seconds = secondsOf(items);
+  if (sessions === 1 && !RECORDED_KINDS.includes(kind) && kind !== "personal_conversation") return seconds ? `Once, ${duration(seconds)}.` : "Once.";
   const what =
     kind === "personal_conversation" ? count(sessions, "conversation") : RECORDED_KINDS.includes(kind) ? count(sessions, "recording") : count(sessions, "time");
+  if (sessions === 1) return `${what}${seconds ? `, ${duration(seconds)}` : ""}.`;
   return `${what} on ${days}${seconds ? `, ${duration(seconds)} in all` : ""}.`;
 }
 
@@ -438,6 +485,7 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
           type: "sessions",
           items: inTurns.slice(0, sessionsShown).map((group) => ({
             turnId: group[0].turn.id,
+            mediaId: heardIn(group),
             title: titleOf(group[0].activity),
             at: group[0].turn.at,
             seconds: secondsOf(group),
@@ -460,17 +508,18 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
     .sort((a, b) => b.sessions - a.sessions || b.seconds - a.seconds);
 }
 
-function headline(turns: HistoryTurn[], overview: PatternsView["overview"], period: Period): string {
+function headline(turns: HistoryTurn[], overview: Totals, period: Period): string {
   const when = PERIOD_WORDS[period];
   if (!turns.length) return `Nothing shared ${when} yet.`;
   const practice = turns.flatMap(itemsOf).filter((item) => PRACTICE_KINDS.includes(item.activity.kind));
   if (practice.length) {
-    const days = count(distinct(practice.map((item) => item.turn.day)), "day");
+    const practiced = distinct(practice.map((item) => item.turn.day));
+    const days = period === "week" && practiced === 7 ? "every day" : `on ${count(practiced, "day")}`;
     const targets = [...groupBy(practice.filter((item) => item.activity.target), (item) => item.activity.target!.id).values()]
       .map((group) => ({ name: group[0].activity.target!.name, times: byTurn(group).length }))
       .sort((a, b) => b.times - a.times);
     const most = targets[0]?.times >= 2 && targets[0].times > (targets[1]?.times ?? 0) ? `, most often ${targets[0].name}` : "";
-    return `You practiced on ${days} ${when}${most}.`;
+    return `You practiced ${days} ${when}${most}.`;
   }
   const recordings = overview.recordings ? ` and shared ${count(overview.recordings, "recording")}` : "";
   return `You had ${count(overview.conversations, "conversation")}${recordings} on ${count(overview.activeDays, "day")} ${when}.`;
@@ -484,14 +533,14 @@ export function buildPatterns(history: History, today: string, period: Period): 
   const days: PatternsView["overview"]["days"] = [];
   for (let date = starts; date <= ends; date = addDays(date, 1)) {
     const those = onDay.get(date) ?? [];
-    days.push({ date, seconds: Math.round(covered(those.flatMap(turnSpans))), talks: distinct(those.map((turn) => turn.conversationId)) });
+    days.push({ date, seconds: Math.round(covered(those.flatMap(turnSpans))), talks: distinct(those.map((turn) => turn.conversationId)), parts: partsOf(those) });
   }
+  const past = daysBefore(today, period);
+  const earlier = history.turns.filter((turn) => turn.day >= past.starts && turn.day <= past.ends && counts(turn));
   const overview = {
-    conversations: distinct(turns.map((turn) => turn.conversationId)),
-    recordings: total(turns.map((turn) => recordingsOf(turn).length)),
-    seconds: Math.round(covered(turns.flatMap(turnSpans))),
-    activeDays: onDay.size,
+    ...totals(turns),
     days,
+    before: earlier.length ? totals(earlier) : null,
   };
   return {
     period,
@@ -516,11 +565,12 @@ export function reflectionInput(view: PatternsView) {
     facts: widgets.flatMap((widget): unknown[] => {
       switch (widget.type) {
         case "stats":
+          return [{ type: "stats", items: widget.items.map(({ label, value }) => ({ label, value })) }];
         case "topics":
           return [widget];
         case "trend":
           widget.points.forEach((point) => turnIds.add(point.turnId));
-          return [widget];
+          return [{ ...widget, points: widget.points.map(({ turnId, at, value, quality }) => ({ turnId, at, value, quality })) }];
         case "compare":
           turnIds.add(widget.comparison.first.turnId).add(widget.comparison.latest.turnId);
           return [widget];

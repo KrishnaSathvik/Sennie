@@ -4,12 +4,12 @@ Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in
   python3 tests/ui/run.py PICTURE_FOLDER [flow|screens|drawn|clean]
 "flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all four.
 """
-import json, pathlib, re, subprocess, sys, urllib.request
+import json, os, pathlib, re, subprocess, sys, urllib.request
 from playwright.sync_api import expect, sync_playwright
 
 expect.set_options(timeout=20_000)
 
-APP = "http://localhost:3001"
+APP = os.environ.get("APP", "http://localhost:3001")
 OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 PART = sys.argv[2] if len(sys.argv) > 2 else "all"
 STATE, IDS = OUT / "guest.json", OUT / "ids.json"
@@ -31,7 +31,7 @@ def make(name, *args):
 def watch(page):
     # The ones left out are failures made on purpose below.
     page.on("pageerror", lambda e: problems.append(f"{page.url} {e}"))
-    page.on("console", lambda m: m.type == "error" and not re.search("Failed to load resource|talk DetailedError|talk Error: turn 500", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
 
 
 def step(name):
@@ -167,7 +167,7 @@ def flow(p):
     page.screenshot(path=OUT / "flow-private.png")
     assert "id=" not in page.url
     page.goto(talk); quiet(7)
-    button("Talks").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
+    button("Menu").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
     page.get_by_label("Search your talks").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
     page.keyboard.press("Escape")
 
@@ -245,35 +245,48 @@ def drawn(p):
                 measurements=[{"activityId": act, "items": [fact("lowest_note", "Lowest note", 60, "valid"), fact("tempo", "Tempo", 58.2, "estimated")]}] if ready else [],
                 comparable=[{"turnId": "11111111-1111-4111-8111-111111111111", "at": at(2), "title": "Clair de lune, slowly"}])
             route.fulfill(json=view)
-        comparison = {"basis": "Clair de lune", "first": {"turnId": rid, "at": at(2)}, "latest": {"turnId": rid, "at": at(12)}, "rows": [{"metric": "tempo", "label": "Tempo", "unit": "BPM", "first": 48, "latest": 58}, {"metric": "highest_note", "label": "Highest note", "unit": "note", "first": 72, "latest": 76}]}
+        comparison = {"basis": "Clair de lune", "first": {"turnId": rid, "mediaId": None, "at": at(2)}, "latest": {"turnId": rid, "mediaId": None, "at": at(12)}, "rows": [{"metric": "tempo", "label": "Tempo", "unit": "BPM", "first": 48, "latest": 58}, {"metric": "highest_note", "label": "Highest note", "unit": "note", "first": 72, "latest": 76}]}
         page.route("**/api/recordings/*", recording)
         page.route("**/api/compare", lambda route: route.fulfill(json=comparison))
         page.goto(f"{APP}/recordings/{rid}")
         expect(page.get_by_text("Still measuring this one")).to_be_visible(timeout=15_000); done.append(True)
         expect(page.get_by_role("img", name=re.compile("^(Pitch|Notes), from"))).to_be_visible(timeout=20_000)
-        page.get_by_label("Compare with").select_option(index=1)
-        expect(page.get_by_role("cell", name="58 BPM")).to_be_visible()
+        page.get_by_label("Compare this one with").select_option(index=1)
+        expect(page.get_by_role("cell", name="58", exact=True)).to_be_visible()
         page.set_viewport_size({"width": width, "height": 2400}); page.wait_for_timeout(400); page.screenshot(path=OUT / f"drawn-{theme}-recording.png")
 
-        def patterns(route):
-            view = json.loads(route.fetch().text())
-            points = [{"turnId": rid, "at": at(day), "value": value, "quality": "estimated" if day == 5 else "valid"} for day, value in ((2, 128), (4, 141), (5, 133), (9, 119), (12, 122))]
-            view["reflection"] = {"text": "You came back to the same piece four times, and each time started a little further in.", "turnIds": [rid]}
-            view["sections"] = [{"kind": "instrument_practice", "title": "Music practice", "summary": "5 recordings.", "seconds": 900, "sessions": 5, "widgets": [
+        def activity(route):
+            points = [{"turnId": rid, "mediaId": None, "at": at(day), "value": value, "quality": "estimated" if day == 5 else "valid"} for day, value in ((2, 128), (4, 141), (5, 133), (9, 119), (12, 122))]
+            trend = lambda label, unit, values: {"type": "trend", "label": label, "about": "What it says", "unit": unit, "basis": "Moon River", "points": values}
+            route.fulfill(json={"kind": "singing", "title": "Singing", "summary": "5 recordings.", "seconds": 900, "sessions": 5, "widgets": [
                 {"type": "mood-score", "items": [{"label": "Never drawn", "value": "9"}]},
-                {"type": "trend", "label": "Speaking pace", "unit": "wpm", "basis": "Thursday’s talk", "points": points},
-                {"type": "trend", "label": "Highest note", "unit": "note", "basis": "Moon River", "points": [{**point, "value": 70 + index} for index, point in enumerate(points)]},
-                {"type": "compare", "comparison": comparison}]}]
-            route.fulfill(json=view)
-        page.route("**/api/patterns*", patterns)
-        page.goto(APP + "/patterns")
-        dot = page.get_by_role("link", name=re.compile("Dec 5: 133 words a minute, estimated"))
-        dot.focus(); expect(dot.locator("span")).to_be_visible()
+                trend("Speaking pace", "wpm", points),
+                trend("Highest note", "note", [{**point, "value": 70 + index} for index, point in enumerate(points)]),
+                {"type": "compare", "comparison": comparison}]})
+        page.route("**/api/activities/*", activity)
+        page.goto(APP + "/patterns/singing?period=month")
+        line = page.get_by_role("slider", name="Speaking pace, Moon River")
+        expect(page.locator(".readout")).to_contain_text("122 words a minute")
+        line.focus(); page.keyboard.press("ArrowLeft"); page.keyboard.press("ArrowLeft")
+        expect(line).to_have_attribute("aria-valuetext", "Dec 5: 133 words a minute, estimated")
+        expect(page.locator(".readout")).to_contain_text("Dec 5, 5 more than the first")
+        plot = page.locator(".plot").bounding_box(); page.mouse.move(plot["x"] + 2, plot["y"] + 40)
+        expect(page.locator(".readout")).to_contain_text("the first one")
+        page.get_by_role("button", name="Highest note").click()
+        expect(page.locator(".readout b")).to_have_text("A♯4")
         expect(page.get_by_text("Never drawn")).to_have_count(0)
-        page.locator(".days button:not(:disabled)").first.click(); expect(page.locator(".daycard li").first).to_be_visible()
-        dot.focus(); page.set_viewport_size({"width": width, "height": 2300}); page.wait_for_timeout(400); page.screenshot(path=OUT / f"drawn-{theme}-patterns.png")
-        dot.press("Enter"); page.wait_for_url("**/recordings/*")
-    step("pitch, notes, waiting for measurements, comparing, trends, unknown widgets left out"); browser.close()
+        page.set_viewport_size({"width": width, "height": 2300}); page.wait_for_timeout(400); page.screenshot(path=OUT / f"drawn-{theme}-activity.png")
+        page.get_by_role("link", name=re.compile("^Open the one from")).click(); page.wait_for_url("**/recordings/*")
+
+        page.unroute("**/api/activities/*")
+        page.goto(APP + "/patterns")
+        expect(page.locator(".daycard .rows li").first).to_be_visible()
+        page.locator(".legend button", has_text="Music").click()
+        expect(page.locator(".card")).to_have_count(page.locator('.card[data-family="music"]').count())
+        page.locator(".card").first.click(); page.wait_for_url("**/patterns/*period=week")
+        expect(page.locator(".stats")).to_be_visible(); page.get_by_role("button", name="All time").click(); page.wait_for_url("**period=all")
+        page.get_by_role("link", name="Patterns", exact=True).last.click(); page.wait_for_url("**/patterns")
+    step("pitch, notes, waiting for measurements, comparing, sliding along a trend, choosing a kind, unknown widgets left out"); browser.close()
 
 
 def clean(p):

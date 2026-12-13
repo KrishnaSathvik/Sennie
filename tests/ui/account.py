@@ -3,10 +3,10 @@
 Needs the app on 3001, local Supabase and the stand-in. Codes are read from the local mailbox.
   python3 tests/ui/account.py
 """
-import json, re, time, urllib.request, uuid
+import json, os, re, time, urllib.request, uuid
 from playwright.sync_api import expect, sync_playwright
 
-APP, MAIL = "http://localhost:3001", "http://127.0.0.1:55324/api/v1"
+APP, MAIL = os.environ.get("APP", "http://localhost:3001"), "http://127.0.0.1:55324/api/v1"
 EMAIL = f"sample-{uuid.uuid4().hex[:8]}@example.com"
 get = lambda url: json.load(urllib.request.urlopen(url))
 
@@ -47,7 +47,7 @@ with sync_playwright() as p:
     time.sleep(2)
     second = phone(browser, "from the second phone"); save(second, seen)
     for page in (first, second):
-        page.goto(APP + "/talk"); page.get_by_role("button", name="Talks").click()
+        page.goto(APP + "/talk"); page.get_by_role("button", name="Menu").click()
         for words in ("first phone", "second phone"):
             page.get_by_label("Search your talks").fill(words); expect(page.locator(".side li, .side a").filter(has_text=re.compile("note", re.I)).first).to_be_visible(timeout=10_000)
     print("ok both phones show both talks")

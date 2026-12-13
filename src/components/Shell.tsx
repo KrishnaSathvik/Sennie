@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CloseIcon } from "@/components/icons";
+import { CloseIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon } from "@/components/icons";
 import { Confirm } from "@/components/Sheet";
 import { announceChange, CHANGED, read, write } from "@/lib/client/session";
 import { dayLabel } from "@/lib/client/when";
@@ -32,27 +32,35 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
 
   return (
     <div className="app">
-      <aside className={open ? "side on" : "side"} id="side" aria-label="Your talks">
+      <aside className={open ? "side on" : "side"} id="side" aria-label="Menu">
         <p className="name">Lilt</p>
         <button className="go" type="button" onClick={fresh}>
-          New talk
+          <NewIcon /> New talk
         </button>
-        <Earlier onOpen={() => setOpen(false)} onGone={fresh} />
         <Link className="go" href="/patterns" aria-current={pathname.startsWith("/patterns") ? "page" : undefined}>
-          Patterns
+          <PatternsIcon /> Patterns
         </Link>
-        <Link className="go" href="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
-          Settings
+        <Earlier onOpen={() => setOpen(false)} onGone={fresh} />
+        <Link className="go last" href="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
+          <SettingsIcon /> Settings
         </Link>
       </aside>
       {open ? <div className="scrim" onClick={() => setOpen(false)} /> : null}
       <div className="main" inert={open}>
         <header className="top">
           <button className="talks" type="button" aria-expanded={open} aria-controls="side" onClick={() => setOpen(true)}>
-            Talks
+            <MenuIcon /> Menu
           </button>
           {middle}
-          {talking ? <Link href="/patterns">Patterns</Link> : <Link href="/talk">Talk</Link>}
+          {talking ? (
+            <Link className="across" href="/patterns">
+              <PatternsIcon /> Patterns
+            </Link>
+          ) : (
+            <Link className="across" href="/talk">
+              <NewIcon /> New talk
+            </Link>
+          )}
         </header>
         {children}
       </div>
@@ -125,8 +133,8 @@ function Earlier({ onOpen, onGone }: { onOpen: () => void; onGone: () => void })
 
   return (
     <nav className="earlier" aria-label="Earlier talks">
-      <h2>Earlier</h2>
-      {talks?.length || query ? <input type="search" aria-label="Search your talks" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
+      <h2>Your talks</h2>
+      {talks?.length || query ? <input type="search" aria-label="Search your talks" placeholder="Search your talks" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
       {failed ? <p className="soft small" role="status">Your talks did not load.</p> : null}
       {talks?.length === 0 ? <p className="soft small">{query ? "Nothing matches that." : "Your talks show up here."}</p> : null}
       <ul>

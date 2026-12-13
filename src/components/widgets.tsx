@@ -1,188 +1,40 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useState } from "react";
+import { useContext, useState } from "react";
+import { Compare, Example, plural, Trends } from "@/components/charts";
 import { PlayButton } from "@/components/Clip";
-import { DownIcon } from "@/components/icons";
 import { Sources } from "@/components/TurnView";
 import { write } from "@/lib/client/session";
-import { clock, dateLabel, dayLabel, howLong } from "@/lib/client/when";
-import { formatMetric, METRICS } from "@/lib/metrics";
-import type { Comparison, Goal, Source, Widget } from "@/lib/types";
+import { clock, dateLabel, dayLabel, howLong, timeLabel } from "@/lib/client/when";
+import type { Goal, PatternSection, Source, Widget } from "@/lib/types";
 
-/** True on the example page, where nothing behind a chart exists, so nothing links, plays or saves. */
-export const Example = createContext(false);
+type Items<T extends Widget["type"]> = Extract<Widget, { type: T }> extends { items: infer I } ? I : never;
 
-/** A value with its unit. How it reads depends only on the unit, so any metric with that unit will do. */
-export function withUnit(value: number, unit: string): string {
-  const metric = Object.values(METRICS).find((item) => item.unit === unit);
-  return metric ? formatMetric(metric.id, value) : `${Math.round(value * 10) / 10} ${unit}`.trim();
-}
-
-function ToRecording({ turnId, children, ...rest }: { turnId: string; children?: React.ReactNode } & Omit<React.ComponentProps<"a">, "href">) {
-  return useContext(Example) ? (
-    <span {...rest}>{children}</span>
-  ) : (
-    <Link href={`/recordings/${turnId}`} {...rest}>
-      {children}
-    </Link>
-  );
-}
-
-function Stats({ items }: Extract<Widget, { type: "stats" }>) {
-  return (
-    <dl className="stats">
-      {items.map((item) => (
-        <div key={item.label}>
-          <dt>{item.label}</dt>
-          <dd>
-            {item.value.startsWith("About ") ? <small>About</small> : null}
-            {item.value.replace(" words a minute", "").replace(/^About /, "")}
-            {item.value.endsWith(" words a minute") ? <small>words a minute</small> : null}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-
-/** Three round numbers that hold every value. */
-function scale(values: number[]): [number, number, number] {
-  const least = Math.min(...values);
-  const most = Math.max(...values);
-  const rough = Math.max(most - least, Math.abs(most) * 0.05, 0.2) / 2;
-  const power = 10 ** Math.floor(Math.log10(rough));
-  for (const step of [1, 2, 2.5, 5, 10, 20, 25, 50].map((size) => size * power)) {
-    const low = Math.floor(least / step) * step;
-    if (low + 2 * step >= most) return [low, low + step, low + 2 * step];
-  }
-  return [least, (least + most) / 2, most];
-}
-
-function Trend({ label, unit, basis, points }: Extract<Widget, { type: "trend" }>) {
-  if (points.length === 0) return null;
-  const [low, middle, high] = scale(points.map((point) => point.value));
-  const place = points.map((point, index) => ({
-    ...point,
-    x: points.length === 1 ? 50 : (index / (points.length - 1)) * 100,
-    y: 100 - ((point.value - low) / (high - low)) * 100,
-    sure: point.quality === "valid",
-  }));
-  const guess = place.some((point) => !point.sure);
-  const first = points[0];
-  const last = points[points.length - 1];
-  return (
-    <figure>
-      <h3>{unit === "wpm" ? `${label}, words a minute` : label}</h3>
-      <p className="soft small">{basis}. One dot for each recording, oldest first.</p>
-      <div className="chart">
-        <div className="y" aria-hidden="true">
-          {[high, middle, low].map((value) => (
-            <span key={value}>{unit === "wpm" ? Math.round(value) : withUnit(value, unit)}</span>
-          ))}
-        </div>
-        <div className="plot">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <path d={place.map((point, index) => `${index ? "L" : "M"}${point.x} ${point.y}`).join("")} />
-          </svg>
-          {place.map((point, index) => {
-            const value = `${withUnit(point.value, unit)}${point.sure ? "" : ", estimated"}`;
-            return (
-              <ToRecording
-                key={`${point.turnId}-${index}`}
-                turnId={point.turnId}
-                className="dot"
-                data-sure={point.sure}
-                data-edge={point.x < 25 ? "start" : point.x > 75 ? "end" : undefined}
-                style={{ left: `${point.x}%`, top: `${point.y}%` }}
-                aria-label={`${dateLabel(point.at)}: ${value}`}
-              >
-                <span aria-hidden="true">
-                  {value}
-                  <br />
-                  {dateLabel(point.at)}
-                </span>
-              </ToRecording>
-            );
-          })}
-        </div>
-        <div className="x" aria-hidden="true">
-          <span>{dateLabel(first.at)}</span>
-          {points.length > 1 ? <span>{dateLabel(last.at)}</span> : null}
-        </div>
-      </div>
-      {guess ? (
-        <p className="key">
-          <i /> Open dots are estimated
-        </p>
-      ) : null}
-      <details className="more">
-        <summary>
-          Show the numbers <DownIcon />
-        </summary>
-        <ul className="rows">
-          {points.map((point, index) => (
-            <li key={index}>
-              <ToRecording turnId={point.turnId}>{dateLabel(point.at)}</ToRecording>
-              <span>
-                {withUnit(point.value, unit)}
-                {point.quality === "valid" ? "" : ", estimated"}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </details>
-    </figure>
-  );
-}
-
-export function ComparisonTable({ comparison }: { comparison: Comparison }) {
-  const { basis, first, latest, rows } = comparison;
-  return (
-    <div>
-      <h3>Then and now</h3>
-      <p className="soft small">{basis}</p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Measured</th>
-            <th scope="col">
-              <ToRecording turnId={first.turnId}>First, {dateLabel(first.at)}</ToRecording>
-            </th>
-            <th scope="col">
-              <ToRecording turnId={latest.turnId}>Latest, {dateLabel(latest.at)}</ToRecording>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr key={row.metric}>
-              <th scope="row">{row.label}</th>
-              <td>{withUnit(row.first, row.unit)}</td>
-              <td>{withUnit(row.latest, row.unit)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+function ToRecording({ turnId, children }: { turnId: string; children: React.ReactNode }) {
+  return useContext(Example) ? <span>{children}</span> : <Link href={`/recordings/${turnId}`}>{children}</Link>;
 }
 
 const SHORT_LIST = 6;
 
-function Sessions({ items }: Extract<Widget, { type: "sessions" }>) {
+/** The day leads, because the same practice has the same name every time. */
+function Sessions({ items, every }: { items: Items<"sessions">; every: number }) {
+  const example = useContext(Example);
   const [all, setAll] = useState(false);
-  const longest = Math.max(1, ...items.map((item) => item.seconds));
+  const recorded = items.some((item) => item.seconds > 0);
   return (
-    <div>
-      <h3>Recordings</h3>
+    <section>
+      <h2>{recorded ? "Recordings" : "Talks"}</h2>
       <ul className="rows">
-        {items.slice(0, all ? undefined : SHORT_LIST).map((item, index) => (
-          <li key={index}>
+        {items.slice(0, all ? undefined : SHORT_LIST).map((item) => (
+          <li key={item.turnId}>
+            {!example && item.mediaId ? <PlayButton media={{ id: item.mediaId }} name={`${item.title}, ${dayLabel(item.at)}`} /> : null}
             <span className="first">
-              <ToRecording turnId={item.turnId}>{item.title}</ToRecording>
-              <small>{dayLabel(item.at)}</small>
-              {item.seconds > 0 ? <span className="len" style={{ width: `${(item.seconds / longest) * 100}%` }} /> : null}
+              <ToRecording turnId={item.turnId}>
+                {dayLabel(item.at)}
+                {example ? "" : `, ${timeLabel(item.at)}`}
+              </ToRecording>
+              <small>{item.title}</small>
             </span>
             {item.seconds > 0 ? <span>{howLong(item.seconds)}</span> : null}
           </li>
@@ -192,32 +44,50 @@ function Sessions({ items }: Extract<Widget, { type: "sessions" }>) {
         <button className="link" type="button" onClick={() => setAll(true)}>
           Show all {items.length}
         </button>
+      ) : all && every > items.length ? (
+        <p className="soft small">The latest {items.length}.</p>
       ) : null}
-    </div>
+    </section>
   );
 }
 
-function Topics({ items }: Extract<Widget, { type: "topics" }>) {
-  return (
-    <div>
-      <h3>What came up</h3>
-      <ul className="rows">
-        {items.map((item) => (
-          <li key={item.name}>
-            <span>{item.name}</span>
-            <span>{item.count === 1 ? "once" : item.count === 2 ? "twice" : `${item.count} times`}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+/** Numbers about all of it together, each with what it means. */
+const Measured = ({ items }: { items: Items<"stats"> }) => (
+  <section>
+    <h2>Measured</h2>
+    <ul className="rows">
+      {items.map((item) => (
+        <li key={item.label}>
+          <span className="first">
+            {item.label}
+            <small>{item.about}.</small>
+          </span>
+          <span>{item.value}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+);
 
-function Moments({ items }: Extract<Widget, { type: "moments" }>) {
+const Topics = ({ items }: { items: Items<"topics"> }) => (
+  <section>
+    <h2>What came up</h2>
+    <ul className="rows">
+      {items.map((item) => (
+        <li key={item.name}>
+          <span>{item.name}</span>
+          <span>{item.count === 2 ? "twice" : `${item.count} times`}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+);
+
+function Moments({ items }: { items: Items<"moments"> }) {
   const example = useContext(Example);
   return (
-    <div>
-      <h3>Saved moments</h3>
+    <section>
+      <h2>Saved moments</h2>
       <ul className="rows">
         {items.map((item) => (
           <li key={item.id}>
@@ -225,50 +95,47 @@ function Moments({ items }: Extract<Widget, { type: "moments" }>) {
             <span className="first">
               <ToRecording turnId={item.turnId}>{item.note || "A moment"}</ToRecording>
               <small>
-                At {clock(item.startMs / 1000)}, saved {dateLabel(item.createdAt)}
+                {dateLabel(item.createdAt)}, starts at {clock(item.startMs / 1000)}
               </small>
             </span>
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 
-function SourceList({ items: start }: Extract<Widget, { type: "sources" }>) {
+function SavedSources({ items: start }: { items: Source[] }) {
   const example = useContext(Example);
   const [items, setItems] = useState<Source[]>(start);
   return (
-    <div>
-      <h3>Sources</h3>
+    <section>
+      <h2>Saved links</h2>
       <Sources items={items} fixed={example} onChange={setItems} />
-    </div>
+    </section>
   );
 }
 
-function Projects({ items }: Extract<Widget, { type: "projects" }>) {
-  return (
-    <div>
-      <h3>Projects</h3>
-      <ul className="rows">
-        {items.map((item) => (
-          <li key={item.id}>
-            <span className="first">
-              <b style={{ color: "inherit" }}>{item.name}</b>
-              <small>
-                {item.sessions} {item.sessions === 1 ? "session" : "sessions"}
-                {item.seconds > 0 ? `, ${howLong(item.seconds)}` : ""}
-              </small>
-            </span>
-            {item.turnIds.length > 0 ? <ToRecording turnId={item.turnIds[item.turnIds.length - 1]}>Open the latest</ToRecording> : null}
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
+const Projects = ({ items }: { items: Items<"projects"> }) => (
+  <section>
+    <h2>Projects</h2>
+    <ul className="rows">
+      {items.map((item) => (
+        <li key={item.id}>
+          <span className="first">
+            {item.turnIds.length > 0 ? <ToRecording turnId={item.turnIds[0]}>{item.name}</ToRecording> : item.name}
+            <small>
+              {plural(item.sessions, "time")}
+              {item.seconds > 0 ? `, ${howLong(item.seconds)}` : ""}
+            </small>
+          </span>
+        </li>
+      ))}
+    </ul>
+  </section>
+);
 
-function Goals({ items: start }: Extract<Widget, { type: "goals" }>) {
+function Goals({ items: start }: { items: Goal[] }) {
   const example = useContext(Example);
   const [items, setItems] = useState<Goal[]>(start);
   const [problem, setProblem] = useState(false);
@@ -287,9 +154,9 @@ function Goals({ items: start }: Extract<Widget, { type: "goals" }>) {
 
   if (items.length === 0) return null;
   return (
-    <div>
-      <h3>Goals</h3>
-      <ul className="rows">
+    <section>
+      <h2>Goals</h2>
+      <ul className="rows goals">
         {items.map((goal) => (
           <li key={goal.id} className="yesno">
             <span className="first">
@@ -308,7 +175,7 @@ function Goals({ items: start }: Extract<Widget, { type: "goals" }>) {
             ) : (
               <div>
                 <button type="button" aria-label={`${goal.content} is done`} onClick={() => void change(goal, "done")}>
-                  Done
+                  Mark done
                 </button>
                 <button type="button" aria-label={`Remove ${goal.content}`} onClick={() => void change(goal, null)}>
                   Remove
@@ -319,32 +186,53 @@ function Goals({ items: start }: Extract<Widget, { type: "goals" }>) {
         ))}
       </ul>
       {problem ? <p className="problem small" role="alert">That did not save. Try again.</p> : null}
-    </div>
+    </section>
   );
 }
 
-const REGISTRY: { [K in Widget["type"]]: React.ComponentType<Extract<Widget, { type: K }>> } = {
-  stats: Stats,
-  trend: Trend,
-  compare: ComparisonTable,
-  sessions: Sessions,
-  topics: Topics,
-  moments: Moments,
-  sources: SourceList,
-  projects: Projects,
-  goals: Goals,
-};
-
-/** Draws what it knows and leaves out anything else. */
-export function Widgets({ items }: { items: Widget[] }) {
+/** Everything about one activity. Charts and recordings lead, and the rest stands beside them when there is room. */
+export function Detail({ section }: { section: PatternSection }) {
+  const all = <T extends Widget["type"]>(type: T) => section.widgets.filter((item): item is Extract<Widget, { type: T }> => item.type === type);
+  const list = <T extends Widget["type"]>(type: T) => all(type).flatMap((item) => (item as { items?: unknown[] }).items ?? []) as Items<T>;
+  const stats = list("stats");
+  const measured = stats.filter((item) => item.about);
+  const compared = all("compare").map((item) => item.comparison);
+  const trends = Map.groupBy(all("trend").filter((item) => item.points.length > 0), (item) => item.basis);
+  const [sessions, topics, moments, sources, projects, goals] = [list("sessions"), list("topics"), list("moments"), list("sources"), list("projects"), list("goals")];
   return (
-    <div className="widgets">
-      {items.map((widget, index) => {
-        if (!Object.hasOwn(REGISTRY, widget.type)) return null;
-        if ("items" in widget && widget.items.length === 0) return null;
-        const Draw = REGISTRY[widget.type] as React.ComponentType<Widget>;
-        return <Draw key={index} {...widget} />;
-      })}
-    </div>
+    <>
+      <dl className="stats">
+        {stats
+          .filter((item) => !item.about)
+          .map((item) => (
+            <div key={item.label}>
+              <dt>{item.label}</dt>
+              <dd>{item.value}</dd>
+            </div>
+          ))}
+      </dl>
+      <div className="split">
+        <div>
+          {[...trends].map(([basis, found]) => (
+            <Trends key={basis} basis={basis} trends={found} />
+          ))}
+          {compared.map((comparison) => (
+            <section key={comparison.basis}>
+              <h2>{comparison.basis}, first and latest</h2>
+              <Compare comparison={comparison} />
+            </section>
+          ))}
+          {sessions.length > 0 ? <Sessions items={sessions} every={section.sessions} /> : null}
+        </div>
+        <div>
+          {goals.length > 0 ? <Goals items={goals} /> : null}
+          {moments.length > 0 ? <Moments items={moments} /> : null}
+          {projects.length > 0 ? <Projects items={projects} /> : null}
+          {topics.length > 0 ? <Topics items={topics} /> : null}
+          {sources.length > 0 ? <SavedSources items={sources} /> : null}
+          {measured.length > 0 ? <Measured items={measured} /> : null}
+        </div>
+      </div>
+    </>
   );
 }

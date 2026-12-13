@@ -37,6 +37,33 @@ export const ACTIVITY_LABELS: Record<ActivityKind, string> = {
   other: "Everything else",
 };
 
+/** Fifteen kinds are too many colors to tell apart, so charts color these five groups. A group always keeps its color. */
+export const FAMILIES = {
+  music: "Music",
+  speaking: "Speaking",
+  talks: "Conversations",
+  making: "Making",
+  asking: "Questions",
+} as const;
+export type Family = keyof typeof FAMILIES;
+export const FAMILY_OF: Record<ActivityKind, Family> = {
+  singing: "music",
+  instrument_practice: "music",
+  music_creation: "music",
+  speaking_practice: "speaking",
+  interview_practice: "speaking",
+  language_learning: "speaking",
+  personal_conversation: "talks",
+  creative_project: "making",
+  physical_activity: "making",
+  cooking: "making",
+  visual_exploration: "making",
+  learning: "asking",
+  sound_identification: "asking",
+  general_question: "asking",
+  other: "asking",
+};
+
 export const isActivityKind = (value: unknown): value is ActivityKind => ACTIVITY_KINDS.includes(value as ActivityKind);
 
 /** Kinds that count as practice, so days and progress mean something. */

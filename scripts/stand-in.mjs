@@ -159,7 +159,7 @@ const server = createServer(async (request, response) => {
     const name = body.text.format.name;
     if (name === "turn" && /They typed: [^\n]*\bfail\b/.test(text)) return json(500, { error: "asked to fail" });
     const seconds = Number(/Attachment 1: \w+, ([\d.]+) seconds/.exec(text)?.[1] ?? 0);
-    const answer = name === "turn" ? turn(text, kinds, seconds) : name === "reply" ? follow(text) : { text: "You spent most of this week at the piano, coming back to the same piece on several days. In between, you talked about work and showed me how the lake painting is going." };
+    const answer = name === "turn" ? turn(text, kinds, seconds) : name === "reply" ? follow(text) : { text: "You spent most of your time at the piano, coming back to the same piece on several days. In between, you talked about work and showed me how the lake painting is going." };
     response.writeHead(200, { "content-type": "text/event-stream" });
     const send = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
     await wait(/They typed: [^\n]*\bslow\b/.test(text) ? 12_000 : 900);

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Clip } from "@/components/Clip";
-import { DownIcon } from "@/components/icons";
+import { DownIcon, EditIcon } from "@/components/icons";
 import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
 import { ACTIVITY_LABELS } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
@@ -48,7 +48,7 @@ export function TurnView({ turn, hidden, onChange, onDelete }: Props) {
             ? null
             : turn.activities.map((activity) => (
                 <button key={activity.id} className="chip" type="button" data-out={activity.excluded} aria-label={`${chipName(activity)}${activity.excluded ? ", left out of your patterns" : ""}. Correct this`} onClick={() => setCorrecting(activity)}>
-                  <span>{chipName(activity)}</span>
+                  <span>{chipName(activity)} <EditIcon /></span>
                 </button>
               ))}
           {hidden ? null : (

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { addDays } from "./dates.ts";
 import { METRICS } from "./metrics.ts";
 import {
-  buildPatterns, buildSections, comparableTurns, compare, duration, fingerprint, periodDays, reflectionInput,
+  buildPatterns, buildSections, comparableTurns, compare, daysBefore, duration, fingerprint, periodDays, reflectionInput,
   type HistoryActivity, type HistoryGoal, type HistoryTurn,
 } from "./patterns.ts";
 import { samplePatterns } from "./sample.ts";
@@ -65,6 +65,27 @@ test("conversations are counted once however many turns they have, also across d
   assert.equal(view.overview.days.find((day) => day.date === "2026-12-11")?.talks, 2);
   assert.equal(section(view, "personal_conversation")?.sessions, 2);
   assert.equal(view.headline, "You had 2 conversations and shared 3 recordings on 2 days in the last 7 days.");
+});
+
+test("a day's parts add up to the day, with overlapping time in one part only", () => {
+  const view = week([
+    turn(today, [{ kind: "general_question", startMs: 0, endMs: 20_000 }, { kind: "instrument_practice", startMs: 10_000, endMs: 60_000 }]),
+    turn(today, []),
+  ]);
+  const day = view.overview.days.at(-1)!;
+  assert.deepEqual(day.parts, [{ kind: "instrument_practice", seconds: 50 }, { kind: "general_question", seconds: 10 }, { kind: "other", seconds: 60 }]);
+  assert.equal(day.seconds, 120);
+});
+
+test("the period before has as many days as this one so far", () => {
+  assert.deepEqual(daysBefore(today, "week"), { starts: "2026-11-29", ends: "2026-12-05" });
+  assert.deepEqual(daysBefore(today, "month"), { starts: "2026-11-01", ends: "2026-11-12" });
+  assert.deepEqual(daysBefore("2026-03-31", "month"), { starts: "2026-02-01", ends: "2026-02-28" });
+  assert.deepEqual(daysBefore(today, "year"), { starts: "2025-01-01", ends: "2025-12-12" });
+  const view = week([turn("2026-12-01", [{}]), turn("2026-11-20", [{}]), turn(today, [{}]), turn(today, [{}])]);
+  assert.equal(view.overview.conversations, 2);
+  assert.deepEqual(view.overview.before, { conversations: 1, recordings: 1, seconds: 60, activeDays: 1 });
+  assert.equal(week([turn(today, [{}])]).overview.before, null);
 });
 
 test("only audio and video are recordings", () => {
@@ -165,7 +186,7 @@ test("one recording shows its numbers, two of the same piece are compared, enoug
 test("trends show what changed, not the notes the piece always has", () => {
   const turns = Array.from({ length: 6 }, (_, at) => playing(addDays("2026-12-01", at), { lowest_note: 60, highest_note: 80, note_count: 20 + at, tempo: 84 + at }));
   const labels = widgets(section(buildPatterns({ turns, goals: [] }, today, "month"), "instrument_practice"), "trend").map((item) => item.label);
-  assert.deepEqual(labels, ["Tempo", "Notes"]);
+  assert.deepEqual(labels, ["Tempo", "Number of notes"]);
 });
 
 test("several parts of one recording are still one recording", () => {
@@ -217,7 +238,7 @@ test("numbers against an older reference are not used", () => {
 
 test("numbers from before a correction are not used", () => {
   const view = section(week([turn(today, [{ kind: "cooking", measured: { tempo: 90, speaking_pace: 100 } }])]), "cooking");
-  assert.deepEqual(widgets(view, "stats")[0].items.map((item) => item.label), ["Times", "Days", "Time"]);
+  assert.deepEqual(widgets(view, "stats")[0].items.map((item) => item.label), ["Time", "Day", "In all"]);
 });
 
 test("languages are not mixed", () => {
@@ -283,7 +304,7 @@ test("the same history gives the same page in any order, and the fingerprint not
 test("nothing on the page claims a feeling or an improvement", () => {
   const words = /mood|happi|happy|lightness|wellness|better|worse|improv|progress|score|great|well done/i;
   for (const period of ["week", "month", "year"] as const) assert.doesNotMatch(JSON.stringify(samplePatterns(today, period)), words);
-  assert.doesNotMatch(JSON.stringify(Object.values(METRICS).map(({ label, method }) => [label, method])), words);
+  assert.doesNotMatch(JSON.stringify(Object.values(METRICS).map(({ label, about, method }) => [label, about, method])), words);
 });
 
 test("the example is marked and full on any day, even the first of the year", () => {

@@ -4,16 +4,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { Bars, Clip, PlayButton } from "@/components/Clip";
-import { DownIcon } from "@/components/icons";
+import { BackIcon, DownIcon, EditIcon } from "@/components/icons";
 import { Shell } from "@/components/Shell";
 import { Heard, Say, Sources } from "@/components/TurnView";
 import { CorrectSheet, MomentSheet, MoreSheet } from "@/components/TurnSheets";
-import { ComparisonTable } from "@/components/widgets";
+import { Compare } from "@/components/charts";
+import { Waiting } from "@/components/PatternsApp";
 import { ACTIVITY_LABELS } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { api, write } from "@/lib/client/session";
 import { clock, dateLabel, dayLabel, timeLabel } from "@/lib/client/when";
-import { formatMetric } from "@/lib/metrics";
+import { formatMetric, METRICS, showFirst } from "@/lib/metrics";
 import type { Activity, Artifacts, Comparison, Measurement, Media, Moment, RecordingView, Turn } from "@/lib/types";
 
 const POLL = 4000;
@@ -49,7 +50,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
         <main className="page">
           <div className="narrow">
             {view === null ? (
-              <h1 className="sr">Recording</h1>
+              <Waiting title="Recording" />
             ) : (
               <>
                 <h1>{view === "missing" ? "That recording isn’t here." : "That did not load."}</h1>
@@ -69,9 +70,9 @@ export function RecordingApp({ turnId }: { turnId: string }) {
   return (
     <Shell>
       <main className="page">
-        <div className="narrow">
-          <Link className="link" href={`/talk?id=${turn.conversationId}`}>
-            Back to the talk
+        <div>
+          <Link className="link back-link" href={`/talk?id=${turn.conversationId}`}>
+            <BackIcon /> The talk
           </Link>
           <h1>{title}</h1>
           <p className="lead">
@@ -81,7 +82,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
             <div className="under">
               {turn.activities.map((item) => (
                 <button key={item.id} className="chip" type="button" data-out={item.excluded} aria-label={`${ACTIVITY_LABELS[item.kind]}. Correct this`} onClick={() => setCorrecting(item)}>
-                  <span>{item.target ?? ACTIVITY_LABELS[item.kind]}</span>
+                  <span>{item.target ?? ACTIVITY_LABELS[item.kind]} <EditIcon /></span>
                 </button>
               ))}
               <button type="button" aria-haspopup="dialog" onClick={() => setMore(true)}>
@@ -90,6 +91,8 @@ export function RecordingApp({ turnId }: { turnId: string }) {
             </div>
           </div>
 
+          <div className="split">
+          <div>
           {turn.media.map((media) => (
             <Sound
               key={media.id}
@@ -101,8 +104,6 @@ export function RecordingApp({ turnId }: { turnId: string }) {
             />
           ))}
 
-          <Measured analysis={analysis} measurements={measurements} turn={turn} onAgain={() => load().catch(() => {})} />
-
           {turn.heard.length > 0 ? (
             <section>
               <h2>{turn.media.every((item) => item.kind === "audio") ? "What I heard" : "What I noticed"}</h2>
@@ -112,8 +113,12 @@ export function RecordingApp({ turnId }: { turnId: string }) {
 
           <section>
             <h2>What we said</h2>
-            {turn.request ? <p className="soft">{turn.request}</p> : null}
-            {turn.transcript ? <p className="soft" style={{ whiteSpace: "pre-line" }}>{turn.transcript}</p> : null}
+            {turn.request || turn.transcript ? (
+              <div className="you-said">
+                {turn.request ? <p>{turn.request}</p> : null}
+                {turn.transcript ? <p>{turn.transcript}</p> : null}
+              </div>
+            ) : null}
             <div className="lilt-said">
               <Say text={turn.reply} />
             </div>
@@ -126,7 +131,12 @@ export function RecordingApp({ turnId }: { turnId: string }) {
             </section>
           ) : null}
 
+          </div>
+          <div>
+          <Measured analysis={analysis} measurements={measurements} turn={turn} onAgain={() => load().catch(() => {})} />
           {comparable.length > 0 || piece ? <Others turn={turn} comparable={comparable} piece={piece?.target ?? null} /> : null}
+          </div>
+          </div>
         </div>
       </main>
       {correcting ? (
@@ -210,7 +220,7 @@ function Sound({ turnId, media, artifacts, moments, onMoments }: SoundProps) {
       </div>
       {mine?.failed && media.kind === "audio" ? <p className="problem small" role="status">That did not play. Tap to try again.</p> : null}
 
-      {artifacts?.notes?.length ? <NoteLine notes={artifacts.notes} seconds={media.seconds} /> : artifacts?.pitch?.midi.some((note) => note !== null) ? <PitchLine pitch={artifacts.pitch} seconds={media.seconds} /> : null}
+      {artifacts?.notes?.length ? <NoteLine notes={artifacts.notes} seconds={media.seconds} elapsed={elapsed} onSeek={(to) => play(media.id, to)} /> : artifacts?.pitch?.midi.some((note) => note !== null) ? <PitchLine pitch={artifacts.pitch} seconds={media.seconds} elapsed={elapsed} onSeek={(to) => play(media.id, to)} /> : null}
 
       {moments.length > 0 ? (
         <>
@@ -251,17 +261,27 @@ function Sound({ turnId, media, artifacts, moments, onMoments }: SoundProps) {
 
 const noteName = (midi: number) => formatMetric("lowest_note", midi);
 
-/** Higher notes sit higher, left to right in time. */
-function Roll({ title, low, high, seconds, children }: { title: string; low: number; high: number; seconds: number; children: React.ReactNode }) {
+type Seek = { seconds: number; elapsed: number; onSeek: (seconds: number) => void };
+
+/** Higher notes sit higher, left to right in time. A tap plays from there. With a keyboard, the waveform above does the same. */
+function Roll({ title, low, high, seconds, elapsed, onSeek, children }: Seek & { title: string; low: number; high: number; children: React.ReactNode }) {
   return (
     <figure className="sound">
       <h3>{title}</h3>
+      <p className="soft small">Higher notes sit higher. Tap anywhere to play from there.</p>
       <div className="chart">
         <div className="y" aria-hidden="true">
           <span>{noteName(high)}</span>
           <span>{noteName(low)}</span>
         </div>
-        <div className="plot">
+        <div
+          className="plot seek"
+          onClick={(event) => {
+            const box = event.currentTarget.getBoundingClientRect();
+            onSeek(Math.max(0, Math.min(seconds - 0.5, ((event.clientX - box.left) / box.width) * seconds)));
+          }}
+        >
+          <i className="hair" style={{ left: `${(elapsed / seconds) * 100}%` }} />
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label={`${title}, from ${noteName(low)} to ${noteName(high)} over ${clock(seconds)}`}>
             {children}
           </svg>
@@ -276,12 +296,13 @@ function Roll({ title, low, high, seconds, children }: { title: string; low: num
   );
 }
 
-function NoteLine({ notes, seconds }: { notes: NonNullable<Artifacts["notes"]>; seconds: number }) {
+function NoteLine({ notes, ...seek }: Seek & { notes: NonNullable<Artifacts["notes"]> }) {
   const low = Math.min(...notes.map((note) => note.midi)) - 1;
   const high = Math.max(...notes.map((note) => note.midi)) + 1;
   const tall = 100 / (high - low);
+  const { seconds } = seek;
   return (
-    <Roll title="Notes" low={low + 1} high={high - 1} seconds={seconds}>
+    <Roll title="Notes" low={low + 1} high={high - 1} {...seek}>
       <g className="notesline">
         {notes.map((note, index) => (
           <rect
@@ -297,7 +318,8 @@ function NoteLine({ notes, seconds }: { notes: NonNullable<Artifacts["notes"]>; 
   );
 }
 
-function PitchLine({ pitch, seconds }: { pitch: NonNullable<Artifacts["pitch"]>; seconds: number }) {
+function PitchLine({ pitch, ...seek }: Seek & { pitch: NonNullable<Artifacts["pitch"]> }) {
+  const { seconds } = seek;
   const known = pitch.midi.filter((note) => note !== null);
   const low = Math.floor(known.reduce((least, note) => Math.min(least, note), Infinity));
   const high = Math.max(low + 1, Math.ceil(known.reduce((most, note) => Math.max(most, note), 0)));
@@ -310,7 +332,7 @@ function PitchLine({ pitch, seconds }: { pitch: NonNullable<Artifacts["pitch"]>;
     drawing = note !== null;
   }
   return (
-    <Roll title="Pitch" low={low} high={high} seconds={seconds}>
+    <Roll title="Pitch" low={low} high={high} {...seek}>
       <path d={path} style={{ stroke: "var(--you)" }} />
     </Roll>
   );
@@ -320,6 +342,9 @@ function Measured({ analysis, measurements, turn, onAgain }: { analysis: Recordi
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState(false);
   if (analysis === null) return null;
+  // Said once when it goes for everything. The length is always known.
+  const derived = measurements.flatMap(({ items }) => items.filter((item) => item.metric !== "activity_seconds"));
+  const guessed = derived.length > 0 && derived.every((item) => item.quality !== "valid");
   async function again() {
     setAsking(true);
     setProblem(false);
@@ -348,12 +373,13 @@ function Measured({ analysis, measurements, turn, onAgain }: { analysis: Recordi
         </div>
       ) : null}
       {problem ? <p className="problem" role="alert">That did not go through. Try again.</p> : null}
+      {guessed ? <p className="lead">Worked out from the sound, so these are estimates.</p> : null}
       {measurements.map(({ activityId, items }) => (
         <div key={activityId} style={{ marginTop: 18 }}>
           {measurements.length > 1 ? <h3>{turn.activities.find((item) => item.id === activityId)?.title}</h3> : null}
           <ul className="rows">
-            {items.map((item, index) => (
-              <Fact key={index} item={item} />
+            {[...items].sort((a, b) => order(a) - order(b)).map((item) => (
+              <Fact key={item.metric} item={item} marked={!guessed} />
             ))}
           </ul>
         </div>
@@ -362,18 +388,23 @@ function Measured({ analysis, measurements, turn, onAgain }: { analysis: Recordi
   );
 }
 
-function Fact({ item }: { item: Measurement }) {
+const order = ({ metric }: Measurement) => (METRICS[metric] ? showFirst(METRICS[metric]) : 4);
+
+function Fact({ item, marked }: { item: Measurement; marked: boolean }) {
   return (
     <li>
       <details className="more first">
         <summary aria-label={`${item.label}. How it was measured`}>
-          {item.label} <DownIcon />
+          <b>
+            {item.label} <DownIcon />
+          </b>
+          {METRICS[item.metric] ? <small>{METRICS[item.metric].about}.</small> : null}
         </summary>
-        <small>{item.method}.</small>
+        <small>How I got it: {item.method.charAt(0).toLowerCase() + item.method.slice(1)}.</small>
       </details>
       <span>
         {formatMetric(item.metric, item.value)}
-        {item.quality === "valid" ? null : <small>estimated</small>}
+        {marked && item.quality !== "valid" ? <small>estimated</small> : null}
       </span>
     </li>
   );
@@ -415,7 +446,7 @@ function Others({ turn, comparable, piece }: { turn: Turn; comparable: Recording
       <h2>{piece ? `Other times with ${piece}` : "Other times"}</h2>
       {comparable.length > 0 ? (
         <label className="field" style={{ maxWidth: 420 }}>
-          <span>Compare with</span>
+          <span>Compare this one with</span>
           <select value={picked} onChange={(event) => void compare(event.target.value)}>
             <option value="">Pick a recording</option>
             {comparable.map((item) => (
@@ -431,15 +462,15 @@ function Others({ turn, comparable, piece }: { turn: Turn; comparable: Recording
       <div role="status" style={{ marginTop: 18 }}>
         {comparison === "none" ? <p className="lead">These two have nothing measured the same way, so there is nothing fair to compare.</p> : null}
         {comparison === "failed" ? <p className="problem">That did not load. Pick it again.</p> : null}
-        {comparison && typeof comparison === "object" ? <ComparisonTable comparison={comparison} /> : null}
+        {comparison && typeof comparison === "object" ? <Compare comparison={comparison} /> : null}
       </div>
       {piece && turn.media.some((item) => item.kind !== "image") ? (
         <div className="acts">
           <button className="btn quiet" type="button" disabled={reference === "busy" || reference === "set"} onClick={() => void match()}>
-            {reference === "set" ? "This is the version to match" : "Use as the version to match"}
+            {reference === "set" ? "This is the one to match" : "Make this the one to match"}
           </button>
           <p className="soft small" role="status">
-            {reference === "set" ? "Your other recordings of it are being measured against this one." : reference === "failed" ? "That did not save. Try again." : "Your other recordings of it are then measured against this one."}
+            {reference === "set" ? "I’m checking your other recordings against it. The results show up on each of them." : reference === "failed" ? "That did not save. Try again." : `I’ll check how many notes line up with it in your other recordings of ${piece}.`}
           </p>
         </div>
       ) : null}

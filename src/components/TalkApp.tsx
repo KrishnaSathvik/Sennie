@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera } from "@/components/Camera";
 import { AddSheet, Preview, TypeBar } from "@/components/Composer";
-import { LockIcon, MicIcon, StopIcon } from "@/components/icons";
+import { LockIcon, MicIcon, PlusIcon, StopIcon, TypeIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
 import { Sheet } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
@@ -181,7 +181,7 @@ export function TalkApp() {
       onNew={fresh}
       middle={
         <button className="private" type="button" aria-pressed={hidden} disabled={busy} onClick={hide}>
-          <LockIcon /> Private
+          <LockIcon /> {hidden ? "Private is on" : "Go private"}
         </button>
       }
     >
@@ -288,10 +288,10 @@ export function TalkApp() {
           ) : state === "replying" ? null : (
             <>
               <button type="button" onClick={() => setTyping(true)}>
-                Type
+                <TypeIcon /> Type
               </button>
               <button type="button" onClick={() => setSheet("add")}>
-                Add
+                <PlusIcon /> Add
               </button>
             </>
           )}

@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { DownIcon } from "@/components/icons";
+import { useEffect, useState } from "react";
+import { Example, fromTo, Spark, TimeChart } from "@/components/charts";
+import { DownIcon, NextIcon } from "@/components/icons";
 import { MiniRing } from "@/components/Ring";
 import { Shell } from "@/components/Shell";
-import { Example, Widgets } from "@/components/widgets";
+import { FAMILY_OF, type Family } from "@/lib/activities";
 import { CHANGED, read } from "@/lib/client/session";
-import { dateLabel, howLong } from "@/lib/client/when";
-import { formatDay, localMoment } from "@/lib/dates";
+import { dateLabel, dayLabel, howLong } from "@/lib/client/when";
+import { localMoment } from "@/lib/dates";
+import { METRICS } from "@/lib/metrics";
+import { duration } from "@/lib/patterns";
 import { samplePatterns } from "@/lib/sample";
-import type { PatternsView, Period, Turn } from "@/lib/types";
+import type { PatternSection, PatternsView, Period, Totals } from "@/lib/types";
 
-const PERIODS: Period[] = ["week", "month", "year"];
+export const PERIODS: Period[] = ["week", "month", "year"];
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function PatternsApp() {
@@ -26,11 +29,10 @@ export function PatternsApp() {
   useEffect(() => {
     let active = true;
     const load = () =>
-      read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`).then(
+      readPatterns(period).then(
         (found) => {
           if (!active) return;
-          // Nobody has an account before their first talk, so the example is made here.
-          setView(found ?? samplePatterns(localMoment(zone()).day, period));
+          setView(found);
           setFailed(false);
         },
         () => active && setFailed(true),
@@ -48,16 +50,7 @@ export function PatternsApp() {
     <Shell>
       <main className="page">
         <div>
-          <div className="rowtop">
-            {view?.sample && !failed ? <p className="example">An example, not you. Yours starts with your first talk.</p> : <p className="soft">Your patterns</p>}
-            <div className="seg" role="group" aria-label="Period">
-              {PERIODS.map((item) => (
-                <button key={item} type="button" aria-pressed={item === period} onClick={() => router.replace(`/patterns?period=${item}`, { scroll: false })}>
-                  {item[0].toUpperCase() + item.slice(1)}
-                </button>
-              ))}
-            </div>
-          </div>
+          <Periods options={PERIODS} chosen={period} onChoose={(item) => router.replace(`/patterns?period=${item}`, { scroll: false })} />
           {failed ? (
             <>
               <h1>That did not load.</h1>
@@ -70,7 +63,7 @@ export function PatternsApp() {
               </div>
             </Example.Provider>
           ) : (
-            <h1 className="sr">Patterns</h1>
+            <Waiting title="Patterns" />
           )}
         </div>
       </main>
@@ -78,145 +71,174 @@ export function PatternsApp() {
   );
 }
 
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+/** Nobody has an account before their first talk, so the example is made here. */
+export const readPatterns = async (period: Period) =>
+  (await read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`)) ?? samplePatterns(localMoment(zone()).day, period);
+
+export const ExampleNote = () => <p className="example">This is a made-up example. Yours starts with your first talk.</p>;
+
+export function Waiting({ title }: { title?: string }) {
+  return (
+    <div className="waiting-page">
+      {title ? <h1 className="sr">{title}</h1> : null}
+      <p className="sr" role="status">Loading</p>
+      <i /> <i /> <i />
+    </div>
+  );
+}
+
+const NAMES = { week: "Week", month: "Month", year: "Year", all: "All time" };
+
+export function Periods<T extends keyof typeof NAMES>({ options, chosen, onChoose }: { options: T[]; chosen: T; onChoose: (item: T) => void }) {
+  return (
+    <div className="seg" role="group" aria-label="Period">
+      {options.map((item) => (
+        <button key={item} type="button" aria-pressed={item === chosen} onClick={() => onChoose(item)}>
+          {NAMES[item]}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 function View({ view }: { view: PatternsView }) {
-  const { overview } = view;
+  const [only, setOnly] = useState<Family | null>(null);
+  const { overview, period, sample } = view;
   const titles = new Map(
     view.sections.flatMap((section) => section.widgets.flatMap((widget) => (widget.type === "sessions" ? widget.items.map((item) => [item.turnId, `${item.title}, ${dateLabel(item.at)}`] as const) : []))),
   );
+  const sections = view.sections.filter((section) => only === null || FAMILY_OF[section.kind] === only);
   return (
     <>
+      {sample ? <ExampleNote /> : null}
       <h1>{view.headline}</h1>
-      <p className="lead">
-        {plural(overview.conversations, "talk")}, {plural(overview.recordings, "recording")}
-        {overview.seconds > 0 ? `, ${howLong(overview.seconds)} in all` : ""}, on {plural(overview.activeDays, "day")}.
-      </p>
+      {overview.conversations > 0 ? <Overview overview={overview} period={period} /> : <p className="lead">Talk to Lilt, or show it something, and it turns up here.</p>}
+      <TimeChart view={view} today={localMoment(zone()).day} only={only} onOnly={setOnly} />
       {view.reflection ? (
-        <section>
+        <section className="back">
           <h2>Looking back</h2>
-          <p className="lead" style={{ color: "inherit" }}>{view.reflection.text}</p>
+          <p>{view.reflection.text}</p>
           {view.reflection.turnIds.length > 0 ? (
             <details className="more">
               <summary>
-                From {plural(view.reflection.turnIds.length, "talk")} <DownIcon />
+                See what this is based on <DownIcon />
               </summary>
-              <p className="soft small acts">
+              <ul className="rows">
                 {view.reflection.turnIds.map((id, index) => (
-                  <Link key={id} href={`/recordings/${id}`}>
-                    {titles.get(id) ?? `Talk ${index + 1}`}
-                  </Link>
+                  <li key={id}>
+                    <Link href={`/recordings/${id}`}>{titles.get(id) ?? `Moment ${index + 1}`}</Link>
+                  </li>
                 ))}
-              </p>
+              </ul>
             </details>
           ) : null}
         </section>
       ) : null}
-      <Days view={view} />
-      {view.sections.map((section) => (
-        <section key={section.kind}>
-          <div className="rowtop">
-            <h2>{section.title}</h2>
-            {view.sample ? null : (
-              <Link className="link" href={`/patterns/${section.kind}`} aria-label={`${section.title}, all time`}>
-                All time
-              </Link>
-            )}
-          </div>
-          <p className="lead">{section.summary}</p>
-          <Widgets items={section.widgets} />
+      {sections.length > 0 ? (
+        <section>
+          <h2>What you did</h2>
+          <p className="lead">Open one for its charts, goals and recordings.</p>
+          <ul className="cards">
+            {sections.map((section) => (
+              <li key={section.kind}>
+                <Card section={section} period={period} />
+              </li>
+            ))}
+          </ul>
         </section>
-      ))}
-      <p className="soft small" style={{ marginTop: 56 }}>
+      ) : null}
+      <p className="soft small foot">
         Only you can see this. Turn it off or delete it any time in <Link href="/settings">Settings</Link>.
       </p>
     </>
   );
 }
 
-type Slot = { key: string; short: string; name: string; seconds: number; talks: number };
+const THAN: Record<Period, string> = { week: "the 7 days before", month: "this point last month", year: "this point last year" };
 
-/** One ring for each day, or each month of a year. Bigger means more time. All sit on one line, because height would look like a mood. */
-function Days({ view }: { view: PatternsView }) {
-  const { period, overview, sample } = view;
-  const slots: Slot[] =
-    period === "year"
-      ? [...Map.groupBy(overview.days, (day) => day.date.slice(0, 7))].map(([key, days]) => ({
-          key,
-          short: formatDay(`${key}-01`, { month: "short" }),
-          name: formatDay(`${key}-01`, { month: "long", year: "numeric" }),
-          seconds: days.reduce((sum, day) => sum + day.seconds, 0),
-          talks: days.reduce((sum, day) => sum + day.talks, 0),
-        }))
-      : overview.days.map((day) => ({
-          ...day,
-          key: day.date,
-          short: formatDay(day.date, period === "week" ? { weekday: "short" } : { day: "numeric" }),
-          name: formatDay(day.date, { weekday: "long", month: "long", day: "numeric" }),
-        }));
-  const [picked, setPicked] = useState<string | null>(null);
-  const slot = slots.find((item) => item.key === picked);
-  const most = Math.max(1, ...slots.map((item) => item.seconds));
-  const largest = period === "month" ? 18 : 34;
-  // The area grows with the time, so twice the time looks twice as big.
-  const radius = (seconds: number) => Math.max(8, Math.sqrt(seconds / most) * largest);
-
+function Overview({ overview, period }: { overview: PatternsView["overview"]; period: Period }) {
+  const { before, days, seconds } = overview;
+  const tiles: { label: string; value: string; by: keyof Totals; text: (value: number) => string }[] = [
+    { label: period === "week" ? `of ${days.length} days with Lilt` : overview.activeDays === 1 ? "day with Lilt" : "days with Lilt", value: String(overview.activeDays), by: "activeDays", text: String },
+    ...(seconds > 0 ? [{ label: "recorded", value: duration(seconds), by: "seconds" as const, text: duration }] : []),
+    { label: overview.conversations === 1 ? "talk" : "talks", value: String(overview.conversations), by: "conversations", text: String },
+    { label: overview.recordings === 1 ? "recording" : "recordings", value: String(overview.recordings), by: "recordings", text: String },
+  ];
   return (
-    <section>
-      <h2>{period === "week" ? "Your week" : period === "month" ? "Your month" : "Your year"}</h2>
-      <p className="lead">A bigger ring means more time shared{period === "year" ? " that month" : " that day"}.</p>
-      <div className={`days ${period}`}>
-        {period === "month" ? [..."SMTWTFS"].map((letter, index) => <span className="head" key={index} aria-hidden="true">{letter}</span>) : null}
-        {slots.map((item, index) => (
-          <button
-            key={item.key}
-            type="button"
-            style={period === "month" && index === 0 ? { gridColumnStart: new Date(`${item.key}T00:00:00Z`).getUTCDay() + 1 } : undefined}
-            disabled={item.talks === 0}
-            aria-pressed={item.talks > 0 ? picked === item.key : undefined}
-            aria-label={`${item.name}, ${item.talks === 0 ? "nothing shared" : `${plural(item.talks, "talk")}, ${howLong(item.seconds)}`}`}
-            onClick={() => setPicked(picked === item.key ? null : item.key)}
-          >
-            {item.talks > 0 ? <MiniRing radius={radius(item.seconds)} seed={index * 1.7} /> : <i className="none" />}
-            <span>{item.short}</span>
-          </button>
-        ))}
-      </div>
-      {slot ? <DayCard slot={slot} open={period !== "year" && !sample} /> : null}
-    </section>
+    <>
+      <dl className="stats">
+        {tiles.map(({ label, value, by, text }) => {
+          const apart = before ? overview[by] - before[by] : 0;
+          return (
+            <div key={by}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+              {before ? <dd className="than">{text(Math.abs(apart)).startsWith("0") ? "the same" : `${text(Math.abs(apart))} ${apart > 0 ? "more" : "fewer"}`.replace(/(s|min|h) fewer$/, "$1 less")}</dd> : null}
+            </div>
+          );
+        })}
+      </dl>
+      {before ? <p className="soft small">Compared with {THAN[period]}.</p> : null}
+    </>
   );
 }
 
-function DayCard({ slot, open }: { slot: Slot; open: boolean }) {
-  const [turns, setTurns] = useState<Turn[] | null>(null);
-  const [failed, setFailed] = useState(false);
-  const wanted = useRef(slot.key);
-  useEffect(() => {
-    wanted.current = slot.key;
-    setTurns(null);
-    setFailed(false);
-    if (!open) return;
-    read<Turn[]>(`turns?day=${slot.key}`).then(
-      (list) => wanted.current === slot.key && setTurns(list ?? []),
-      () => wanted.current === slot.key && setFailed(true),
-    );
-  }, [slot.key, open]);
+/** One activity in short: how often, and the one thing about it worth seeing. */
+function Card({ section, period }: { section: PatternSection; period: Period }) {
+  const family = FAMILY_OF[section.kind];
   return (
-    <div className="daycard" role="status">
-      <h3>{slot.name}</h3>
-      <p className="soft small">
-        {plural(slot.talks, "talk")}, {howLong(slot.seconds)}
-      </p>
-      {failed ? <p className="problem small">That day did not load. Pick it again.</p> : null}
-      {turns ? (
-        <ul className="rows">
-          {turns.map((turn) => (
-            <li key={turn.id}>
-              <Link href={turn.media.length > 0 ? `/recordings/${turn.id}` : `/talk?id=${turn.conversationId}`}>{(turn.activities[0]?.title || turn.request || turn.transcript || "A talk").slice(0, 90)}</Link>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
+    <Link className="card" href={`/patterns/${section.kind}?period=${period}`} data-family={family}>
+      <span className="head">
+        <MiniRing radius={15} seed={section.title.length} />
+        <b>{section.title}</b>
+        <NextIcon />
+      </span>
+      <span className="soft">{section.summary}</span>
+      <Finding section={section} />
+    </Link>
   );
+}
+
+function Finding({ section }: { section: PatternSection }) {
+  for (const widget of section.widgets) {
+    if (widget.type === "trend" && widget.points.length > 0) {
+      const values = widget.points.map((point) => point.value);
+      return (
+        <>
+          <Spark values={values} />
+          <span>
+            <b>{widget.label}</b> {fromTo(values[0], values[values.length - 1], widget.unit)}
+            <small>{widget.basis}</small>
+          </span>
+        </>
+      );
+    }
+    if (widget.type === "compare") {
+      const row = widget.comparison.rows.find((item) => METRICS[item.metric]?.aggregate !== "sum" && item.first !== item.latest);
+      if (row)
+        return (
+          <span>
+            <b>{row.label}</b> {fromTo(row.first, row.latest, row.unit)}
+            <small>{widget.comparison.basis}, first and latest</small>
+          </span>
+        );
+    }
+  }
+  const topics = section.widgets.find((widget) => widget.type === "topics");
+  if (topics && topics.items.length > 0)
+    return (
+      <span>
+        <b>Came up most</b> {topics.items.slice(0, 3).map((item) => item.name).join(", ")}
+      </span>
+    );
+  const latest = section.widgets.find((widget) => widget.type === "sessions")?.items[0];
+  return latest ? (
+    <span>
+      <b>Latest</b> {latest.title}
+      <small>
+        {dayLabel(latest.at)}
+        {latest.seconds > 0 ? `, ${howLong(latest.seconds)}` : ""}
+      </small>
+    </span>
+  ) : null;
 }

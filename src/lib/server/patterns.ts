@@ -1,7 +1,7 @@
 import "server-only";
 import type { ActivityKind } from "@/lib/activities";
 import { localMoment } from "@/lib/dates";
-import { buildPatterns, buildSections, fingerprint, periodDays, type History, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
+import { buildPatterns, buildSections, daysBefore, fingerprint, periodDays, type History, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
 import { samplePatterns } from "@/lib/sample";
 import { db, must } from "@/lib/server/db";
 import type { Goal, Measurement, Moment, PatternSection, PatternsView, Period, Source } from "@/lib/types";
@@ -170,8 +170,10 @@ async function readReflection(userId: string, view: PatternsView): Promise<Patte
 export async function readPatterns(userId: string, period: Period, zone: string): Promise<PatternsView> {
   const today = localMoment(zone).day;
   const insights = await insightsOn(userId);
-  const [turns, goals] = await Promise.all([readTurns(userId, insights, periodDays(today, period)), readGoals(userId, zone)]);
-  if (turns.length === 0) {
+  const { starts, ends } = periodDays(today, period);
+  // The period before comes along, to say how much more or less there was.
+  const [turns, goals] = await Promise.all([readTurns(userId, insights, { starts: daysBefore(today, period).starts, ends }), readGoals(userId, zone)]);
+  if (!turns.some((turn) => turn.day >= starts)) {
     const ever = must(await db().from("turns").select("id").eq("user_id", userId).limit(1));
     if (ever.length === 0) return samplePatterns(today, period);
   }
@@ -179,9 +181,9 @@ export async function readPatterns(userId: string, period: Period, zone: string)
   return insights ? { ...view, reflection: await readReflection(userId, view) } : view;
 }
 
-/** One kind over all time, or null when there is nothing of that kind. */
-export async function readSection(userId: string, kind: ActivityKind, zone: string): Promise<PatternSection | null> {
-  const [turns, goals] = await Promise.all([readTurns(userId, await insightsOn(userId)), readGoals(userId, zone)]);
+/** One kind in a period, or over all time without one. Null when there is nothing of that kind. */
+export async function readSection(userId: string, kind: ActivityKind, zone: string, period: Period | null): Promise<PatternSection | null> {
+  const [turns, goals] = await Promise.all([readTurns(userId, await insightsOn(userId), period ? periodDays(localMoment(zone).day, period) : undefined), readGoals(userId, zone)]);
   const history: History = { turns, goals };
   return buildSections(history, Infinity).find((section) => section.kind === kind) ?? null;
 }

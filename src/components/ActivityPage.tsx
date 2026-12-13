@@ -1,49 +1,69 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Example } from "@/components/charts";
+import { BackIcon } from "@/components/icons";
+import { ExampleNote, Periods, PERIODS, readPatterns, Waiting } from "@/components/PatternsApp";
 import { Shell } from "@/components/Shell";
-import { Widgets } from "@/components/widgets";
-import { ACTIVITY_LABELS, type ActivityKind } from "@/lib/activities";
+import { Detail } from "@/components/widgets";
+import { ACTIVITY_LABELS, FAMILY_OF, type ActivityKind } from "@/lib/activities";
 import { api } from "@/lib/client/session";
-import type { PatternSection } from "@/lib/types";
+import type { PatternSection, Period } from "@/lib/types";
 
-/** One activity over all time. */
+type Span = Period | "all";
+const SPANS: Span[] = [...PERIODS, "all"];
+const EMPTY: Record<Span, string> = { week: "Nothing in the last 7 days.", month: "Nothing this month.", year: "Nothing this year.", all: "Nothing here yet. It fills in as you share more." };
+
+type Found = { span: Span; section: PatternSection | null; sample: boolean };
+
+async function load(kind: ActivityKind, span: Span): Promise<Found> {
+  const query = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(span === "all" ? {} : { period: span }) });
+  const response = await api(`activities/${kind}?${query}`);
+  if (response.ok) return { span, section: await response.json(), sample: false };
+  if (response.status !== 404 && response.status !== 401) throw new Error(String(response.status));
+  // Either there is none of this, or nothing at all yet. Then the example goes on here.
+  const view = await readPatterns(span === "all" ? "week" : span);
+  return { span, section: view.sample ? (view.sections.find((item) => item.kind === kind) ?? null) : null, sample: view.sample };
+}
+
+/** One activity, in a period or over all time. */
 export function ActivityPage({ kind }: { kind: ActivityKind }) {
-  const [section, setSection] = useState<PatternSection | "empty" | "failed" | null>(null);
+  const router = useRouter();
+  const asked = useSearchParams().get("period");
+  const span = SPANS.find((item) => item === asked) ?? "all";
+  const [found, setFound] = useState<Found | "failed" | null>(null);
   useEffect(() => {
     let active = true;
-    const zone = encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    api(`activities/${kind}?zone=${zone}`)
-      .then(async (response) => {
-        if (response.status === 404 || response.status === 401) return "empty" as const;
-        if (!response.ok) throw new Error(String(response.status));
-        return (await response.json()) as PatternSection;
-      })
-      .then((found) => active && setSection(found), () => active && setSection("failed"));
+    load(kind, span).then((next) => active && setFound(next), () => active && setFound("failed"));
     return () => {
       active = false;
     };
-  }, [kind]);
+  }, [kind, span]);
 
+  const stale = found !== null && found !== "failed" && found.span !== span;
   return (
     <Shell>
-      <main className="page">
+      <main className="page" data-family={FAMILY_OF[kind]}>
         <div>
-          <Link className="link" href="/patterns">
-            Back to patterns
+          <Link className="link back-link" href={span === "all" ? "/patterns" : `/patterns?period=${span}`}>
+            <BackIcon /> Patterns
           </Link>
           <h1>{ACTIVITY_LABELS[kind]}</h1>
-          {section === "empty" ? (
-            <p className="lead">Nothing here yet. It fills in as you share more.</p>
-          ) : section === "failed" ? (
+          <Periods options={SPANS} chosen={span} onChoose={(item) => router.replace(`/patterns/${kind}?period=${item}`, { scroll: false })} />
+          {found === "failed" ? (
             <p className="lead">That did not load. Check your connection and open this page again.</p>
-          ) : section ? (
-            <>
-              <p className="lead">{section.summary}</p>
-              <Widgets items={section.widgets} />
-            </>
-          ) : null}
+          ) : found ? (
+            <Example.Provider value={found.sample}>
+              <div style={{ opacity: stale ? 0.5 : 1 }} aria-busy={stale} key={found.span}>
+                {found.sample ? <ExampleNote /> : null}
+                {found.section ? <Detail section={found.section} /> : <p className="lead">{EMPTY[found.span]}</p>}
+              </div>
+            </Example.Provider>
+          ) : (
+            <Waiting />
+          )}
         </div>
       </main>
     </Shell>

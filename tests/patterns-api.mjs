@@ -88,7 +88,8 @@ test("numbers are right and only what was done is there", async () => {
   const { body } = await a.call("patterns?period=week&zone=UTC");
   assert.equal(body.sample, false);
   assert.deepEqual(body.sections.map((item) => item.kind).sort(), ["creative_project", "instrument_practice", "personal_conversation"]);
-  const { days, ...counts } = body.overview;
+  const { days, before, ...counts } = body.overview;
+  assert.equal(before, null);
   assert.deepEqual(counts, { conversations: 5, recordings: 5, seconds: 1020, activeDays: 4 });
   assert.equal(days.length, 7);
   assert.equal(stat(section(body, "personal_conversation"), "Speaking pace"), "109 words a minute");
@@ -116,6 +117,7 @@ test("one activity over all time", async () => {
   const { body } = await a.call("activities/instrument_practice?zone=UTC");
   assert.equal(body.sessions, 4);
   assert.equal(widget(body, "compare").comparison.rows[0].first, 50);
+  assert.equal((await a.call("activities/instrument_practice?zone=UTC&period=week")).body.sessions, 3);
   assert.equal((await b.call("activities/instrument_practice")).status, 404);
   assert.equal((await a.call("activities/mood")).status, 404);
 });

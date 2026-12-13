@@ -112,8 +112,8 @@ export type Moment = { id: string; turnId: string; mediaId: string; startMs: num
 
 export type Comparison = {
   basis: string;
-  first: { turnId: string; at: string };
-  latest: { turnId: string; at: string };
+  first: { turnId: string; at: string; mediaId: string | null };
+  latest: { turnId: string; at: string; mediaId: string | null };
   rows: { metric: string; label: string; unit: string; first: number; latest: number }[];
 };
 
@@ -123,15 +123,17 @@ export type Period = "week" | "month" | "year";
 
 /** The page can only draw these. Nothing a model writes can add another. */
 export type Widget =
-  | { type: "stats"; items: { label: string; value: string }[] }
-  | { type: "trend"; label: string; unit: string; basis: string; points: { turnId: string; at: string; value: number; quality: Quality }[] }
+  | { type: "stats"; items: { label: string; value: string; about?: string }[] }
+  | { type: "trend"; label: string; about: string; unit: string; basis: string; points: { turnId: string; mediaId: string | null; at: string; value: number; quality: Quality }[] }
   | { type: "compare"; comparison: Comparison }
-  | { type: "sessions"; items: { turnId: string; title: string; at: string; seconds: number }[] }
+  | { type: "sessions"; items: { turnId: string; mediaId: string | null; title: string; at: string; seconds: number }[] }
   | { type: "topics"; items: { name: string; count: number }[] }
   | { type: "moments"; items: Moment[] }
   | { type: "sources"; items: Source[] }
   | { type: "projects"; items: { id: string; name: string; sessions: number; seconds: number; turnIds: string[] }[] }
   | { type: "goals"; items: Goal[] };
+
+export type Totals = { conversations: number; recordings: number; seconds: number; activeDays: number };
 
 export type PatternSection = { kind: ActivityKind; title: string; summary: string; seconds: number; sessions: number; widgets: Widget[] };
 
@@ -143,7 +145,12 @@ export type PatternsView = {
   sample: boolean;
   headline: string;
   reflection: { text: string; turnIds: string[] } | null;
-  overview: { conversations: number; recordings: number; seconds: number; activeDays: number; days: { date: string; seconds: number; talks: number }[] };
+  overview: Totals & {
+    /** The time of a day split by kind. No second is in two parts, so they add up to the day. */
+    days: { date: string; seconds: number; talks: number; parts: { kind: ActivityKind; seconds: number }[] }[];
+    /** The same number of days one period earlier, or null when nothing was shared then. */
+    before: Totals | null;
+  };
   sections: PatternSection[];
 };
 

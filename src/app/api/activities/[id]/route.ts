@@ -4,14 +4,18 @@ import { validZone } from "@/lib/dates";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { badRequest, idForName, notFound, readSection, requeue } from "@/lib/server/patterns";
 import { findTurn } from "@/lib/server/turns";
+import type { Period } from "@/lib/types";
 
+const PERIODS: Period[] = ["week", "month", "year"];
 type Context = { params: Promise<{ id: string }> };
 
 /** Here the segment is a kind, such as singing. */
 export const GET = withUser<Context>(async (request, user, { params }) => {
   const { id: kind } = await params;
   if (!isActivityKind(kind)) return notFound();
-  const section = await readSection(user.id, kind, validZone(new URL(request.url).searchParams.get("zone")));
+  const asked = new URL(request.url).searchParams;
+  const period = PERIODS.find((item) => item === asked.get("period")) ?? null;
+  const section = await readSection(user.id, kind, validZone(asked.get("zone")), period);
   return section ? Response.json(section) : notFound();
 });
 
