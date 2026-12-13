@@ -228,6 +228,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .stats div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
 .stats dt { color: var(--soft); font-size: 15px; }
 .stats dd { font-family: var(--display); font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; }
+.stats dd small { display: block; font-family: var(--body); font-size: 15px; letter-spacing: 0; color: var(--soft); }
 .rows li, .rows .row { display: flex; justify-content: space-between; align-items: center; gap: 4px 16px; min-height: 48px; padding: 2px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .rows a { min-height: 44px; display: inline-flex; align-items: center; font-weight: 500; }
 .rows li > span:last-child:not(.first), .rows b { font-weight: 500; font-variant-numeric: tabular-nums; color: var(--soft); text-align: right; flex: none; }

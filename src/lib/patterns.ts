@@ -187,7 +187,7 @@ function combine(metric: MetricDefinition, items: Item[]): { value: number; qual
 }
 
 const shown = (metric: MetricDefinition, { value, quality }: { value: number; quality: Quality }) =>
-  `${quality === "estimated" ? "About " : ""}${formatMetric(metric.id, value)}`;
+  `${quality === "estimated" && value !== 0 ? "About " : ""}${formatMetric(metric.id, value)}`;
 
 // Comparing ------------------------------------------------------------------
 
@@ -272,10 +272,13 @@ function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
     });
     return points.length >= metric.minimumSamples ? [{ metric, points }] : [];
   });
-  // Totals mostly follow how long a recording is, so they are the last choice.
-  const rank = ({ metric }: { metric: MetricDefinition }) => (metric.needsReference ? 0 : metric.aggregate === "sum" ? 2 : 1);
-  const ranked = possible.sort((a, b) => rank(a) - rank(b));
-  const best = ranked.filter((item) => rank(item) < 2).slice(0, 2);
+  // What the piece decides rather than the playing, such as its highest note, comes after what can change.
+  // Totals mostly follow how long a recording is, so they are the last choice. A flat line says nothing.
+  const rank = ({ metric }: { metric: MetricDefinition }) =>
+    metric.needsReference ? 0 : metric.aggregate === "sum" ? 3 : ["lowest_note", "highest_note", "note_count", "dynamics"].includes(metric.id) ? 2 : 1;
+  const moves = possible.filter(({ points }) => points.some((point) => point.value !== points[0].value));
+  const ranked = (moves.length ? moves : possible).sort((a, b) => rank(a) - rank(b));
+  const best = ranked.filter((item) => rank(item) < 3).slice(0, 2);
   return (best.length ? best : ranked.slice(0, 1)).map(({ metric, points }) => ({
     type: "trend",
     label: metric.label,

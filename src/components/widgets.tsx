@@ -35,7 +35,11 @@ function Stats({ items }: Extract<Widget, { type: "stats" }>) {
       {items.map((item) => (
         <div key={item.label}>
           <dt>{item.label}</dt>
-          <dd>{item.value}</dd>
+          <dd>
+            {item.value.startsWith("About ") ? <small>About</small> : null}
+            {item.value.replace(" words a minute", "").replace(/^About /, "")}
+            {item.value.endsWith(" words a minute") ? <small>words a minute</small> : null}
+          </dd>
         </div>
       ))}
     </dl>

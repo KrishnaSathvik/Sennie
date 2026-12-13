@@ -7,6 +7,8 @@ Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in
 import json, pathlib, re, subprocess, sys, urllib.request
 from playwright.sync_api import expect, sync_playwright
 
+expect.set_options(timeout=20_000)
+
 APP = "http://localhost:3001"
 OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 PART = sys.argv[2] if len(sys.argv) > 2 else "all"

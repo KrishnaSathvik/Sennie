@@ -344,9 +344,15 @@ begin
   insert into public.turn_topics (turn_id, name)
     select v_turn, value from jsonb_array_elements_text(p -> 'topics') on conflict do nothing;
   insert into public.memories (user_id, kind, content, source_turn_id)
-    select v_user, m.kind, m.content, v_turn from jsonb_to_recordset(p -> 'memories') as m (kind text, content text);
+    select v_user, m.kind, m.content, v_turn from jsonb_to_recordset(p -> 'memories') as m (kind text, content text)
+    -- Also when the person turned that memory off: saying it again must not turn it back on.
+    where not exists (select 1 from public.memories known where known.user_id = v_user and lower(known.content) = lower(m.content));
+  update public.memories known set mentioned_at = now()
+    from jsonb_to_recordset(p -> 'memories') as m (content text)
+    where known.user_id = v_user and lower(known.content) = lower(m.content);
   insert into public.goals (user_id, content, activity_kind, source_turn_id)
-    select v_user, g.content, g.activity_kind, v_turn from jsonb_to_recordset(p -> 'goals') as g (content text, activity_kind text);
+    select v_user, g.content, g.activity_kind, v_turn from jsonb_to_recordset(p -> 'goals') as g (content text, activity_kind text)
+    where not exists (select 1 from public.goals known where known.user_id = v_user and lower(known.content) = lower(g.content));
 
   for v_item in select * from jsonb_array_elements(p -> 'research') loop
     insert into public.research_runs (user_id, turn_id, query, credits)

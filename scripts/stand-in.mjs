@@ -30,8 +30,8 @@ function turn(text, kinds, seconds) {
   }
   if (has(/measure|how fast|tempo|bpm/)) {
     const music = has(/tempo|bpm|piano|play/);
-    return { ...base, measure: true, transcript: music ? "" : "So this is me practising my talk for Thursday and I want to know how fast I am going.",
-      activities: [music ? part("instrument_practice", "Piano practice", { attachment: 1, piece: "Clair de lune" }) : part("speaking_practice", "Practising your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })] };
+    return { ...base, measure: true, transcript: music ? "" : "So this is me practicing my talk for Thursday and I want to know how fast I am going.",
+      activities: [music ? part("instrument_practice", "Piano practice", { attachment: 1, piece: "Clair de lune" }) : part("speaking_practice", "Practicing your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })] };
   }
   if (kinds.includes("video")) {
     const look = has(/look up|find|advice|how/);
@@ -55,7 +55,7 @@ function turn(text, kinds, seconds) {
       topics: ["piano"], memories: [{ kind: "ongoing_activity", content: "You are learning Clair de lune on the piano." }],
       goals: has(/goal/) ? [{ content: "Play Clair de lune all the way through", kind: "instrument_practice" }] : [], opener: "Did the middle of Clair de lune get any smoother?" };
   }
-  if (has(/sing|song|voice lesson/)) {
+  if (has(/\bsing|\bsong|voice lesson/)) {
     return { ...base, observations: [note("You held the last note steadily", at(0.7), at(0.95))], reply: "You really settled into that last note. The jump just before it came in a little late, so try humming only those two notes first. What's the song from?",
       activities: [part("singing", "Singing practice", { attachment: 1, piece: "Moon River" })], topics: ["singing"] };
   }
@@ -63,7 +63,7 @@ function turn(text, kinds, seconds) {
     return { ...base, observations: [note("You slowed down for the main point", at(0.4), at(0.6)), note("Two quick restarts near the beginning", 0, at(0.2))],
       reply: "The middle landed, because you slowed down for it. The first few seconds had a couple of restarts, so maybe learn just the first line by heart. Who are you giving it to?",
       transcript: "Um, hi everyone, so, I want to talk about, uh, what we learned this year and why it matters for the next one.",
-      activities: [part("speaking_practice", "Practising your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })], topics: ["public speaking"], opener: "How did Thursday's talk go?" };
+      activities: [part("speaking_practice", "Practicing your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })], topics: ["public speaking"], opener: "How did Thursday's talk go?" };
   }
   if (has(/look up|find|what is|news|latest/)) return { ...base, look_up: typed.replace(/look up|find/g, "").trim().slice(0, 100) || "latest news", activities: [part("general_question", "Something you asked")], topics: ["reading"] };
   if (kinds.includes("audio")) {

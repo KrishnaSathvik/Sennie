@@ -92,6 +92,17 @@ test("what it knows reaches the next talk", async () => {
   assert.match(text, /Lately:/);
   assert.match(text, /Older talks that may matter[\s\S]*smoother/);
 });
+test("the same thing is remembered once, and stays off when turned off", async () => {
+  const count = (more = "") => sql(`select count(*) from memories where user_id='${a.id}' and content like 'You are learning Clair%' ${more}`);
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  sql(`update memories set enabled = false where user_id='${a.id}' and content like 'You are learning Clair%'`);
+  const again = await turn(a, { text: "piano goal", media: [media.id] });
+  assert.equal(again.status, 200);
+  assert.deepEqual([count(), count("and enabled")], ["1", "0"]);
+  assert.equal(sql(`select count(*) from goals where user_id='${a.id}'`), "1");
+  sql(`update memories set enabled = true where user_id='${a.id}'`);
+  assert.equal((await a.call(`turns/${again.turn.id}`, { method: "DELETE" })).status, 200);
+});
 test("memory off: nothing remembered is sent or added", async () => {
   await a.call("me", { method: "PATCH", json: { memoryEnabled: false } });
   const before = sql(`select count(*) from memories where user_id='${a.id}'`);

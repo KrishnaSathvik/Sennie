@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { DownIcon } from "@/components/icons";
 import { MiniRing } from "@/components/Ring";
 import { Shell } from "@/components/Shell";
 import { Example, Widgets } from "@/components/widgets";
 import { CHANGED, read } from "@/lib/client/session";
-import { howLong } from "@/lib/client/when";
+import { dateLabel, howLong } from "@/lib/client/when";
 import { formatDay, localMoment } from "@/lib/dates";
 import { samplePatterns } from "@/lib/sample";
 import type { PatternsView, Period, Turn } from "@/lib/types";
@@ -81,6 +82,9 @@ const plural = (count: number, word: string) => `${count} ${word}${count === 1 ?
 
 function View({ view }: { view: PatternsView }) {
   const { overview } = view;
+  const titles = new Map(
+    view.sections.flatMap((section) => section.widgets.flatMap((widget) => (widget.type === "sessions" ? widget.items.map((item) => [item.turnId, `${item.title}, ${dateLabel(item.at)}`] as const) : []))),
+  );
   return (
     <>
       <h1>{view.headline}</h1>
@@ -93,14 +97,18 @@ function View({ view }: { view: PatternsView }) {
           <h2>Looking back</h2>
           <p className="lead" style={{ color: "inherit" }}>{view.reflection.text}</p>
           {view.reflection.turnIds.length > 0 ? (
-            <p className="soft small acts">
-              From
-              {view.reflection.turnIds.map((id, index) => (
-                <Link key={id} href={`/recordings/${id}`}>
-                  recording {index + 1}
-                </Link>
-              ))}
-            </p>
+            <details className="more">
+              <summary>
+                From {plural(view.reflection.turnIds.length, "talk")} <DownIcon />
+              </summary>
+              <p className="soft small acts">
+                {view.reflection.turnIds.map((id, index) => (
+                  <Link key={id} href={`/recordings/${id}`}>
+                    {titles.get(id) ?? `Talk ${index + 1}`}
+                  </Link>
+                ))}
+              </p>
+            </details>
           ) : null}
         </section>
       ) : null}

@@ -162,6 +162,12 @@ test("one recording shows its numbers, two of the same piece are compared, enoug
   assert.equal(trend.basis, "Clair de Lune");
 });
 
+test("trends show what changed, not the notes the piece always has", () => {
+  const turns = Array.from({ length: 6 }, (_, at) => playing(addDays("2026-12-01", at), { lowest_note: 60, highest_note: 80, note_count: 20 + at, tempo: 84 + at }));
+  const labels = widgets(section(buildPatterns({ turns, goals: [] }, today, "month"), "instrument_practice"), "trend").map((item) => item.label);
+  assert.deepEqual(labels, ["Tempo", "Notes"]);
+});
+
 test("several parts of one recording are still one recording", () => {
   const parts = Array.from({ length: 8 }, (_, at): Part => ({
     kind: "instrument_practice", target: piece, startMs: at * 5000, endMs: (at + 1) * 5000, measured: { tempo: 50 + at },

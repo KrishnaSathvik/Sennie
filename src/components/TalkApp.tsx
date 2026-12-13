@@ -138,7 +138,20 @@ export function TalkApp() {
   }, [quiet, opened]);
 
   useEffect(() => {
-    if (state === "idle") thread.current?.scrollTo({ top: thread.current.scrollHeight });
+    const box = thread.current;
+    if (state !== "idle" || !box) return;
+    const end = () => box.scrollTo({ top: box.scrollHeight });
+    end();
+    // Pictures and video take their height once they load. Stay at the end until the person moves.
+    const grown = new ResizeObserver(end);
+    if (box.firstElementChild) grown.observe(box.firstElementChild);
+    const stop = () => grown.disconnect();
+    const moves = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    moves.forEach((name) => box.addEventListener(name, stop, { passive: true, once: true }));
+    return () => {
+      stop();
+      moves.forEach((name) => box.removeEventListener(name, stop));
+    };
   }, [turns.length, state]);
 
   const problem = PROBLEMS[state];
