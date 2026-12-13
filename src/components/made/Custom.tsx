@@ -1,0 +1,77 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { Creation, Custom } from "@/lib/blocks";
+import { useKept } from "@/lib/client/use-made";
+
+const MOST_SAVED = 2000;
+/** The frame is as tall as its page, within reason. A longer page scrolls inside. */
+const [SHORTEST, TALLEST] = [160, 560];
+
+/**
+ * Wraps a page Astra wrote. The rules come first, so the page cannot loosen them: no network, no outside files.
+ * The frame has no origin of its own, so it cannot reach this app, its storage or anyone's session.
+ */
+function sealed(html: string, saved: string): string {
+  const rules = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
+  // As data, not as code: no < can end the script early.
+  const start = JSON.stringify(saved).replace(/</g, "\\u003c");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rules}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:light dark}body{margin:0;padding:12px;font:17px/1.45 system-ui,sans-serif;color:light-dark(#1c1a14,#f6f0e6)}</style><script>window.lilt=Object.freeze({saved:${start},save:(text)=>parent.postMessage({lilt:"save",text:String(text)},"*"),done:()=>parent.postMessage({lilt:"done"},"*")});addEventListener("load",()=>{let was=0;const tell=()=>{const tall=Math.ceil(document.body.scrollHeight);if(Math.abs(tall-was)>2)parent.postMessage({lilt:"tall",tall:was=tall},"*")};new ResizeObserver(tell).observe(document.body);tell()})</script></head><body>${html}</body></html>`;
+}
+
+/** Opens only on a tap, and closing it really ends it. */
+export function CustomView({ item, block }: { item: Creation; block: Custom }) {
+  const [state, keep] = useKept(item);
+  const [open, setOpen] = useState(false);
+  const [tall, setTall] = useState(SHORTEST);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // What was saved goes in once, at the start. Changing the page would throw away what they are doing.
+  const [saved, setSaved] = useState("");
+  const page = useMemo(() => sealed(block.html, saved), [block.html, saved]);
+
+  useEffect(() => {
+    if (!open) return;
+    let taken = 0;
+    const steady = window.setInterval(() => (taken = 0), 1000);
+    const hear = (event: MessageEvent) => {
+      // Only this frame, only these three messages, and not too many.
+      if (event.source !== frame.current?.contentWindow || ++taken > 10) return;
+      const said = event.data as { lilt?: unknown; text?: unknown; tall?: unknown } | null;
+      if (said?.lilt === "done") keep({}, true);
+      else if (said?.lilt === "tall" && typeof said.tall === "number" && said.tall > 0) setTall(Math.min(TALLEST, Math.max(SHORTEST, said.tall)));
+      else if (said?.lilt === "save" && typeof said.text === "string" && said.text.length <= MOST_SAVED) keep({ data: said.text });
+    };
+    window.addEventListener("message", hear);
+    return () => {
+      window.clearInterval(steady);
+      window.removeEventListener("message", hear);
+    };
+  }, [keep, open]);
+
+  if (!open) {
+    return (
+      <>
+        <button
+          className="btn"
+          type="button"
+          onClick={() => {
+            setSaved(state.data ?? "");
+            setOpen(true);
+            keep({});
+          }}
+        >
+          Open it
+        </button>
+        <p className="soft small">Lilt wrote this as a small program. It runs sealed off from your talks and from the internet.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <iframe ref={frame} className="sealed" style={{ height: tall }} title={block.title} sandbox="allow-scripts" referrerPolicy="no-referrer" srcDoc={page} />
+      <button className="link" type="button" onClick={() => setOpen(false)}>
+        Close it
+      </button>
+    </>
+  );
+}

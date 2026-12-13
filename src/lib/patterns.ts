@@ -562,6 +562,7 @@ export function buildPatterns(history: History, today: string, period: Period): 
     reflection: null,
     overview,
     sections: buildSections({ turns, goals }),
+    practice: null,
   };
 }
 
@@ -612,7 +613,7 @@ export function reflectionInput(view: PatternsView) {
 
 /** Changes whenever anything on the page does. Not for security, only for spotting a change (cyrb53). */
 export function fingerprint(view: PatternsView): string {
-  const text = JSON.stringify({ ...view, reflection: null });
+  const text = JSON.stringify({ ...view, reflection: null, practice: null });
   let a = 0xdeadbeef;
   let b = 0x41c6ce57;
   for (let at = 0; at < text.length; at++) {

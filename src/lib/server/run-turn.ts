@@ -2,13 +2,17 @@ import "server-only";
 import { listen, replyWith, type Answer, type Attachment, type Background, type Delivery, type Spent } from "@/lib/server/astra";
 import { db, must } from "@/lib/server/db";
 import { recall } from "@/lib/server/background";
+import { adjustedState, CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { numbersOf, sinceBefore, type Measured, type Part } from "@/lib/server/before";
 import { insightsOn } from "@/lib/server/patterns";
 import { readPage, research, type Visit } from "@/lib/server/research";
 import { findTurn, removeFiles } from "@/lib/server/turns";
 import { speak } from "@/lib/server/voice";
 import { addressIn, firstSentence, readStringField, speakable } from "@/lib/reply-stream";
-import type { Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
+import type { Creation, Music } from "@/lib/blocks";
+import { formatMetric } from "@/lib/metrics";
+import { expected } from "@/lib/score";
+import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
 
 export type MediaRow = Media & { path: string };
 
@@ -23,7 +27,9 @@ export type Job = {
   voice: VoiceId;
   memoryOn: boolean;
   isPrivate: boolean;
-  background: () => Promise<Background>;
+  background: () => Promise<Background & { made: Creation[] }>;
+  /** The piece this recording is a try at. */
+  practice: (Creation & { block: Music }) | null;
 };
 
 type Send = (event: TurnEvent) => void;
@@ -37,12 +43,14 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
   try {
     const [background, attachments] = await Promise.all([job.background(), Promise.all(job.media.map(fetchMedia))]);
     const voice = speaker(job.voice, send, onSpent);
+    const attempt = job.practice && (send({ type: "stage", stage: "comparing" }), await heldAgainst(job, job.practice));
 
     let noticed = false;
     let answer = await listen(
       job.typed,
       attachments,
       background,
+      attempt?.told ?? null,
       (json) => {
         // Observations are whole once the next field starts.
         if (!noticed && json.includes('"intent"')) {
@@ -66,15 +74,31 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
     }
     if (!voice.spoken()) throw new Error("Astra wrote no reply");
     answer = { ...answer, reply: speakable(answer.reply) }; // Kept as it was spoken.
-    const written = writtenFor(answer, more.numbers);
+    const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers]);
+    const making = answer.crisis ? null : text(answer.make, 1500);
+    const changing = answer.adjust && !answer.crisis ? background.made[Math.round(answer.adjust.item) - 1] : undefined;
+    const state = changing && adjustedState(changing, answer.adjust!);
+
+    const match = attempt?.match;
+    const measured = job.practice && match && (await insightsOn(job.userId)) ? { id: job.practice.id, ...match } : null;
 
     const save = async (): Promise<Turn | null> => {
-      if (job.isPrivate) return (kept = true), privateTurn(job, answer, more.visits, written);
+      const news = {
+        ...(changing && state ? { adjusted: { id: changing.id, state } } : {}),
+        ...(measured ? { tried: { id: measured.id, result: { at: new Date().toISOString(), turnId: job.isPrivate ? null : job.id, right: measured.accuracy, timingMs: measured.deviationMs } } } : {}),
+      };
+      if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       if (!must(await db().rpc("save_turn", { p: payload(job, answer, more.visits) }))) return null;
       kept = true;
       const opener = answer.crisis ? null : text(answer.opener, 160);
-      if (opener || written) must(await db().from("turns").update({ opener, written }).eq("id", job.id).select("id"));
-      return (await findTurn(job.id, job.userId))!.turn;
+      if (opener || written || making) must(await db().from("turns").update({ opener, written, making }).eq("id", job.id).select("id"));
+      // The reply is safe by now. If one of these fails, only the extra is missing.
+      if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
+      if (measured) {
+        const { error } = await db().from("creation_tries").insert({ user_id: job.userId, creation_id: measured.id, turn_id: job.id, right_notes: measured.accuracy, timing_ms: measured.deviationMs });
+        if (error) console.error("try", error.message);
+      }
+      return { ...(await findTurn(job.id, job.userId))!.turn, ...news };
     };
     const [turn] = await Promise.all([save(), voice.finished().then(() => send({ type: "voice-end" }))]);
     if (!turn) await dropMedia(job);
@@ -217,7 +241,72 @@ function privateTurn(job: Job, answer: Answer, visits: Visit[], written: Written
     activities: [],
     sources: visits.flatMap((visit) => visit.found).map((item, index) => ({ ...item, id: `private-${index}`, saved: false })),
     helpful: null,
+    made: [],
+    making: null,
   };
+}
+
+/** New settings on something they already have. From an earlier talk, it comes along into this one. */
+async function setDifferently(job: Job, item: Creation, state: Creation["state"]): Promise<void> {
+  const here = must(await db().from("turns").select("id").eq("id", item.turnId).eq("conversation_id", job.conversationId)).length > 0;
+  if (here) {
+    must(await db().from("creations").update({ state }).eq("id", item.id).eq("user_id", job.userId).select("id"));
+    return;
+  }
+  if (item.file) return; // Its one file belongs to that talk and goes when it goes.
+  must(await db().from("creations").insert({ user_id: job.userId, turn_id: job.id, root: item.root, version: item.version, block: item.block, state }).select("id"));
+}
+
+type Attempt = { told: string; match: { accuracy: number; deviationMs: number | null } | null; numbers: Written["numbers"] };
+
+/** Holds a recorded try against the notes they were given, with what they had switched off left out. */
+async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promise<Attempt> {
+  const what = `It is their try at "${piece.block.title}", which you made.`;
+  const media = job.media.find((item) => item.kind !== "image");
+  const tempo = piece.state.tempo ?? piece.block.tempo;
+  const reference = expected(piece.block, piece.state.muted ?? [], piece.state.loop, tempo);
+  try {
+    if (!media) throw new Error("nothing to hear");
+    const { match } = await notesHeard(media, 45_000, reference);
+    if (!match) return { told: `${what} It could not be held against the notes: too few were clear.`, match: null, numbers: [] };
+    const before = piece.tries.at(-1);
+    const numbers: Written["numbers"] = [{ label: "Notes that matched", value: formatMetric("note_accuracy", match.accuracy), before: before ? formatMetric("note_accuracy", before.right) : null, rough: true }];
+    if (match.deviationMs !== null) numbers.push({ label: "Usual distance from the beat", value: formatMetric("timing_deviation", match.deviationMs), before: before?.timingMs != null ? formatMetric("timing_deviation", before.timingMs) : null, rough: true });
+    const told = numbers.map((item) => `${item.label}: ${item.value}${item.before ? `, ${item.before} last time` : ""}`).join(". ");
+    return { told: `${what} Measured against the notes as written, estimated: ${told}. These are on the screen.`, match, numbers };
+  } catch (error) {
+    console.error("try", String(error));
+    return { told: `${what} It could not be held against the notes this time.`, match: null, numbers: [] };
+  }
+}
+
+/** The notes a program can make out in a recording, and how they match the ones it was given. */
+export async function notesHeard(
+  media: { path: string; kind: MediaKind },
+  patience: number,
+  reference: object[] = [],
+  sung = false,
+): Promise<{ notes: NonNullable<Artifacts["notes"]>; match: Attempt["match"] }> {
+  const url = process.env.WORKER_URL;
+  if (!url) throw new Error("WORKER_URL is not set");
+  const response = await fetch(`${url}/notes`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.WORKER_SECRET}`, "content-type": "application/json" },
+    body: JSON.stringify({ path: media.path, kind: media.kind, sung, reference }),
+    signal: AbortSignal.timeout(patience),
+  });
+  if (!response.ok) throw new Error(`worker ${response.status}`);
+  return response.json();
+}
+
+/** One of the pieces they have, for recording a try. */
+export async function findPiece(id: string, userId: string): Promise<(Creation & { block: Music }) | null> {
+  const row = must(await db().from("creations").select(CREATION_FIELDS).eq("id", id).eq("user_id", userId)).at(0) as unknown as CreationRow | undefined;
+  if (row?.block.type !== "music") return null;
+  const piece = toCreation(row);
+  // Tries at any version of it are the history of the same exercise.
+  const all = must(await db().from("creations").select(CREATION_FIELDS).eq("root", piece.root).eq("user_id", userId)) as unknown as CreationRow[];
+  return { ...piece, block: row.block, tries: all.flatMap((item) => toCreation(item).tries).sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
 type Extra = { visits: Visit[]; numbers: Written["numbers"] };

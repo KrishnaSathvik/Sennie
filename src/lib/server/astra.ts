@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
 import { ACTIVITY_KINDS } from "@/lib/activities";
+import { blockSchema } from "@/lib/blocks";
+import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
 import { followUpPrompt, listenPrompt, REFLECT } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
 import type { MediaKind } from "@/lib/types";
@@ -8,6 +10,8 @@ import type { MediaKind } from "@/lib/types";
 const MODEL = "gpt-6.3-astra";
 // Far more than a spoken reply needs. It only stops an answer that runs away.
 const MOST_TOKENS = 8000;
+// A two-handed piece is several hundred notes, and it has to think first.
+const MOST_MAKING = 16_000;
 type Effort = "low" | "medium";
 
 const seconds = z.number().nullable();
@@ -26,6 +30,10 @@ const answerSchema = z.object({
   compare: z.boolean(),
   measure: z.boolean(),
   think: z.boolean(),
+  adjust: z
+    .object({ item: z.number(), tempo: seconds, parts: z.array(z.string()).nullable(), bars: z.array(z.number()).nullable(), serves: seconds, again: z.boolean() })
+    .nullable(),
+  make: z.string().nullable(),
   delivery,
   reply: z.string(),
   written,
@@ -49,9 +57,11 @@ const answerSchema = z.object({
   opener: z.string().nullable(),
   crisis: z.boolean(),
 });
-const followUpSchema = z.object({ delivery, reply: z.string(), written });
+const followUpSchema = z.object({ make: z.string().nullable(), delivery, reply: z.string(), written });
+const makeSchema = z.object({ items: z.array(z.object({ replaces: z.number().nullable(), block: blockSchema })) });
 
 export type Answer = z.infer<typeof answerSchema>;
+export type Making = z.infer<typeof makeSchema>;
 export type Delivery = z.infer<typeof delivery>;
 
 export type Attachment = { kind: MediaKind; type: string; seconds: number; bytes: Buffer };
@@ -64,6 +74,8 @@ export type Background = {
   sessions: string[];
   matches: string[];
   earlier: { you: string; lilt: string }[];
+  /** Things Lilt made that are on their screen, one numbered line each. */
+  shown: string[];
 };
 
 export type Spent = { service: string; input: number; output: number; microUsd: number };
@@ -73,11 +85,14 @@ const block = (title: string, lines: string[]) => lines.length > 0 && `${title}:
 const earlierTalk = (turns: Background["earlier"]) =>
   turns.length > 0 && `Earlier in this talk:\n${turns.map((turn) => `Them: ${turn.you}\nYou: ${turn.lilt}`).join("\n")}`;
 
+const onTheScreen = (shown: string[]) => shown.length > 0 && `On their screen, made by you:\n${shown.join("\n")}`;
+
 /** One listen. onText gets the JSON so far each time more of it arrives. */
 export async function listen(
   typed: string,
   attachments: Attachment[],
   background: Background,
+  attempt: string | null,
   onText: (json: string) => void,
   onSpent: (spent: Spent) => void,
 ): Promise<Answer> {
@@ -89,6 +104,8 @@ export async function listen(
     block("Lately", background.sessions),
     block("Older talks that may matter", background.matches),
     earlierTalk(background.earlier),
+    onTheScreen(background.shown),
+    attempt && `They just recorded a try. ${attempt}`,
     ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}`),
     typed ? `They typed: ${typed}` : "They typed nothing. Take it from the attachments.",
   ];
@@ -120,13 +137,14 @@ export function replyWith(
   onText: (json: string) => void,
   onSpent: (spent: Spent) => void,
 ): Promise<z.infer<typeof followUpSchema>> {
-  const { observations, intent, transcript, activities, look_up, recall } = answer;
+  const { observations, intent, transcript, activities, look_up, recall, adjust, make } = answer;
   const asked = { open_link: answer.open_link, compare: answer.compare, measure: answer.measure };
   const text = [
     block("What you remember about them", background.memories),
     earlierTalk(background.earlier.slice(-3)),
+    onTheScreen(background.shown),
     `They typed: ${typed || "(nothing)"}`,
-    `Your notes: ${JSON.stringify({ observations, intent, transcript, activities, look_up, recall, ...asked })}`,
+    `Your notes: ${JSON.stringify({ observations, intent, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
     `Results: ${JSON.stringify(results)}`,
   ];
   return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, onSpent, {
@@ -134,6 +152,56 @@ export function replyWith(
     effort: answer.think || Object.keys(results).length > 1 ? "medium" : "low",
   });
 }
+
+/** Writes the things for the screen. `known` is everything it may use, already in words. */
+export function make(known: (string | false | null | undefined)[], photos: Attachment[], onSpent: (spent: Spent) => void): Promise<Making> {
+  const content = [
+    { type: "input_text", text: known.filter(Boolean).join("\n\n") },
+    ...photos.map((item) => ({ type: "input_image", image_url: `data:${item.type};base64,${item.bytes.toString("base64")}` })),
+  ];
+  return ask("make", makePrompt(), content, makeSchema, () => {}, onSpent, { effort: "medium", most: MOST_MAKING });
+}
+
+/** One picture from words, as PNG. */
+export async function draw(describe: string, onSpent: (spent: Spent) => void): Promise<Buffer> {
+  const model = "gpt-image-2.6-flare";
+  const response = await openai("images/generations", { model, prompt: describe, size: "1024x1024", quality: "medium", n: 1 }, { signal: AbortSignal.timeout(120_000) });
+  const { data, usage } = (await response.json()) as { data?: { b64_json?: string }[]; usage?: { input_tokens: number; output_tokens: number } };
+  // $5 and $30 per million tokens.
+  if (usage) onSpent({ service: model, input: usage.input_tokens, output: usage.output_tokens, microUsd: usage.input_tokens * 5 + usage.output_tokens * 30 });
+  if (!data?.[0]?.b64_json) throw new Error("no picture came back");
+  return Buffer.from(data[0].b64_json, "base64");
+}
+
+/** One file, made by code that runs at OpenAI and never here. */
+export async function makeFile(name: string, task: string, onSpent: (spent: Spent) => void): Promise<Buffer> {
+  const response = await openai(
+    "responses",
+    {
+      model: MODEL,
+      store: false,
+      reasoning: { effort: "low" },
+      max_output_tokens: MOST_TOKENS,
+      instructions: FILE_PROMPT,
+      tools: [{ type: "code_interpreter", container: { type: "auto", memory_limit: "1g" } }],
+      tool_choice: "required",
+      input: [{ role: "user", content: [{ type: "input_text", text: `Name: ${name}\n\nTask: ${task}` }] }],
+    },
+    { signal: AbortSignal.timeout(180_000) },
+  );
+  type Cited = { type: string; container_id?: string; file_id?: string; filename?: string };
+  const answer = (await response.json()) as { output?: { type: string; content?: { annotations?: Cited[] }[] }[]; usage?: { input_tokens: number; output_tokens: number } };
+  const { input_tokens: input = 0, output_tokens: output = 0 } = answer.usage ?? {};
+  onSpent({ service: `${MODEL} with a container`, input, output, microUsd: input * 8 + output * 40 + CONTAINER });
+  const cited = (answer.output ?? []).flatMap((item) => item.content ?? []).flatMap((part) => part.annotations ?? []).filter((item) => item.type === "container_file_citation");
+  const ending = name.split(".")[1];
+  const found = cited.find((item) => item.filename === name) ?? cited.find((item) => item.filename?.toLowerCase().endsWith(`.${ending}`));
+  if (!found) throw new Error("no file came back");
+  const file = await openai(`containers/${found.container_id}/files/${found.file_id}/content`, null, { method: "GET", signal: AbortSignal.timeout(60_000) });
+  return Buffer.from(await file.arrayBuffer());
+}
+// A careful guess for one short session, in millionths of a dollar.
+const CONTAINER = 30_000;
 
 /** A few sentences about a week or month, from counted facts only. */
 export async function reflect(facts: object, onSpent: (spent: Spent) => void): Promise<string> {
@@ -166,7 +234,7 @@ async function ask<T extends z.ZodType>(
   shape: T,
   onText: (json: string) => void,
   onSpent: (spent: Spent) => void,
-  { video = false, effort }: { video?: boolean; effort: Effort },
+  { video = false, effort, most = MOST_TOKENS }: { video?: boolean; effort: Effort; most?: number },
 ): Promise<z.infer<T>> {
   const { $schema: _, ...schema } = z.toJSONSchema(shape);
   const response = await openai(
@@ -176,7 +244,7 @@ async function ask<T extends z.ZodType>(
       store: false,
       stream: true,
       reasoning: { effort },
-      max_output_tokens: MOST_TOKENS,
+      max_output_tokens: most,
       instructions,
       input: [{ role: "user", content }],
       ...(video ? { tools: [{ type: "video_read", execution: "server" }] } : {}),

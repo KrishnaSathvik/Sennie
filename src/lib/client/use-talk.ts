@@ -16,7 +16,7 @@ export type Stage = { name: "uploading"; share: number } | { name: "reading" | "
 export type Word = { text: string; at: number };
 
 /** "spoken" is a plain recording from the mic, sent the moment it stops. */
-export type Message = { text: string; media: Draft[]; spoken?: boolean };
+export type Message = { text: string; media: Draft[]; spoken?: boolean; /** The recording is a try at this. */ practice?: string };
 
 const SHORTEST = 0.6;
 const UPLOAD_PATIENCE = 60_000;
@@ -24,7 +24,7 @@ const UPLOAD_PATIENCE = 60_000;
 const replyPatience = (seconds: number) => 30_000 + seconds * 100;
 const SECOND_WIND = 8_000;
 
-type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; cut?: TurnRequest["cut"]; deliveries: Delivery[]; asked: boolean };
+type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; made?: TurnRequest["made"]; cut?: TurnRequest["cut"]; deliveries: Delivery[]; asked: boolean };
 
 /** Throws away uploads that will never be sent. */
 function discard(message: Pending | null) {
@@ -47,7 +47,7 @@ type Options = {
   voice: VoiceId;
   original: boolean;
   /** Read when a message is first sent, not when it is tried again. */
-  about: () => { conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; cut?: TurnRequest["cut"] };
+  about: () => { conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; made?: TurnRequest["made"]; cut?: TurnRequest["cut"] };
   /** They spoke over a reply after hearing this many of its words. */
   onCut: (cut: NonNullable<TurnRequest["cut"]>) => void;
   onSaved: (turn: Turn, sent: Draft[]) => void;
@@ -166,7 +166,9 @@ export function useTalk(options: Options) {
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         private: message.private,
         earlier: message.earlier,
+        made: message.made,
         cut: message.cut,
+        practice: message.practice,
       };
       patience(replyPatience(seconds));
       message.asked = true;
@@ -252,7 +254,7 @@ export function useTalk(options: Options) {
   const submit = useCallback(
     async (message: Message) => {
       void wakeAudio(); // Inside the tap, or phones refuse to play the reply.
-      const { conversationId, private: hidden, earlier, cut } = latest.current.about();
+      const { conversationId, private: hidden, earlier, made, cut } = latest.current.about();
       drop();
       pending.current = {
         ...message,
@@ -260,6 +262,7 @@ export function useTalk(options: Options) {
         conversationId,
         private: hidden,
         earlier,
+        made,
         cut,
         deliveries: message.media.map((draft) => new Delivery(draft)),
         asked: false,

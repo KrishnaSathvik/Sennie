@@ -1,14 +1,16 @@
 import "server-only";
 import { db, must } from "@/lib/server/db";
 import type { ActivityKind } from "@/lib/activities";
+import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import type { Media, Source, Turn, Written } from "@/lib/types";
 
 /** Everything needed to show a turn, in one query. */
-export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, written,
+export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, written, making,
   media_assets!media_assets_turn_id_fkey(id, kind, type, seconds, peaks, created_at),
   observations(media_id, description, start_ms, end_ms, uncertainty, created_at),
   activities(id, kind, label, title, media_id, start_ms, end_ms, excluded, projects(name), practice_targets(name)),
   research_runs(research_sources(id, url, title, publisher, excerpt, saved)),
+  creations(${CREATION_FIELDS}),
   feedback(helpful)`;
 
 type Row = {
@@ -21,6 +23,8 @@ type Row = {
   delivery: string;
   crisis: boolean;
   written: Written | null;
+  making: string | null;
+  creations: CreationRow[];
   media_assets: (Media & { created_at: string })[];
   observations: { media_id: string | null; description: string; start_ms: number | null; end_ms: number | null; uncertainty: string | null }[];
   activities: {
@@ -79,6 +83,8 @@ export function toTurn(value: unknown): Turn {
       })),
     sources: row.research_runs.flatMap((run) => run.research_sources),
     helpful: row.feedback?.helpful ?? null,
+    made: [...row.creations].sort((a, b) => a.position - b.position).map(toCreation),
+    making: row.making,
   };
 }
 
@@ -92,7 +98,8 @@ export async function findTurn(id: string, userId: string): Promise<{ turn: Turn
 export async function deleteTurns(userId: string, ids: string[]): Promise<void> {
   if (ids.length === 0) return;
   const media = must(await db().from("media_assets").select("path").eq("user_id", userId).in("turn_id", ids));
-  await removeFiles(media.map((item) => item.path));
+  const made = must(await db().from("creations").select("path").eq("user_id", userId).in("turn_id", ids).not("path", "is", null));
+  await removeFiles([...media, ...made].map((item) => item.path as string));
   must(await db().from("turns").delete().eq("user_id", userId).in("id", ids).select("id"));
   const { error } = await db().rpc("tidy_user", { p_user: userId });
   if (error) throw new Error(error.message);

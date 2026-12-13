@@ -3,6 +3,7 @@ import { db, must, withUser } from "@/lib/server/db";
 const TABLES = [
   "conversations", "turns", "media_assets", "activities", "observations", "measurements", "analysis_runs", "projects", "practice_targets",
   "moments", "memories", "goals", "research_runs", "research_sources", "feedback", "consent_records", "usage_ledger", "insight_snapshots",
+  "creations", "creation_tries",
 ] as const;
 const DAY = 24 * 60 * 60;
 
@@ -20,7 +21,7 @@ export const GET = withUser(async (_request, user) => {
       if (rows.length < 1000) break;
     }
   }
-  const media = all.media_assets as { path: string; link?: string }[];
+  const media = [...all.media_assets, ...all.creations].filter((item): item is { path: string; link?: string } => Boolean((item as { path: string | null }).path));
   for (let at = 0; at < media.length; at += 100) {
     const part = media.slice(at, at + 100);
     const links = must(await db().storage.from("clips").createSignedUrls(part.map((item) => item.path), DAY));

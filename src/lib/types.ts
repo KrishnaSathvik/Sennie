@@ -1,4 +1,5 @@
 import type { ActivityKind } from "./activities.ts";
+import type { Creation, State, Try } from "./blocks.ts";
 
 export type VoiceId = "calm" | "playful" | "neutral";
 export type MediaKind = "audio" | "video" | "image";
@@ -53,6 +54,14 @@ export type Turn = {
   activities: Activity[];
   sources: Source[];
   helpful: boolean | null;
+  /** Things to play, try or keep that came with this reply. */
+  made: Creation[];
+  /** What is still to be made, in Lilt's own words. Asking POST /api/turns/:id/make makes it. */
+  making: string | null;
+  /** Only right after a reply: something already on the screen that was set differently. */
+  adjusted?: { id: string; state: State };
+  /** This recording was a try at something on the screen, and how it went. */
+  tried?: { id: string; result: Try };
 };
 
 export type ConversationSummary = { id: string; title: string; createdAt: string };
@@ -69,7 +78,14 @@ export type TurnRequest = {
   earlier?: { you: string; lilt: string }[];
   /** The reply they cut in on, and how many of its words had been played. */
   cut?: { turn: string; words: number };
+  /** The recording is a try at this, one of the things Lilt made. */
+  practice?: string;
+  /** Only for private talks: what is on the screen, newest last. */
+  made?: Creation[];
 };
+
+/** POST /api/turns/:id/make. The body is only for private talks, which the server cannot look up. */
+export type MakeRequest = { private?: { brief: string; earlier: { you: string; lilt: string }[]; made: Creation[] } };
 
 /** One line of the POST /api/turns response body (newline-delimited JSON). */
 export type TurnEvent =
@@ -164,6 +180,13 @@ export type PatternsView = {
     before: Totals | null;
   };
   sections: PatternSection[];
+  /** What Lilt made for them and what they did with it. Null when there was none. */
+  practice: {
+    made: number;
+    used: number;
+    finished: number;
+    items: { title: string; kind: string; conversationId: string; status: string; tries: { at: string; right: number }[] }[];
+  } | null;
 };
 
 // Kept in mind ----------------------------------------------------------------

@@ -23,6 +23,9 @@ export default function TermsPage() {
       <h2>It can be wrong</h2>
       <p>Lilt can mishear, misread and make mistakes. Measurements marked “estimated” are estimates. Check anything that matters, and look at the sources when there are some.</p>
 
+      <h2>What Lilt makes</h2>
+      <p>Music, pictures, files and everything else it makes for you can have mistakes, or turn out close to something that exists. Check before you publish or rely on it.</p>
+
       <h2>What you send</h2>
       <ul>
         <li>What you send is yours. We use it to answer you and to show it back to you.</li>
@@ -37,6 +40,11 @@ export default function TermsPage() {
       <h2>Stopping</h2>
       <p>
         You can stop any time and delete everything in <Link href="/settings">Settings</Link>. The <Link href="/privacy">privacy page</Link> says what we keep and who else handles it.
+      </p>
+
+      <h2>Credits</h2>
+      <p>
+        Piano sound: Salamander Grand Piano by Alexander Holm, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>, shortened and made smaller.
       </p>
 
       <footer>

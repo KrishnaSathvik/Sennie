@@ -4,9 +4,11 @@ import { localMoment, validZone } from "@/lib/dates";
 import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { limits, networkOf, reserve } from "@/lib/server/limits";
-import { runTurn, speaker, type MediaRow } from "@/lib/server/run-turn";
+import { shownSchema } from "@/lib/server/creations";
+import { findPiece, runTurn, speaker, type MediaRow } from "@/lib/server/run-turn";
 import { findTurn, toTurn, TURN_FIELDS } from "@/lib/server/turns";
 import type { Delivery } from "@/lib/server/astra";
+import type { Creation, Music } from "@/lib/blocks";
 import type { TurnEvent, VoiceId } from "@/lib/types";
 
 export const maxDuration = 300;
@@ -20,6 +22,8 @@ const bodySchema = z.object({
   private: z.boolean(),
   earlier: z.array(z.object({ you: z.string().max(4000), lilt: z.string().max(2000) })).max(6).optional(),
   cut: z.object({ turn: z.uuid(), words: z.number().int().min(0).max(5000) }).optional(),
+  practice: z.uuid().optional(),
+  made: shownSchema.optional(),
 });
 
 /** The turns in one talk, or on one day. */
@@ -71,6 +75,11 @@ export const POST = withUser(async (request, user) => {
   const working = must(await db().from("turn_claims").select("turn_id").eq("turn_id", body.id).eq("user_id", user.id)).length > 0;
   if (media.includes(undefined) && !working) return Response.json({ error: "bad-media" }, { status: 400 });
 
+  const shown = (body.private && body.made) || [];
+  const mine = shown.find((item): item is Creation & { block: Music } => item.id === body.practice && item.block.type === "music");
+  // Nothing to hold it against is no reason not to listen to it.
+  const practice = !body.practice ? null : body.private ? (mine ?? null) : await findPiece(body.practice, user.id);
+
   const claim: "go" | "wait" | "limit" = must(
     await db().rpc("claim_turn", {
       p_turn: body.id,
@@ -97,9 +106,10 @@ export const POST = withUser(async (request, user) => {
         voice: profile.voice,
         memoryOn: profile.memory_enabled && !body.private,
         isPrivate: body.private,
+        practice,
         background: async () => {
           if (body.cut && !body.private) await markCut(user.id, body.conversation, body.cut);
-          return gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private);
+          return gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private, shown as Creation[]);
         },
       },
       send,

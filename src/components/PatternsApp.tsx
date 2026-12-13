@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Example, fromTo, Spark, TimeChart } from "@/components/charts";
+import { Example, fromTo, plural, Spark, TimeChart } from "@/components/charts";
 import { DownIcon, NextIcon } from "@/components/icons";
 import { MiniRing } from "@/components/Ring";
 import { Shell } from "@/components/Shell";
@@ -147,10 +147,45 @@ function View({ view }: { view: PatternsView }) {
           </ul>
         </section>
       ) : null}
+      {view.practice && only === null ? <Practice practice={view.practice} /> : null}
       <p className="soft small foot">
         Only you can see this. Turn it off or delete it any time in <Link href="/settings">Settings</Link>.
       </p>
     </>
+  );
+}
+
+/** What Lilt made and what became of it. Opening something is not finishing it, so they are told apart. */
+function Practice({ practice: { made, used, finished, items } }: { practice: NonNullable<PatternsView["practice"]> }) {
+  const parts = [made > 0 && `Lilt made ${plural(made, "thing")} for you`, used > 0 && `you used ${used}`, finished > 0 && `you finished ${finished}`].filter((part) => part !== false);
+  const line = parts.join(", ");
+  return (
+    <section>
+      <h2>Made with Lilt</h2>
+      <p className="lead">{line.charAt(0).toUpperCase() + line.slice(1)}.</p>
+      <ul className="rows practice">
+        {items.map((item, index) => {
+          const [first, last] = [item.tries[0], item.tries[item.tries.length - 1]];
+          return (
+            <li key={index}>
+              <span className="first">
+                <Link href={`/talk?id=${item.conversationId}`}>{item.title}</Link>
+                <small>{[item.kind, item.status].filter(Boolean).join(", ")}</small>
+              </span>
+              {last ? (
+                <>
+                  {item.tries.length > 1 ? <Spark values={item.tries.map((each) => each.right)} /> : null}
+                  <span>
+                    {item.tries.length > 1 && Math.round(first.right) !== Math.round(last.right) ? `${Math.round(first.right)} to ${Math.round(last.right)}%` : `${Math.round(last.right)}%`}
+                    <small>of the notes, {plural(item.tries.length, "try").replace("trys", "tries")}</small>
+                  </span>
+                </>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

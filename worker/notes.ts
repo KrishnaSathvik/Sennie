@@ -90,6 +90,17 @@ export function onsetsOf(notes: Note[]): number[] {
   return starts;
 }
 
+/** Notes of one chord never start at quite the same moment. Put them low to high, so two players' chords line up. */
+export function struckTogether(notes: Note[]): Note[] {
+  const groups: Note[][] = [];
+  for (const note of [...notes].sort((a, b) => a.startMs - b.startMs)) {
+    const last = groups.at(-1);
+    if (last && note.startMs - last[0].startMs <= 60) last.push(note);
+    else groups.push([note]);
+  }
+  return groups.flatMap((group) => group.sort((a, b) => a.midi - b.midi));
+}
+
 const SHARES = [1 / 4, 1 / 3, 1 / 2, 3 / 4, 1, 3 / 2, 2, 3, 4];
 
 /** The beat that note starts sit on best. `fit` is how well they do, up to 1. */

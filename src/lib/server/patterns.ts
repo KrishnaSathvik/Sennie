@@ -2,6 +2,8 @@ import "server-only";
 import type { ActivityKind } from "@/lib/activities";
 import { localMoment } from "@/lib/dates";
 import { buildPatterns, buildSections, daysBefore, fingerprint, periodDays, type History, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
+import { practiceIn } from "@/lib/practice";
+import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { samplePatterns } from "@/lib/sample";
 import { db, must } from "@/lib/server/db";
 import type { Goal, Measurement, Moment, PatternSection, PatternsView, Period, Source } from "@/lib/types";
@@ -169,17 +171,42 @@ async function readReflection(userId: string, view: PatternsView): Promise<Patte
   return data && data.fingerprint === fingerprint(view) ? { text: data.reflection, turnIds: data.turn_ids } : null;
 }
 
+/** What Lilt made for them, in this period. */
+async function readPractice(userId: string, zone: string, { starts, ends }: Range, insights: boolean): Promise<PatternsView["practice"]> {
+  type Row = CreationRow & { turns: { conversation_id: string } };
+  const rows = await readAll<Row>((from, to) =>
+    db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).order("created_at").order("id").range(from, to),
+  );
+  const day = (at: string) => localMoment(zone, new Date(at)).day;
+  const records = rows.map((row) => {
+    const item = toCreation(row);
+    return {
+      ...item,
+      conversationId: row.turns.conversation_id,
+      day: day(row.created_at),
+      usedDay: row.used_at && day(row.used_at),
+      finishedDay: row.finished_at && day(row.finished_at),
+      tries: item.tries.map((each) => ({ day: day(each.at), at: each.at, right: each.right })),
+    };
+  });
+  return practiceIn(records, starts, ends, insights);
+}
+
 export async function readPatterns(userId: string, period: Period, zone: string): Promise<PatternsView> {
   const today = localMoment(zone).day;
   const insights = await insightsOn(userId);
   const { starts, ends } = periodDays(today, period);
   // The period before comes along, to say how much more or less there was.
-  const [turns, goals] = await Promise.all([readTurns(userId, insights, { starts: daysBefore(today, period).starts, ends }), readGoals(userId, zone)]);
+  const [turns, goals, practice] = await Promise.all([
+    readTurns(userId, insights, { starts: daysBefore(today, period).starts, ends }),
+    readGoals(userId, zone),
+    readPractice(userId, zone, { starts, ends }, insights),
+  ]);
   if (!turns.some((turn) => turn.day >= starts)) {
     const ever = must(await db().from("turns").select("id").eq("user_id", userId).limit(1));
     if (ever.length === 0) return samplePatterns(today, period);
   }
-  const view = buildPatterns({ turns, goals }, today, period);
+  const view = { ...buildPatterns({ turns, goals }, today, period), practice };
   return insights ? { ...view, reflection: await readReflection(userId, view) } : view;
 }
 

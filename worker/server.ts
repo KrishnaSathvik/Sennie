@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { isActivityKind } from "../src/lib/activities.ts";
 import { analyze, type Segment } from "./analyze.ts";
 import { Unmeasurable } from "./audio.ts";
+import { compareNotes, struckTogether, type Note } from "./notes.ts";
 import { withRecording } from "./store.ts";
 
 const MOST_BYTES = 256 * 1024;
@@ -27,6 +28,19 @@ function check(body: unknown): Body | null {
   return { path, transcript, segments: segments.map(({ kind, startMs, endMs }) => ({ kind, startMs, endMs })) };
 }
 
+type Listening = { path: string; sung: boolean; reference: Note[] };
+const MOST_NOTES = 1000;
+
+function checkNotes(body: unknown): Listening | null {
+  if (typeof body !== "object" || body === null) return null;
+  const { path, kind, sung, reference } = body as Record<string, unknown>;
+  if (!isPlainPath(path) || (kind !== "audio" && kind !== "video") || typeof sung !== "boolean") return null;
+  if (!Array.isArray(reference) || reference.length > MOST_NOTES) return null;
+  const fine = (note: Note | null) => note && [note.startMs, note.endMs, note.midi].every((value) => Number.isFinite(value) && value >= 0 && value < 1e7);
+  if (!reference.every(fine)) return null;
+  return { path, sung, reference: reference.map(({ startMs, endMs, midi }) => ({ startMs, endMs, midi, level: 1 })) };
+}
+
 async function read(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let bytes = 0;
@@ -45,11 +59,24 @@ async function read(request: IncomingMessage): Promise<unknown> {
 async function answer(request: IncomingMessage, secret: Buffer): Promise<[number, object]> {
   const route = `${request.method} ${request.url}`;
   if (route === "GET /health") return [200, { ok: true }];
-  if (route !== "POST /measure") return [404, { error: "not-found" }];
+  if (route !== "POST /measure" && route !== "POST /notes") return [404, { error: "not-found" }];
   if (!timingSafeEqual(hash(request.headers.authorization ?? ""), secret)) return [401, { error: "signed-out" }];
-  const body = check(await read(request));
-  if (!body) return [400, { error: "bad-request" }];
+  const sent = await read(request);
+  const listening = route === "POST /notes" ? checkNotes(sent) : null;
+  const body = route === "POST /measure" ? check(sent) : null;
+  if (!body && !listening) return [400, { error: "bad-request" }];
   try {
+    if (listening) {
+      const { path, sung, reference } = listening;
+      const segment: Segment = { kind: sung ? "singing" : "instrument_practice", startMs: null, endMs: null };
+      const { artifacts } = await withRecording(path, (file) => analyze(file, [segment], null, null));
+      const notes = artifacts.notes ?? [];
+      // A voice may sit an octave or two from the instrument it follows. That is still the same tune.
+      const held = [0, -12, 12, -24].map((shift) => compareNotes(struckTogether(notes), struckTogether(reference.map((note) => ({ ...note, midi: note.midi + shift }))), false));
+      const match = held.reduce((best, item) => (item && (!best || item.accuracy > best.accuracy) ? item : best));
+      return [200, { notes: notes.slice(0, MOST_NOTES), match }];
+    }
+    if (!body) return [400, { error: "bad-request" }];
     const { measurements } = await withRecording(body.path, (file) => analyze(file, body.segments, body.transcript, null));
     return [200, { measurements: measurements.flatMap((items, segment) => items.map((item) => ({ ...item, segment }))) }];
   } catch (error) {

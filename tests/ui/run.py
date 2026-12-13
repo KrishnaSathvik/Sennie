@@ -1,9 +1,9 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
 Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
-  python3 tests/ui/run.py PICTURE_FOLDER [flow|beside|screens|drawn|clean]
-"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all five.
-"beside" has its own guest and needs the worker on 4020.
+  python3 tests/ui/run.py PICTURE_FOLDER [flow|beside|made|tried|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all seven.
+"tried" goes on from "made". "beside" and "made" each have their own guest and need the worker on 4020.
 """
 import json, os, pathlib, re, subprocess, sys, urllib.request
 from playwright.sync_api import expect, sync_playwright
@@ -32,7 +32,7 @@ def make(name, *args):
 def watch(page):
     # The ones left out are failures made on purpose below.
     page.on("pageerror", lambda e: problems.append(f"{page.url} {e}"))
-    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)|make Error: make 502|leak=1|The document is sandboxed", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
 
 
 def step(name):
@@ -190,7 +190,7 @@ def beside(p):
         return make(name, "-f", "lavfi", "-i", f"aevalsrc='0.5*exp(-6*mod(t,{gap}))*(sin(2*PI*{pitch}*t)+0.4*sin(4*PI*{pitch}*t))':d=16:s=44100")
     browser = p.chromium.launch(args=FAKE)
     context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"])
-    context.add_init_script("localStorage.setItem('lilt-save-offered', 'yes')")
+    context.add_init_script("if (self === top) localStorage.setItem('lilt-save-offered', 'yes')")
     page = context.new_page(); watch(page)
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     turns = page.locator("article.turn")
@@ -243,6 +243,107 @@ def beside(p):
     browser.close()
 
 
+def made(p):
+    """Everything Lilt can make: used by hand, heard, downloaded, tried with a real recording, sealed off, and looked at."""
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"], accept_downloads=True)
+    context.add_init_script("if (self === top) localStorage.setItem('lilt-save-offered', 'yes')")
+    page = context.new_page(); watch(page)
+    turns = page.locator("article.turn"); last = turns.last.locator(".made"); count = 0
+    button = lambda name, **more: last.get_by_role("button", name=name, **more)
+    def write(words):
+        nonlocal count
+        page.get_by_role("button", name="Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+        count += 1; expect(turns).to_have_count(count, timeout=60_000)
+    def ask(kind, title):
+        write(f"make {kind}"); expect(last.get_by_role("heading", name=title)).to_be_visible(timeout=40_000); page.wait_for_timeout(400)
+    def ended(): page.wait_for_timeout(700)  # What they did is saved shortly after.
+    page.goto(APP + "/talk")
+
+    ask("music", "Two hands together")
+    button("Play Two hands together").click()
+    expect(last.locator(".keys [data-lit]").first).to_be_attached()
+    now = last.locator("line.now"); before = float(now.get_attribute("x1")); page.wait_for_timeout(900)
+    assert float(now.get_attribute("x1")) > before, "the line does not move"
+    last.locator("input[type=range]").fill("60"); expect(button("Stop")).to_be_visible(); expect(last.get_by_text("written at 80")).to_be_visible()
+    button("Left hand", exact=True).click(); expect(button("Left hand", exact=True)).to_have_attribute("aria-pressed", "false")
+    button("Repeat a part").click(); last.get_by_label("to bar").select_option(label="2"); expect(button("Repeating bars 1 to 2")).to_be_visible()
+    button("Stop").click()
+    button("Sheet music").click(); expect(last.locator(".paper svg")).to_be_visible(timeout=15_000); page.wait_for_timeout(500)
+    last.screenshot(path=OUT / "made-sheet.png"); button("Keys", exact=True).click()
+    button("Left hand", exact=True).click(); button("Download").click()
+    with page.expect_download() as file: button("Sound (WAV)").click()
+    wav = OUT / "piece.wav"; file.value.save_as(wav)
+    loud = subprocess.run(["ffmpeg", "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+    peak = float(re.search(r"max_volume: (-?[\d.]+)", loud)[1]); assert -20 < peak <= 0, f"the sound is too quiet or clipped: {peak}"
+    with page.expect_download() as file: button("Notes (MIDI)").click()
+    assert pathlib.Path(file.value.path()).read_bytes()[:4] == b"MThd"
+    ended(); page.reload(); expect(turns).to_have_count(1); expect(last.get_by_text("written at 80")).to_be_visible(timeout=20_000)
+    expect(button("Repeating bars 1 to 2")).to_be_visible(); step(f"music plays, changes while playing, shows on paper, downloads (loudest {peak} dB), and keeps its settings")
+
+    ask("page", "Tap three times"); button("Open it").click()
+    inside = last.frame_locator("iframe"); expect(inside.locator("body")).to_have_attribute("data-net", "blocked")
+    expect(inside.locator("body")).to_have_attribute("data-parent", "closed"); expect(inside.locator("body")).to_have_attribute("data-storage", "closed")
+    for _ in range(3): inside.get_by_role("button", name="Tap").click()
+    expect(inside.locator("#n")).to_have_text("3")
+    # Trying to leave with what it knows: the app's own rules stop the frame from going anywhere.
+    gone = []; page.on("request", lambda r: "example.com" in r.url and gone.append(r.url))
+    last.screenshot(path=OUT / "made-page.png")
+    frame = next(f for f in page.frames if f != page.main_frame and f.parent_frame == page.main_frame)
+    quiet = len(problems)
+    frame.evaluate("() => { setTimeout(() => { location.href = 'https://example.com/?leak=2' }, 0) }"); page.wait_for_timeout(1500)
+    del problems[quiet:]  # The browser reports the refusal as an error, which is the point.
+    assert not any("example.com" in f.url for f in page.frames), "the page left its frame"
+    button("Close it").click(); ended(); button("Open it").click(); expect(inside.locator("#n")).to_have_text("3"); button("Close it").click()
+    print("   requests seen:", gone); step("a page Lilt wrote runs, saves, and cannot reach the app, its storage or the internet")
+
+    ask("quiz", "Reading the bass clef"); button("G", exact=True).click(); expect(last.get_by_text("The lines go")).to_be_visible(); last.locator(".btn").last.click()
+    button("C", exact=True).click(); last.locator(".btn").last.click(); expect(last.locator(".result")).to_contain_text("1"); step("a quiz")
+    ask("cards", "Words for a café"); last.locator(".flash").click(); expect(last.get_by_text("the bill")).to_be_visible(); last.locator(".acts .btn").first.click(); step("cards")
+    ask("checklist", "Before Thursday"); last.locator("input[type=checkbox]").first.check(); step("a checklist")
+    ask("recipe", "Lemon pasta"); button("One more").click(); expect(last.locator(".amounts")).to_contain_text("500"); step("a recipe for five")
+    ask("graph", "How savings grow"); was = last.locator(".results").inner_text(); last.locator("input[type=range]").last.fill("10"); assert last.locator(".results").inner_text() != was; step("a graph with settings")
+    ask("chords", "Three chords"); button("Hear C", exact=True).click(); step("chord shapes")
+    ask("tune", "Match these notes"); last.locator(".acts .btn").last.click(); expect(last.locator(".tuner")).to_be_visible(); page.wait_for_timeout(1500); last.screenshot(path=OUT / "made-tuner.png"); last.locator(".acts .btn").last.click(); step("the tuner")
+    ask("drums", "A simple beat"); button("Sheet and tab").click(); expect(last.locator(".paper svg .abcjs-tabNumber, .paper svg [class*=tab]").first).to_be_attached(); page.wait_for_timeout(500); last.screenshot(path=OUT / "made-tab.png"); button("Keys", exact=True).click(); step("drums and a guitar tab")
+    for kind, title in (("table", "Two ways"), ("chart", "Your week"), ("timeline", "The road"), ("diagram", "How bread"), ("picture", "A fox"), ("file", "Your practice plan")): ask(kind, title)
+    expect(last.locator(".btn")).to_be_visible(); step("a table, chart, timeline, diagram, picture and file")
+    write("make nothing"); expect(last.get_by_text("That did not work")).to_be_visible(timeout=40_000); step("a failure offers another go")
+    ended(); context.storage_state(path=str(OUT / "made.json")); browser.close()
+
+
+def tried(p):
+    """The same person plays the piece back: the microphone hears the piece itself. Then pictures of everything."""
+    wav = OUT / "piece.wav"
+    browser = p.chromium.launch(args=[*FAKE, f"--use-file-for-fake-audio-capture={wav}%noloop"])
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"], storage_state=str(OUT / "made.json")); page = context.new_page(); watch(page)
+    page.goto(APP + "/patterns"); talk = APP + page.locator(".practice a").first.get_attribute("href")
+    page.goto(talk); turns = page.locator("article.turn"); expect(turns.nth(16)).to_be_visible(timeout=20_000); count = turns.count()
+    piece = turns.first.locator(".made"); piece.get_by_role("button", name=re.compile("^Repeating")).click(); piece.get_by_role("button", name="Play it all").click()
+    piece.get_by_role("button", name="Record my try").click(); expect(piece.get_by_text("Counting in 4")).to_be_visible()
+    piece.screenshot(path=OUT / "made-trying.png")
+    expect(piece.locator(".trying b")).to_have_text("Recording", timeout=10_000); page.wait_for_timeout(15_000)
+    piece.get_by_role("button", name="Done, send it").click(); count += 1; expect(turns).to_have_count(count, timeout=90_000)
+    expect(piece.locator(".tries li")).to_have_count(1, timeout=20_000); heard = piece.locator(".tries li").inner_text()
+    right = int(re.search(r"(\d+)%", heard)[1]); assert right >= 70, heard
+    step(f"a try is held against the piece: {right}% of the notes")
+    page.goto(APP + "/patterns"); expect(page.get_by_role("heading", name="Made with Lilt")).to_be_visible(timeout=20_000); print("  ", page.locator(".practice").locator("xpath=..").inner_text().replace("\n", " | ")); step("it shows on Patterns")
+
+    for theme, width in (("light", 320), ("dark", 390), ("light", 390), ("light", 820), ("dark", 1440), ("light", 1440)):
+        page.set_viewport_size({"width": width, "height": 900}); page.emulate_media(color_scheme=theme)
+        for name, path in (("talk", talk), ("patterns", APP + "/patterns")):
+            page.goto(path); page.wait_for_timeout(2500 if name == "talk" else 1200)
+            found = {key: value for key, value in page.evaluate(CHECK).items() if value}
+            if found: print(theme, width, name, found)
+            if name == "patterns": page.locator(".practice").scroll_into_view_if_needed(); page.screenshot(path=OUT / f"made-{theme}-{width}-patterns.png"); continue
+            for index in range(page.locator(".made").count()): page.locator(".made").nth(index).screenshot(path=OUT / f"made-{theme}-{width}-{index:02}.png")
+            page.locator(".made").nth(2).scroll_into_view_if_needed(); page.screenshot(path=OUT / f"made-{theme}-{width}-talk.png")
+    step("pictures of everything made")
+    page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
+      await fetch('/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + access_token } }) }""")
+    browser.close()
+
+
 SCREENS = [
     ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?state=private"),
     ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
@@ -252,10 +353,11 @@ SCREENS = [
 # Sideways scrolling, small targets and controls with no name.
 CHECK = """() => {
   const seen = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && !e.closest('[inert]') };
+  // Piano keys are as narrow as a phone makes them, and a tick box counts with its words.
   const all = [...document.querySelectorAll('button,a[href],input,select,textarea,summary')].filter(seen);
   const name = e => e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '';
   // Seven days across a 320 wide phone can only be 40 each.
-  const small = all.filter(e => !e.closest('.days') && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
+  const small = all.filter(e => !e.closest('.days, .keys') && !(e.type === 'checkbox' && e.closest('label')?.getBoundingClientRect().height >= 43.5) && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
   const wide = [...document.querySelectorAll('.page,.thread,.side,.ready,.sheet,html')].filter(e => e.scrollWidth > e.clientWidth + 1);
   return { wide: wide.map(e => e.className || e.tagName), small: small.map(e => name(e).slice(0, 30) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height)), nameless: all.filter(e => !name(e).trim()).map(e => e.outerHTML.slice(0, 90)) } }"""
 
@@ -366,6 +468,8 @@ def clean(p):
 with sync_playwright() as p:
     if PART in ("all", "flow"): flow(p)
     if PART in ("all", "beside"): beside(p)
+    if PART in ("all", "made"): made(p)
+    if PART in ("all", "made", "tried"): tried(p)
     if PART in ("all", "screens"): screens(p)
     if PART in ("all", "drawn"): drawn(p)
     if PART in ("all", "clean"): clean(p)

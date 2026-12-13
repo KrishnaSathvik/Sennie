@@ -278,6 +278,29 @@ test("asking for a number out loud", async () => {
   }
 });
 
+test("holding a try against the notes it was meant to have", async () => {
+  const played = [60, 64, 67, 72, 67, 64, 60, 62];
+  const { path } = await record(wav(place(5, played.map((midi, index) => ({ at: 0.3 + index * 0.5, sound: pluck(midi, 0.5) })))), []);
+  const server = await serve("right", 0, "127.0.0.1");
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/notes`;
+  const reference = (notes: number[]) => notes.map((midi, index) => ({ midi, startMs: index * 500, endMs: index * 500 + 500 }));
+  const ask = (body: unknown, secret = "right") => real(url, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
+  const good = { path, kind: "audio", sung: false, reference: reference(played) };
+  const matched = async (body: unknown) => (await (await ask(body)).json()).match;
+  try {
+    const { accuracy } = await matched(good);
+    assert.ok(accuracy >= 85, `the right notes: ${accuracy}`);
+    // An octave away is still the same tune, and half of it wrong is not.
+    assert.ok((await matched({ ...good, reference: reference(played.map((midi) => midi - 12)) })).accuracy >= 85);
+    const half = (await matched({ ...good, reference: reference(played.map((midi, index) => (index % 2 ? midi + 3 : midi))) }))?.accuracy ?? 0;
+    assert.ok(half <= accuracy - 25, `half the notes: ${half}`);
+    assert.equal((await ask(good, "wrong")).status, 401);
+    for (const bad of [{ ...good, path: "../x" }, { ...good, sung: "no" }, { ...good, reference: [{ midi: -1, startMs: 0, endMs: 1 }] }, { ...good, reference: [null] }, { ...good, reference: Array(1001).fill(good.reference[0]) }]) assert.equal((await ask(bad)).status, 400);
+  } finally {
+    server.close();
+  }
+});
+
 test("starts, answers, works through the queue, stops when told, and logs nothing private", async () => {
   const free = createServer().listen(0, "127.0.0.1");
   await new Promise((resolve) => free.once("listening", resolve));

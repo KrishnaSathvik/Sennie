@@ -2,6 +2,8 @@ import "server-only";
 import { db, must } from "@/lib/server/db";
 import type { Background } from "@/lib/server/astra";
 import { nameOf, type ActivityKind } from "@/lib/activities";
+import type { Creation } from "@/lib/blocks";
+import { listed, onScreen } from "@/lib/server/creations";
 import { heardPart } from "@/lib/reply-stream";
 
 /** Words to search with, safe to put in a query. */
@@ -15,11 +17,15 @@ export async function gatherBackground(
   zone: string,
   earlier: Background["earlier"] | null,
   memoryOn: boolean,
-): Promise<Background> {
+  /** What a private talk says is on its screen. */
+  shownHere: Creation[] = [],
+): Promise<Background & { made: Creation[] }> {
   const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" }).format(new Date());
   const mine = (table: string, fields: string) => db().from(table).select(fields).eq("user_id", userId);
-  const talk = earlier ?? (await recent(userId, conversationId));
-  if (!memoryOn) return { when, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk };
+  const [talk, made] = earlier ? [earlier, shownHere] : await Promise.all([recent(userId, conversationId), onScreen(userId, conversationId, memoryOn)]);
+  const here = earlier ? null : new Set(must(await db().from("turns").select("id").eq("user_id", userId).eq("conversation_id", conversationId).limit(500)).map((row) => row.id as string));
+  const shown = listed(made, here);
+  if (!memoryOn) return { when, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, shown, made };
 
   const words = wordsIn(typed, 4);
   const [memories, goals, projects, targets, labels, topics, sessions, matches] = await Promise.all([
@@ -60,6 +66,8 @@ export async function gatherBackground(
       (row) => `${row.created_at.slice(0, 10)}: ${`${row.request_text} ${row.transcript}`.trim().slice(0, 300)} (you said: ${row.reply.slice(0, 200)})`,
     ),
     earlier: talk,
+    shown,
+    made,
   };
 }
 

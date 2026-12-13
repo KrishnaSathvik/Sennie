@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useState } from "react";
 import { Clip } from "@/components/Clip";
 import { DownIcon, EditIcon } from "@/components/icons";
@@ -7,15 +8,20 @@ import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
 import { nameOf } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { write } from "@/lib/client/session";
+import type { Making } from "@/lib/client/use-made";
 import { clock, timeLabel } from "@/lib/client/when";
 import type { Activity, Observation, Source, Turn, Written } from "@/lib/types";
 
+// Most talks never need these, so they are fetched when the first one does.
+const Made = dynamic(() => import("@/components/made/Made").then((file) => file.Made));
+const Waiting = dynamic(() => import("@/components/made/Made").then((file) => file.Waiting));
+
 const LONG = 420;
 
-type Props = { turn: Turn; hidden: boolean; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type Props = { turn: Turn; hidden: boolean; making?: Making; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
 
 /** One thing they said or showed, and what Lilt answered. Nothing of a private talk is stored, so there is nothing to change on it. */
-export function TurnView({ turn, hidden, onChange, onDelete }: Props) {
+export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: Props) {
   const [shown, setShown] = useState<"heard" | "sources" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
   const [more, setMore] = useState(false);
@@ -34,6 +40,15 @@ export function TurnView({ turn, hidden, onChange, onDelete }: Props) {
       <div className="lilt-said">
         <Say text={turn.reply} />
         {turn.written ? <Beside written={turn.written} /> : null}
+        {turn.made.map((item) => (
+          <Made key={item.id} item={item} />
+        ))}
+        {turn.making ? <Waiting state={making} onMake={onMake} /> : null}
+        {turn.adjusted && !turn.made.some((item) => item.id === turn.adjusted!.id) ? (
+          <button className="link" type="button" onClick={() => document.getElementById(`made-${turn.adjusted!.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" })}>
+            Show what changed
+          </button>
+        ) : null}
         <div className="under">
           {turn.heard.length > 0 ? (
             <button type="button" aria-expanded={shown === "heard"} onClick={() => toggle("heard")}>

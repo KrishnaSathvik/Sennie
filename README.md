@@ -14,7 +14,7 @@ npm run worker      # measures recordings, on 4020
 npm run dev -- -p 3001
 ```
 
-**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. To try the real model, clear those two addresses on purpose; that spends real money.
+**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. "make music", "make quiz" and the other words listed at the top of `scripts/stand-in.mjs` have it make something. To try the real model, clear those two addresses on purpose; that spends real money.
 
 Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 
@@ -24,6 +24,7 @@ Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 npm test
 npm run typecheck
 node --env-file=.env.development.local tests/engine.mjs
+node --env-file=.env.development.local tests/making.mjs
 node --env-file=.env.development.local tests/measure.mjs
 node --env-file=.env.development.local tests/patterns-api.mjs   # worker stopped
 npm run test:worker                                             # worker stopped
@@ -56,6 +57,7 @@ The last word is optional: a number runs that many talks from across the list, a
 - `src/lib/server/astra.ts`: the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
 - `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day.
 - `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
+- `src/lib/blocks.ts`: everything Lilt can make, and what each must hold. `src/lib/server/make.ts` makes it and `src/components/made` shows it.
 - `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.
 - `supabase/migrations`: the database. Browsers cannot read any table; only the server can.
 

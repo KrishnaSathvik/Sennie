@@ -22,10 +22,14 @@ export default function PrivacyPage() {
       <h2>When Lilt looks something up</h2>
       <p>Only a short search query goes to a search service called Context.dev. Your recording and your conversation do not. If you type a web address and ask about it, that address goes to Context.dev too, so it can fetch the page.</p>
 
+      <h2>When Lilt makes something</h2>
+      <p>Music, quizzes, pictures, files and the rest are made by OpenAI from your talk. If it is about a recording or photo you sent, that can go along again. Playing, changing and downloading them happens on your phone, and so does the tuner: what it hears is not sent or kept.</p>
+
       <h2>What we keep</h2>
       <ul>
         <li>Your recordings, videos and photos, in private storage. Nobody can open them with a plain web address.</li>
         <li>What you said and typed, what Lilt answered, and what it noticed.</li>
+        <li>What Lilt made for you, how you left it, such as your answers in a quiz, and how your recorded tries went.</li>
         <li>Measurements of your recordings, such as length or pace, unless you turn that off.</li>
         <li>Short notes about you, unless you turn memory off.</li>
         <li>Your email, if you add one, and the choices you make in Settings.</li>

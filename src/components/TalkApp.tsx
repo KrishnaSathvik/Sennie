@@ -1,7 +1,7 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera } from "@/components/Camera";
 import { AddSheet, Preview, TypeBar } from "@/components/Composer";
 import { LockIcon, MicIcon, PlusIcon, StopIcon, TypeIcon } from "@/components/icons";
@@ -11,8 +11,10 @@ import { Shell } from "@/components/Shell";
 import { SignIn } from "@/components/SignIn";
 import { TurnView } from "@/components/TurnView";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
+import { hush } from "@/lib/client/band";
 import { usePlayer } from "@/lib/client/player";
 import { auth, consent, read } from "@/lib/client/session";
+import { TableContext, useMaking, withChange, withMade, type Table } from "@/lib/client/use-made";
 import { useTalk, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
 import { clock, dayLabel, sentenceDay } from "@/lib/client/when";
 import { heardPart } from "@/lib/reply-stream";
@@ -72,6 +74,19 @@ export function TalkApp() {
     setSheet(null);
   }
 
+  const { making, make } = useMaking((turnId, made) => setTurns((list) => withMade(list, turnId, made)));
+  /** What a private talk sends along, because the server kept none of it. */
+  const before = () => ({
+    earlier: turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 2000) })),
+    made: newest(turns).slice(0, 3).map(({ data: _, ...item }) => item),
+  });
+  function start(turn: Turn) {
+    if (!turn.making) return;
+    const here = before();
+    const you = [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000);
+    void make(turn.id, hidden ? { brief: turn.making, earlier: [...here.earlier.slice(-5), { you, lilt: turn.reply.slice(0, 2000) }], made: here.made } : undefined);
+  }
+
   const talk = useTalk({
     initial: STATES.find((state) => state === forced) ?? "idle",
     voice,
@@ -79,7 +94,7 @@ export function TalkApp() {
     about: () => ({
       conversationId: (conversation.current ??= crypto.randomUUID()),
       private: hidden,
-      earlier: hidden ? turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 2000) })) : undefined,
+      ...(hidden ? before() : {}),
       cut: hidden ? undefined : cut.current,
     }),
     onCut(next) {
@@ -89,7 +104,14 @@ export function TalkApp() {
     onSaved(turn, sent) {
       if (turn.conversationId !== conversation.current) return;
       sent.forEach((item) => keep(item.id, item.url));
-      setTurns((list) => (list.some((item) => item.id === turn.id) ? list : [...list, turn]));
+      setTurns((list) => {
+        if (list.some((item) => item.id === turn.id)) return list;
+        const { adjusted, tried } = turn;
+        const set = adjusted ? withChange(list, adjusted.id, { state: adjusted.state }) : list;
+        const tries = tried && set.flatMap((each) => each.made).find((item) => item.id === tried.id)?.tries;
+        return [...(tried && tries ? withChange(set, tried.id, { used: true, tries: [...tries, tried.result] }) : set), turn];
+      });
+      start(turn);
       if (!hidden) window.history.replaceState(null, "", `/talk?id=${turn.conversationId}`);
     },
     onReturned(message) {
@@ -105,6 +127,7 @@ export function TalkApp() {
     cut.current = undefined;
     reset();
     stop();
+    hush();
     setTurns([]);
     setLoadFailed(false);
     setText("");
@@ -112,10 +135,10 @@ export function TalkApp() {
     setTyping(false);
   }, [reset, stop]);
 
-  const before = useRef(opened);
+  const last = useRef(opened);
   useEffect(() => {
-    const was = before.current;
-    before.current = opened;
+    const was = last.current;
+    last.current = opened;
     if (!opened) {
       if (was) fresh(); // Without this, going back would leave the old talk on screen.
       return;
@@ -168,6 +191,20 @@ export function TalkApp() {
     };
   }, [turns.length, state]);
 
+  const { submit } = talk;
+  const table = useMemo<Table>(
+    () => ({
+      hidden,
+      versions: (root) => turns.flatMap((turn) => turn.made.filter((item) => item.root === root)),
+      change: (id, next) => setTurns((list) => withChange(list, id, next)),
+      onTry(id, draft) {
+        keep(draft.id, draft.url);
+        void submit({ text: "", media: [draft], spoken: true, practice: id });
+      },
+    }),
+    [hidden, keep, submit, turns],
+  );
+
   const problem = PROBLEMS[state];
   const busy = state === "listening" || state === "thinking" || state === "replying";
   const empty = turns.length === 0;
@@ -210,6 +247,7 @@ export function TalkApp() {
         ) : !busy && !problem && !empty ? (
           <div className="thread" ref={thread} tabIndex={-1}>
             <div>
+              <TableContext value={table}>
               {turns.map((turn, index) => {
                 const day = dayLabel(turn.createdAt);
                 return (
@@ -218,12 +256,15 @@ export function TalkApp() {
                     <TurnView
                       turn={turn}
                       hidden={hidden}
+                      making={making[turn.id]}
+                      onMake={() => start(turn)}
                       onChange={(next) => setTurns((list) => list.map((item) => (item.id === next.id ? next : item)))}
                       onDelete={(gone) => setTurns((list) => list.filter((item) => item.id !== gone))}
                     />
                   </div>
                 );
               })}
+              </TableContext>
             </div>
           </div>
         ) : !busy && !problem && !opened ? (
@@ -240,6 +281,7 @@ export function TalkApp() {
           aria-label={state === "listening" ? "Stop and send" : state === "replying" ? "Jump in" : state === "thinking" ? "Lilt is thinking" : state === "limit" ? "Resting until tomorrow" : problem && state !== "denied" ? "Try again" : "Talk"}
           onClick={() => {
             stop();
+            hush();
             void talk.tap();
           }}
         >
@@ -376,6 +418,13 @@ export function TalkApp() {
       ) : null}
     </Shell>
   );
+}
+
+/** The latest version of each thing Lilt made in this talk, newest first. */
+function newest(turns: Turn[]) {
+  const found = new Map<string, Turn["made"][number]>();
+  for (const item of turns.flatMap((turn) => turn.made)) if ((found.get(item.root)?.version ?? 0) <= item.version) found.set(item.root, item);
+  return [...found.values()].reverse();
 }
 
 /** Something to pick up from last time, or what Lilt is for. */

@@ -17,6 +17,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "@tensorflow/tfjs": "3.21.0",
     "@tensorflow/tfjs-backend-wasm": "3.21.0",
+    "abcjs": "^6.7.3",
     "avr-vad": "^1.0.10",
     "next": "^15.5.7",
     "onnxruntime-node": "^1.31.1",
