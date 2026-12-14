@@ -29,10 +29,13 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
   const [tray, setTray] = useState<"repeat" | "save" | null>(null);
   const [trying, setTrying] = useState<"getting ready" | "counting in" | "recording" | "denied" | null>(null);
   const recording = useRef<Recording | null>(null);
+  /** Goes up with every try and every end of one, so that a microphone that opens too late is closed again. */
+  const round = useRef(0);
   const run = useRef<Performance | null>(null);
 
   useEffect(
     () => () => {
+      round.current++;
       run.current?.stop();
       recording.current?.cancel();
     },
@@ -42,12 +45,13 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
   async function play(from?: number, plan: State = {}) {
     stopClip();
     const next = { tempo, muted, loop, ...plan };
-    const started = await Performance.start(block, { tempo: next.tempo, muted: next.muted, loop: next.loop ?? null, from }, () => {
+    const started: Performance | null = await Performance.start(block, { tempo: next.tempo, muted: next.muted, loop: next.loop ?? null, from }, (): void => {
       run.current = null;
       setPlaying(null);
       // Only the natural end gets here with the last beat played, and a repeat never ends by itself.
-      if (!next.loop && started.position() >= bars * block.beats - block.beats) keep({}, true);
-    });
+      if (!next.loop && started && started.position() >= bars * block.beats - block.beats) keep({}, true);
+    }).catch(() => null); // Something is being recorded, so nothing plays.
+    if (!started) return;
     run.current = started;
     setPlaying(started);
     if (!item.used) keep({});
@@ -66,12 +70,17 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
     stop();
     stopClip();
     setTrying("getting ready");
+    const mine = ++round.current;
+    const current = () => mine === round.current;
     try {
       // The browser is asked to change nothing: volume levelling would ruin the notes.
-      recording.current = await record(true);
+      const opened = await record(true);
+      if (!current()) return opened.cancel();
+      recording.current = opened;
     } catch (error) {
       console.error("mic", error);
-      return setTrying("denied");
+      if (current()) setTrying("denied");
+      return;
     }
     setTrying("counting in");
     // Only the count can be heard, so the recording holds nothing but them.
@@ -79,11 +88,13 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
       run.current = null;
       setPlaying(null);
     });
+    if (!current()) return guide.stop();
     run.current = guide;
     setPlaying(guide);
     window.setTimeout(() => setTrying((now) => (now === "counting in" ? "recording" : now)), (block.beats * 60_000) / tempo);
   }
   async function endTry(send: boolean) {
+    round.current++;
     const active = recording.current;
     recording.current = null;
     stop();

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { takeFloor } from "@/lib/client/one-sound";
 import { read } from "@/lib/client/session";
 
 type Playing = { mediaId: string; elapsed: number; failed: boolean };
@@ -47,6 +48,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const same = playing?.mediaId === mediaId && !playing.failed;
       stop();
       if (same && at === undefined) return;
+      if (!takeFloor(stop)) return; // Something is being recorded.
       // Made inside the tap so phones allow it to play once the link arrives.
       const sound = videos.current.get(mediaId) ?? new Audio();
       element.current = sound;

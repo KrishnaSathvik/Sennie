@@ -1,8 +1,11 @@
+import { MEDIA_SECONDS } from "@/lib/budget";
 import type { Media } from "@/lib/types";
 
 const MB = 1024 * 1024;
-export const LIMITS = { audioSeconds: 20 * 60, videoSeconds: 5 * 60, audioBytes: 36_000_000, videoBytes: 50 * MB, imageBytes: 10 * MB, attachments: 4 };
-export const LIMITS_TEXT = "Up to 4 at a time. Sound up to 20 minutes or 36 MB, video up to 5 minutes or 50 MB, photos up to 10 MB.";
+export const LIMITS = { audioSeconds: MEDIA_SECONDS.audio, videoSeconds: MEDIA_SECONDS.video, audioBytes: 36_000_000, videoBytes: 50 * MB, imageBytes: 10 * MB, attachments: 4 };
+export const LIMITS_TEXT = "Up to 4 at a time. Sound up to 5 minutes or 36 MB, video up to a minute or 50 MB, photos up to 10 MB.";
+/** Five minutes by a phone is sometimes a moment more. The server allows five seconds. */
+const ROUNDING = 3;
 export const ACCEPTS = { audio: "audio/*,.m4a,.mp3,.wav", media: "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.mov" };
 
 /** Something on this phone that is not sent yet. */
@@ -36,8 +39,8 @@ export async function fromFile(file: File): Promise<Draft> {
     // Some sound files arrive labelled as video.
     const kind = type.startsWith("video/") && picture ? "video" : "audio";
     if (kind === "audio" && file.size > LIMITS.audioBytes) throw new Refused("That recording is over 36 MB. An MP3 or M4A copy will be smaller.");
-    if (kind === "audio" && seconds > LIMITS.audioSeconds) throw new Refused("That recording is over 20 minutes. Send me a shorter part of it.");
-    if (kind === "video" && seconds > LIMITS.videoSeconds) throw new Refused("That video is over 5 minutes. Send me a shorter part of it.");
+    if (kind === "audio" && seconds > LIMITS.audioSeconds + ROUNDING) throw new Refused("That recording is over 5 minutes. Send me a shorter part of it.");
+    if (kind === "video" && seconds > LIMITS.videoSeconds + ROUNDING) throw new Refused("That video is over a minute. Send me a shorter part of it.");
     const shown = kind === "audio" ? type.replace("video/quicktime", "audio/mp4").replace("video/", "audio/") : type;
     return { id: crypto.randomUUID(), kind, type: shown, seconds, peaks: await peaksOf(file, seconds), blob: file, url, originalSound: true };
   } catch (error) {

@@ -98,13 +98,14 @@ export type TurnEvent =
   | { type: "heard"; notes: string[] }
   /** They may be in danger. Comes before the first spoken word, so the numbers are there while Lilt talks. */
   | { type: "help"; danger: Danger; country: string | null }
-  /** One spoken piece (base64 MP3) and its words, for captions. Without sound when the voice failed: then it is read. */
+  /** One spoken piece (base64 WAV) and its words, for captions. Without sound when the voice failed: then it is read. */
   | { type: "voice"; audio: string | null; text: string }
   | { type: "voice-end" }
   /** Last line on success. In a private talk the turn is real but was not stored. */
   | { type: "saved"; turn: Turn }
   | { type: "cancelled" }
-  | { type: "error"; code: "failed" };
+  /** "limit": today's money ran out on the way. Nothing was saved. */
+  | { type: "error"; code: "failed" | "limit" };
 
 // Measurements ---------------------------------------------------------------
 

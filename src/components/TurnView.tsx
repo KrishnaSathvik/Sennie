@@ -58,7 +58,7 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
           ) : null}
           {turn.sources.length > 0 ? (
             <button type="button" aria-expanded={shown === "sources"} onClick={() => toggle("sources")}>
-              Sources <DownIcon />
+              What I looked at <DownIcon />
             </button>
           ) : null}
           {hidden

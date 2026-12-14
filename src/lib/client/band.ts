@@ -2,6 +2,7 @@
 
 import type { Instrument, Music } from "@/lib/blocks";
 import { barsIn, beatsIn } from "@/lib/score";
+import { silence, takeFloor } from "@/lib/client/one-sound";
 import { wakeAudio } from "@/lib/client/voice";
 
 /** Plays what Lilt wrote. The piano is recorded, the rest is made from simple waves. Nothing here asks a server for anything but the piano. */
@@ -201,11 +202,15 @@ export class Performance {
   }
 
   static async start(block: Music, plan: Plan, ended: () => void): Promise<Performance> {
-    hush();
+    // The count before a try is meant to be heard while the microphone is open.
+    if (plan.silent) hush();
+    else silence();
     const audio = await wakeAudio();
     await ready(audio, block.tracks.map((track) => track.instrument));
     hush();
-    return (playing = new Performance(audio, mixer(audio), block, plan, ended));
+    playing = new Performance(audio, mixer(audio), block, plan, ended);
+    if (!plan.silent && !takeFloor(hush)) hush();
+    return playing ?? Promise.reject(new Error("something is being recorded"));
   }
 
   private get beat() {

@@ -69,7 +69,7 @@ The singing is [Twinkle Twinkle Little Star](https://commons.wikimedia.org/wiki/
 - `src/lib/server/run-turn.ts`: one turn, from attachments to a saved reply.
 - `src/lib/server/prompts/`: who Lilt is, how it talks, what it may claim, and what it never does.
 - `src/lib/server/astra.ts`: the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
-- `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day.
+- `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day. The amounts and the highest price of every call are in `src/lib/budget.ts`, and `money.ts` holds them back.
 - `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
 - `src/lib/blocks.ts`: everything Lilt can make, and what each must hold. `src/lib/server/make.ts` makes it and `src/components/made` shows it.
 - `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.
@@ -79,4 +79,4 @@ The singing is [Twinkle Twinkle Little Star](https://commons.wikimedia.org/wiki/
 
 Follow [docs/DEPLOY.md](docs/DEPLOY.md), then [docs/PHONES.md](docs/PHONES.md). The privacy and terms pages still need who runs Lilt, a contact address and a date.
 
-`gpt-4o-mini-tts`, the voice, shuts down on January 6, 2027. Replace it in `voice.ts` before then.
+The voice is `gpt-realtime-2.1-mini`. It only reads out what Astra wrote: `voice.ts` compares what it says it spoke with the text, and throws away a piece that differs. It has not been heard on the real service yet.

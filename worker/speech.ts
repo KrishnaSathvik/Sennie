@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import "./quiet.ts"; // Before the next line.
 import * as ort from "onnxruntime-node";
 import { breathe, median, total } from "./stats.ts";
 

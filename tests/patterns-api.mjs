@@ -7,7 +7,7 @@ import { mustUse } from "./which-ai.mjs";
 const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC } = process.env;
 const APP = process.env.APP_URL ?? "http://localhost:3002";
 assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
-await mustUse(APP, "http://127.0.0.1:4010");
+await mustUse(APP, process.env.STAND_IN_URL ?? "http://127.0.0.1:4010");
 const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-qtA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
 const uuid = () => crypto.randomUUID();
 const today = new Date().toISOString().slice(0, 10);

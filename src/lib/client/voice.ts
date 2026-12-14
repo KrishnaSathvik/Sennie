@@ -1,6 +1,7 @@
 "use client";
 
 import { squash } from "@/lib/client/media-file";
+import { holdQuiet, takeFloor } from "@/lib/client/one-sound";
 import { BREATH, readingTime, spokenPart } from "@/lib/pacing";
 
 /** One audio context for the mic, Lilt's voice and the shape. Phones only allow it after a tap. */
@@ -55,22 +56,30 @@ function soundGiven(stream: MediaStream, original: boolean): string | null {
 }
 
 export async function record(original: boolean): Promise<Recording> {
-  const audio = await wakeAudio();
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: soundWanted(original) });
+  const resume = holdQuiet();
+  let stream: MediaStream | null = null;
   try {
+    const audio = await wakeAudio();
+    stream = await navigator.mediaDevices.getUserMedia({ audio: soundWanted(original) });
     await softTone(audio);
     // 48 kbps is plenty for a voice. Music gets more.
-    return capture(audio, stream, { types: SOUND, original, audioBitsPerSecond: original ? 160_000 : 48_000 });
+    return capture(audio, stream, resume, { types: SOUND, original, audioBitsPerSecond: original ? 160_000 : 48_000 });
   } catch (error) {
-    release(stream);
+    if (stream) release(stream);
+    resume();
     throw error;
   }
 }
 
 /** Films what the camera preview is already showing. */
 export async function film(stream: MediaStream, original: boolean, onFull: () => void): Promise<Recording> {
-  // Five minutes at this rate stays under the 50 MB limit.
-  return capture(await wakeAudio(), stream, { types: FILM, original, audioBitsPerSecond: 128_000, videoBitsPerSecond: 1_000_000, onFull });
+  const resume = holdQuiet();
+  try {
+    return capture(await wakeAudio(), stream, resume, { types: FILM, original, audioBitsPerSecond: 128_000, videoBitsPerSecond: 1_000_000, onFull });
+  } catch (error) {
+    resume();
+    throw error;
+  }
 }
 
 const FULL = 48 * 1024 * 1024;
@@ -80,6 +89,7 @@ export const release = (stream: MediaStream) => stream.getTracks().forEach((trac
 function capture(
   audio: AudioContext,
   stream: MediaStream,
+  done: () => void,
   options: { types: string[]; original: boolean; audioBitsPerSecond: number; videoBitsPerSecond?: number; onFull?: () => void },
 ): Recording {
   const source = audio.createMediaStreamSource(stream);
@@ -110,6 +120,7 @@ function capture(
     await stopped;
     release(stream);
     source.disconnect();
+    done();
   };
   return {
     level: meter(analyser),
@@ -169,6 +180,11 @@ export class Speaker {
         onStart?.(null, this.audio.currentTime);
         return this.rest(readingTime(text));
       }
+      // While they record something, this is read instead of heard.
+      if (!takeFloor(this.stop)) {
+        onStart?.(null, this.audio.currentTime);
+        return this.rest(readingTime(text));
+      }
       const { from, to } = spokenPart(buffer.getChannelData(0), buffer.sampleRate);
       onStart?.(buffer, this.audio.currentTime - from);
       await new Promise<void>((resolve) => {
@@ -186,11 +202,11 @@ export class Speaker {
 
   private rest = (seconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, seconds * 1000));
 
-  stop() {
+  stop = () => {
     this.stopped = true;
     this.current?.stop();
     this.analyser.disconnect();
-  }
+  };
 }
 
 /** When each word begins, in seconds: its share of the letters, laid over only the parts of the sound that are not silent. Without sound they all show at once. */

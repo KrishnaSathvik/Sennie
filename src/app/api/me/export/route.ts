@@ -3,8 +3,10 @@ import { db, must, withUser } from "@/lib/server/db";
 const TABLES = [
   "conversations", "turns", "media_assets", "activities", "observations", "measurements", "analysis_runs", "projects", "practice_targets",
   "moments", "memories", "goals", "research_runs", "research_sources", "feedback", "consent_records", "usage_ledger", "insight_snapshots",
-  "creations", "creation_tries",
+  "creations", "creation_tries", "turn_topics", "daily_usage", "forgotten_notes",
 ] as const;
+// These have no id of their own to put them in order by.
+const ORDER: Record<string, string> = { insight_snapshots: "created_at", feedback: "created_at", daily_usage: "day", turn_topics: "name" };
 const DAY = 24 * 60 * 60;
 
 /** Everything Lilt holds about this person. Recordings are links that work for a day. */
@@ -15,9 +17,10 @@ export const GET = withUser(async (_request, user) => {
   for (const table of TABLES) {
     all[table] = [];
     for (let from = 0; ; from += 1000) {
-      const order = table === "insight_snapshots" || table === "feedback" ? "created_at" : "id";
-      const rows = must(await db().from(table).select("*").eq("user_id", user.id).order(order).range(from, from + 999));
-      all[table].push(...rows);
+      // Topics belong to a turn, and only the turn says whose it is.
+      const mine = table === "turn_topics" ? db().from(table).select("turn_id, name, turns!inner(user_id)").eq("turns.user_id", user.id).order("turn_id") : db().from(table).select("*").eq("user_id", user.id);
+      const rows = must(await mine.order(ORDER[table] ?? "id").range(from, from + 999)) as Record<string, unknown>[];
+      all[table].push(...rows.map(({ turns: _, ...row }) => row));
       if (rows.length < 1000) break;
     }
   }

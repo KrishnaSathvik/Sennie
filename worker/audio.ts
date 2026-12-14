@@ -30,6 +30,22 @@ export async function probe(file: string): Promise<{ sound: boolean; seconds: nu
   }
 }
 
+/** How long a recording is by its own contents. Files from a browser do not say, and what a file says can be wrong. */
+export async function lengthOf(file: string): Promise<number> {
+  await probe(file);
+  const args = ["-v", "error", ...SAFE, "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", `file:${file}`];
+  const { stdout } = await promisify(execFile)("ffprobe", args, { timeout: TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
+  let [from, to] = [Infinity, 0];
+  for (const line of stdout.split("\n")) {
+    const [at, lasts] = line.split(",").map(Number);
+    if (!line || !Number.isFinite(at)) continue;
+    from = Math.min(from, at);
+    to = Math.max(to, at + (lasts || 0));
+  }
+  if (to === 0) throw new Unmeasurable("unreadable");
+  return to - Math.max(0, from);
+}
+
 /** One channel of sound from any audio or video file, at most MAX_SECONDS of it. */
 export function decode(file: string, rate = RATE): Promise<Float32Array> {
   return new Promise((resolve, reject) => {

@@ -1,8 +1,10 @@
 // The whole worker against the local Supabase. Makes a throwaway person and deletes them.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { readdirSync, readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { after, before, beforeEach, test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
@@ -339,4 +341,52 @@ test("starts, answers, works through the queue, stops when told, and logs nothin
   }
   assert.deepEqual(await ended, [0, null]);
   for (const secret of ["xylophone", "s3cret-value", user, turn, process.env.SUPABASE_SECRET_KEY!]) assert.ok(!log.includes(secret));
+});
+
+test("a recording that takes the whole worker down is given up on, and does not hold up the others", async () => {
+  const bad = await record(song, [{ kind: "singing" }]);
+  const good = await record(song, [{ kind: "singing" }]);
+  // Dying leaves no error behind: the job is only read, again and again. Both jobs are read here, so both count.
+  for (let reads = 0; reads < 3; reads++) {
+    assert.equal(must(await db.rpc("read_jobs", { p_hide: 0, p_count: 1 }))!.length, 1);
+  }
+  assert.equal(await step(), true);
+  const run = (await runOf(bad.media))!;
+  assert.deepEqual([run.status, run.problem, downloads], ["failed", "gave-up", 0], "it was opened a fourth time");
+  assert.equal(await step(), true);
+  assert.equal((await runOf(good.media))!.status, "done");
+  await isEmpty();
+});
+
+test("says how long a recording really is, also when the file does not say", async () => {
+  const folder = mkdtempSync(join(tmpdir(), "lilt-length-"));
+  const server = await serve("secret", 0, "127.0.0.1");
+  try {
+    const ask = (body: object, secret = "secret") =>
+      fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/length`, { method: "POST", headers: { authorization: `Bearer ${secret}` }, body: JSON.stringify(body) });
+    const put = async (file: string, type: string) => {
+      const path = `${user}/${crypto.randomUUID()}.webm`;
+      paths.push(path);
+      must(await db.storage.from("clips").upload(path, readFileSync(file), { contentType: type }));
+      return path;
+    };
+    const whole = ffmpeg("webm", "-f", "lavfi", "-i", "sine=d=7", "-c:a", "libopus");
+    // The way browsers record: written as it goes, so nothing in it says how long it became.
+    const live = join(folder, "live.webm");
+    writeFileSync(live, execFileSync("ffmpeg", ["-v", "error", "-i", whole, "-c", "copy", "-f", "webm", "-"]));
+    for (const file of [whole, live]) {
+      const response = await ask({ path: await put(file, "audio/webm") });
+      assert.equal(response.status, 200);
+      const { seconds } = (await response.json()) as { seconds: number };
+      assert.ok(Math.abs(seconds - 7) < 0.1, `${file}: ${seconds}`);
+    }
+    const text = join(folder, "not-sound");
+    writeFileSync(text, "hello");
+    assert.equal((await ask({ path: await put(text, "audio/webm") })).status, 422);
+    assert.equal((await ask({ path: "../x" })).status, 400);
+    assert.equal((await ask({ path: "a/b.webm" }, "wrong")).status, 401);
+  } finally {
+    server.close();
+    rmSync(folder, { recursive: true, force: true });
+  }
 });

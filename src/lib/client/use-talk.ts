@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
 import { announceChange, api, ensureAccount, write } from "@/lib/client/session";
-import { Delivery } from "@/lib/client/upload";
+import { Delivery, NotTaken } from "@/lib/client/upload";
+import { silence } from "@/lib/client/one-sound";
 import { record, Speaker, wakeAudio, wordTimes, type Recording } from "@/lib/client/voice";
 import type { Danger } from "@/lib/help";
 import type { Turn, TurnEvent, TurnRequest, VoiceId } from "@/lib/types";
 
-export type TalkState = "idle" | "permission" | "denied" | "listening" | "thinking" | "replying" | "limit" | "offline" | "failed" | "slow";
+export type TalkState = "idle" | "permission" | "denied" | "listening" | "thinking" | "replying" | "limit" | "offline" | "failed" | "slow" | "refused";
 
 /** What is happening while someone waits. */
 export type Stage = { name: "uploading"; share: number } | { name: "reading" | "listening" | "looking" | "heard" | "noticed" | Exclude<Extract<TurnEvent, { type: "stage" }>["stage"], "understanding"> };
@@ -88,6 +89,7 @@ export function useTalk(options: Options) {
     recording.current = null;
     speaker.current?.stop();
     speaker.current = null;
+    silence();
     level.current = () => 0;
   }, []);
 
@@ -236,6 +238,11 @@ export function useTalk(options: Options) {
           finish(event.turn);
         } else if (event.type === "cancelled") {
           return;
+        } else if (event.code === "limit") {
+          if (pending.current === message) pending.current = null;
+          discard(message);
+          if (current()) setState("limit");
+          return;
         } else {
           throw new Error(event.code);
         }
@@ -249,7 +256,12 @@ export function useTalk(options: Options) {
       voice.stop();
       level.current = () => 0;
       if (saved) setState("idle");
-      else if (controller.signal.aborted) setState("slow");
+      else if (error instanceof NotTaken) {
+        pending.current = null;
+        discard(message);
+        setState("refused");
+        if (message.text) latest.current.onReturned({ text: message.text, media: [] }); // Their words are still good.
+      } else if (controller.signal.aborted) setState("slow");
       else if (!navigator.onLine) setState("offline");
       else {
         console.error("talk", error);

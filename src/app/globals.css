@@ -132,7 +132,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .opener .fine { display: grid; max-width: 27em; margin: 14px auto 0; font-size: 15px; line-height: 1.4; color: var(--soft); }
 .opener .fine p { grid-area: 1 / 1; text-wrap: balance; transition: opacity 0.2s; }
 .opener .fine [data-off="true"] { visibility: hidden; opacity: 0; }
-.opener .fine a { display: inline-block; padding-block: 11px; margin-block: -11px; }
+.opener .fine a { display: inline-block; padding-block: 12px; margin-block: -12px; }
 .hint { position: absolute; inset-inline: 0; bottom: 118px; z-index: 4; text-align: center; padding-inline: 32px; }
 .hint b { font-weight: 400; display: block; }
 .hint span { color: var(--soft); font-size: 15px; display: block; max-width: 24em; margin: 2px auto 0; }

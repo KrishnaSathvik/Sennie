@@ -7,6 +7,7 @@
 // Set GATE_DAILY=1 to make it a limit for each day, which is how npm run dev uses it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { WebSocketServer } from "ws";
 
 const LIMIT = Number(process.env.GATE_USD);
 if (!(LIMIT > 0)) throw new Error("Set GATE_USD to the most you want to spend, in dollars.");
@@ -24,7 +25,7 @@ const FILE = process.env.GATE_FILE;
 const LIVE = { openai: "https://api.openai.com/v1/", context: "https://api.context.dev/v1/" };
 
 const kindOf = (path) =>
-  ({ responses: "astra", "audio/speech": "voice", "web/search": "web", "web/scrape": "web", "images/generations": "picture" })[path] ??
+  ({ responses: "astra", "web/search": "web", "web/scrape": "web", "images/generations": "picture" })[path] ??
   (/^(files(\/[\w-]+)?|containers\/[\w-]+\/files\/[\w-]+\/content)$/.test(path) ? "file" : null);
 
 const count = { astra: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
@@ -38,7 +39,7 @@ const dollars = (amount) => `$${amount.toFixed(3)}`;
 
 const keep = () => FILE && writeFileSync(FILE, JSON.stringify({ limit: LIMIT, day, spent: spent + held }));
 
-createServer(async (request, response) => {
+const server = createServer(async (request, response) => {
   if (day !== today()) [day, spent] = [today(), 0];
   if (request.url === "/spent") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ limit: LIMIT, spent, held, ...count }));
   if (request.url === "/break" || request.url === "/mend") {
@@ -67,8 +68,7 @@ createServer(async (request, response) => {
     cut = breaking && asked.text?.format?.name === "make";
     extra = asked.tools?.some((tool) => tool.type === "code_interpreter") ? CONTAINER : 0;
     most = extra + MOST_INPUT_USD[asked.tools?.length ? "video" : "other"] + (asked.max_output_tokens * PRICE.output) / 1e6;
-  } else if (kind === "voice") most = JSON.parse(body).input.length * 20e-6;
-  else if (kind === "web") most = WEB;
+  } else if (kind === "web") most = WEB;
   else if (kind === "picture") most = PICTURE;
   if (spent + held + most > LIMIT) return refuse(`${dollars(spent)} of ${dollars(LIMIT)} is spent, and this could cost ${dollars(most)}`);
 
@@ -109,4 +109,64 @@ createServer(async (request, response) => {
     spent += cost;
     keep();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Gate on http://127.0.0.1:${PORT}. ${dollars(spent)} of ${dollars(LIMIT)} is spent.`));
+});
+
+// The voice is an open line instead of a request. Every piece it is asked to say is counted here like any other call.
+const VOICE = { input: 10, output: 20 }; // Dollars for a million tokens. Words cost less than sound, so this is the most.
+const VOICE_MODEL = "gpt-realtime-2.1-mini";
+const lines = new WebSocketServer({ noServer: true });
+server.on("upgrade", (request, socket, head) => {
+  const { pathname, searchParams } = new URL(request.url, "http://gate");
+  if (pathname !== "/v1/realtime" || searchParams.get("model") !== VOICE_MODEL) return count.refused++, socket.end("HTTP/1.1 402 Payment Required\r\n\r\n");
+  lines.handleUpgrade(request, socket, head, (near) => {
+    const far = new WebSocket(`${LIVE.openai.replace(/^http/, "ws")}realtime?model=${VOICE_MODEL}`, { headers: { authorization: request.headers.authorization } });
+    const early = [];
+    let open = null; // What the piece being said could cost.
+    const end = (cost, how) => {
+      if (open === null) return;
+      held -= open;
+      spent += cost;
+      open = null;
+      keep();
+      console.log(`voice ${how}, ${dollars(cost)}, ${dollars(spent)} in all`);
+    };
+    near.on("message", (data) => {
+      if (day !== today()) [day, spent] = [today(), 0];
+      const text = String(data);
+      const event = JSON.parse(text);
+      if (event.type === "response.create") {
+        const most = (Math.min(event.response?.max_output_tokens ?? 4096, 4096) * VOICE.output + text.length * VOICE.input) / 1e6;
+        if (open !== null || spent + held + most > LIMIT) {
+          count.refused++;
+          console.log(`refused: ${dollars(spent)} of ${dollars(LIMIT)} is spent, and saying this could cost ${dollars(most)}`);
+          return near.send(JSON.stringify({ type: "error", error: { code: "gate" } }));
+        }
+        held += open = most;
+        count.voice++;
+        keep();
+      }
+      if (far.readyState === WebSocket.OPEN) far.send(text);
+      else early.push(text);
+    });
+    far.addEventListener("open", () => early.forEach((text) => far.send(text)));
+    far.addEventListener("message", ({ data }) => {
+      const event = JSON.parse(String(data));
+      if (event.type === "response.done") {
+        const usage = event.response?.usage;
+        end(usage ? (usage.input_tokens * VOICE.input + usage.output_tokens * VOICE.output) / 1e6 : open, event.response?.status);
+      }
+      if (near.readyState === near.OPEN) near.send(String(data));
+    });
+    const close = () => {
+      if (open !== null) end(open, "broke off");
+      near.close();
+      far.close();
+    };
+    near.on("close", close);
+    near.on("error", close);
+    far.addEventListener("close", close);
+    far.addEventListener("error", close);
+  });
+});
+
+server.listen(PORT, "127.0.0.1", () => console.log(`Gate on http://127.0.0.1:${PORT}. ${dollars(spent)} of ${dollars(LIMIT)} is spent.`));

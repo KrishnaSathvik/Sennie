@@ -126,7 +126,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
 
           {turn.sources.length > 0 ? (
             <section>
-              <h2>Sources</h2>
+              <h2>What I looked at</h2>
               <Sources items={turn.sources} onChange={(sources) => change({ ...turn, sources })} />
             </section>
           ) : null}

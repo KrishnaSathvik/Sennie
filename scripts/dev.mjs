@@ -13,7 +13,9 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const testing = process.argv[2] === "test";
 const more = process.argv.slice(testing ? 3 : 2);
 const GATE_PORT = 4032; // Not 4030 or 4031: those are for the quality tests, which have a limit of their own.
-const STAND_IN_PORT = 4010;
+const STAND_IN_PORT = Number(process.env.STAND_IN_PORT ?? 4010);
+// One person does all of a test, which is far more than a day allows. The real limits are in src/lib/budget.ts.
+const ROOMY = { LILT_DAILY_USD: "2", LILT_NETWORK_DAILY_USD: "50", LILT_APP_DAILY_USD: "100" };
 const children = [];
 let stopping = false;
 
@@ -61,7 +63,7 @@ if (testing) {
   const before = existsSync(types) && readFileSync(types);
   if (before) process.on("exit", () => writeFileSync(types, before));
   // Keys that could not pay for anything, in case something ever goes around the stand-in.
-  if (!stopping) next(3002, `${standIn}/v1`, { NEXT_DIST_DIR: ".next-test", OPENAI_API_KEY: "stand-in", CONTEXT_DEV_API_KEY: "stand-in" });
+  if (!stopping) next(3002, `${standIn}/v1`, { NEXT_DIST_DIR: ".next-test", OPENAI_API_KEY: "stand-in", CONTEXT_DEV_API_KEY: "stand-in", ...ROOMY });
 } else {
   const files = [".env.local", ".env.development.local"].map((name) => ROOT + name).filter(existsSync);
   const settings = Object.assign({}, ...files.map((file) => parseEnv(readFileSync(file, "utf8"))), process.env);

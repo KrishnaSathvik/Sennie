@@ -222,7 +222,7 @@ test("a promise that was not kept is never talked about as if it were there", as
   await say(a, "thanks, where is it?", { conversation });
   assert.match((await calls()).findLast((call) => call.name === "turn").text, /what you said you would put on their screen was NOT made/);
   // With too little left for today, Astra hears so before it promises anything.
-  sql(`update daily_usage set micro_usd = 1700000 where user_id = '${a.id}'`);
+  sql(`update daily_usage set micro_usd = 1750000 where user_id = '${a.id}'`);
   await say(a, "hello again", { conversation });
   assert.match((await calls()).findLast((call) => call.name === "turn").text, /Nothing more can be made for their screen today/);
   fresh(a);

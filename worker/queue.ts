@@ -127,6 +127,13 @@ export async function step(hideSeconds = HIDE_SECONDS): Promise<boolean> {
   const id = job.message.run;
   const started = performance.now();
   let outcome = "finished";
+  // Every try was read and none came to an end, not even a bad one: this recording takes the whole worker down with it.
+  if (job.read_ct > MOST_READS) {
+    if (id) await mark(id, { status: "failed", problem: "gave-up", finished_at: new Date().toISOString() });
+    must(await db.rpc("finish_job", { p_id: job.msg_id }));
+    console.error("job", job.msg_id, `given up on after ${MOST_READS} tries that never ended`);
+    return true;
+  }
   try {
     if (id) await work(id, job.read_ct);
   } catch (error) {

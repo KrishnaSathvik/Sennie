@@ -1,22 +1,28 @@
 import "server-only";
 import { clean, FILE_TYPES, type Block, type Creation } from "@/lib/blocks";
 import { FAMILY_OF, type ActivityKind } from "@/lib/activities";
-import { draw, make, makeFile, type Attachment, type Background, type Spent } from "@/lib/server/astra";
+import { draw, make, makeFile, type Attachment, type Background } from "@/lib/server/astra";
 import { gatherBackground } from "@/lib/server/background";
 import { claimFor, CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { db, must } from "@/lib/server/db";
+import { costOf, MAKE_MOST, OverLimit } from "@/lib/budget";
 import { limits } from "@/lib/server/limits";
+import { claim, settle, within, writeDown, type Means } from "@/lib/server/money";
 import { notesHeard } from "@/lib/server/run-turn";
 import { findTurn, removeFiles } from "@/lib/server/turns";
 import type { MakeRequest, Turn } from "@/lib/types";
 
 const MOST_ITEMS = 3;
-/** Held back before starting, and swapped for the real cost after. */
-const RESERVE = 400_000;
+/** Everything together. The server stops any request at 300 seconds. */
+const DEADLINE = 270_000;
+/** Held back before starting: the least that is worth starting with. The real most is held back just before each call. */
+const HOLD = costOf({ fixed: 9000, free: 6000, media: [], most: MAKE_MOST.at(-1)! });
+/** What a message usually still costs after it begins. The rest of what it holds is given back. */
+const USUAL = 100_000;
 
-/** Whether today's limits still leave enough to make something, so a reply does not promise what cannot be made. */
-export const roomToMake = async (userId: string, network: string): Promise<boolean> =>
-  must(await db().rpc("has_room", { p_user: userId, p_network: network, p_need: RESERVE, p_limits: limits() })) as unknown as boolean;
+/** Whether today's money will still be enough to make something after this reply, so it does not promise what cannot be made. */
+export const roomToMake = async (userId: string, network: string, held: number): Promise<boolean> =>
+  must(await db().rpc("has_room", { p_user: userId, p_network: network, p_need: HOLD + Math.min(0, USUAL - held), p_limits: limits() })) as unknown as boolean;
 
 export type Made = { made: Creation[] } | "limit" | "working" | "nothing";
 
@@ -37,32 +43,36 @@ export async function makeFor(job: Job): Promise<Made> {
 
   // Counted against the same daily money limits as a turn, but not as a turn.
   const claimId = claimFor(job.turnId);
-  const claim = must(await db().rpc("claim_turn", { p_turn: claimId, p_user: job.userId, p_network: job.network, p_reserve: RESERVE, p_limits: limits() }));
-  if (claim === "wait") return "working";
-  if (claim === "limit") return "limit";
-  const spent: Spent[] = [];
-  const onSpent = (item: Spent) => void spent.push(item);
+  const started = await claim({ id: claimId, userId: job.userId, network: job.network, work: "make", hold: HOLD });
+  if (started.answer === "limit") return "limit";
+  if (started.answer !== "go") return "working"; // Also when something else is going on. The phone asks again.
+  const means: Means = { purse: started.purse, until: AbortSignal.timeout(DEADLINE) };
   try {
     const background = await gatherBackground(job.userId, turn?.conversationId ?? job.turnId, "", job.zone, job.isPrivate?.earlier ?? null, job.memoryOn, job.isPrivate?.made);
     const photos = turn ? await photosOf(turn) : [];
-    const heard = turn ? await heardIn(turn, job.userId) : null;
+    const heard = turn ? await heardIn(turn, job.userId, means.until) : null;
     const known = knownTo(turn ?? null, job.isPrivate?.brief ?? turn!.making!, background, heard);
-    const { asked, items } = await make([...known.told, ...known.own], photos, onSpent);
+    const { asked, items } = await make([...known.told, ...known.own], photos, means);
 
     const given = { photos: photos.map((photo) => photo.id), text: known.told.filter(Boolean).join("\n") };
     const ready: { replaces: Creation | undefined; block: Block; file: { bytes: Buffer; mime: string } | null }[] = [];
     const work = items.slice(0, Math.min(MOST_ITEMS, Math.max(1, asked.length))).map(async ({ replaces, block: draft }) => {
       const checked = clean(draft, given);
       if ("problem" in checked) throw new Error(`${draft.type}: ${checked.problem}`);
-      const file = await fileFor(checked.block, onSpent);
+      const file = await fileFor(checked.block, means);
       const block: Block = file && checked.block.type === "file" ? { ...checked.block, mime: file.mime, bytes: file.bytes.length } : checked.block;
       return { replaces: replaces === null ? undefined : background.made[Math.round(replaces) - 1], block, file };
     });
     // One that fails does not take the others with it.
+    let short = false;
     for (const result of await Promise.allSettled(work)) {
       if (result.status === "fulfilled") ready.push(result.value);
-      else console.error("make", String(result.reason));
+      else {
+        short ||= result.reason instanceof OverLimit;
+        console.error("make", String(result.reason));
+      }
     }
+    if (ready.length === 0 && short) return "limit";
     if (ready.length === 0) throw new Error("nothing usable was made");
 
     const rows = ready.map(({ replaces, block, file }, position) => {
@@ -99,25 +109,21 @@ export async function makeFor(job: Job): Promise<Made> {
     must(await db().from("turns").update({ making: null }).eq("id", job.turnId).eq("user_id", job.userId).select("id"));
     const saved = must(await db().from("creations").select(CREATION_FIELDS).eq("turn_id", job.turnId).order("position")) as unknown as CreationRow[];
     return { made: saved.map(toCreation) };
+  } catch (error) {
+    if (error instanceof OverLimit) return "limit";
+    throw error;
   } finally {
-    const { error } = await db().rpc("end_turn", { p_turn: claimId, p_saved: false, p_spent: spent.reduce((sum, item) => sum + item.microUsd, 0) });
-    if (error) console.error("end make", error.message);
-    if (spent.length > 0) {
-      const turnId = job.isPrivate ? null : job.turnId;
-      const { error: ledger } = await db()
-        .from("usage_ledger")
-        .insert(spent.map((item) => ({ user_id: job.userId, turn_id: turnId, service: item.service, input_units: item.input, output_units: item.output, micro_usd: item.microUsd })));
-      if (ledger) console.error("ledger", ledger.message);
-    }
+    await settle(claimId, means.purse, false);
+    await writeDown(job.userId, job.isPrivate ? null : job.turnId, means.purse);
   }
 }
 
 const ending = (block: Block) => (block.type === "file" ? block.name.split(".")[1] : "png");
 
-async function fileFor(block: Block, onSpent: (spent: Spent) => void): Promise<{ bytes: Buffer; mime: string } | null> {
-  if (block.type === "picture") return { bytes: await draw(block.describe, onSpent), mime: "image/png" };
+async function fileFor(block: Block, means: Means): Promise<{ bytes: Buffer; mime: string } | null> {
+  if (block.type === "picture") return { bytes: await draw(block.describe, means), mime: "image/png" };
   if (block.type !== "file") return null;
-  const bytes = await makeFile(block.name, block.task, onSpent);
+  const bytes = await makeFile(block.name, block.task, means);
   if (bytes.length === 0 || bytes.length > 15_000_000) throw new Error("a file of the wrong size came back");
   return { bytes, mime: FILE_TYPES[ending(block)] };
 }
@@ -142,7 +148,7 @@ type Heard = { when: "this" | "earlier"; seconds: number; notes: { startMs: numb
 const MOST_HEARD = 400;
 
 /** Notes a program made out in the last music they recorded in this talk. Only for music: in speech they would mean nothing. */
-async function heardIn(turn: Turn, userId: string): Promise<Heard | null> {
+async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<Heard | null> {
   type Row = { media_id: string; kind: ActivityKind; turn_id: string; media_assets: { path: string; kind: "audio" | "video"; seconds: number; analysis_runs: { artifacts: { notes?: Heard["notes"] } } | null } };
   const rows = must(
     await db()
@@ -160,7 +166,7 @@ async function heardIn(turn: Turn, userId: string): Promise<Heard | null> {
   if (!row) return null;
   const when = row.turn_id === turn.id ? "this" : "earlier";
   const kept = row.media_assets.analysis_runs?.artifacts.notes;
-  const notes = kept?.length ? kept : (await notesHeard(row.media_assets, 60_000, [], row.kind === "singing").then((found) => found.notes, (error) => (console.error("notes", String(error)), [])));
+  const notes = kept?.length ? kept : (await notesHeard(row.media_assets, within(until, 60_000), [], row.kind === "singing").then((found) => found.notes, (error) => (console.error("notes", String(error)), [])));
   return notes.length >= 3 ? { when, seconds: row.media_assets.seconds, notes: notes.slice(0, MOST_HEARD) } : null;
 }
 

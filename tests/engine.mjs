@@ -228,6 +228,17 @@ test("a voice that fails never takes the words with it", async () => {
   assert.deepEqual(spoken.map((event) => event.audio === null), [false, true, false]);
   assert.equal(spoken.map((event) => event.text).join(" "), said.reply);
 });
+test("what the voice says otherwise than written is never played, and a line that breaks is not waited for", async () => {
+  const wrong = await turn(a, { text: "wrong voice" });
+  assert.deepEqual(wrong.events.filter((event) => event.type === "voice").map((event) => event.audio === null), [false, true, false]);
+  const lost = await turn(a, { text: "lost voice" });
+  const pieces = lost.events.filter((event) => event.type === "voice");
+  assert.deepEqual(pieces.map((event) => event.audio === null), [false, true, true, true]);
+  assert.equal(pieces.map((event) => event.text).join(" "), lost.turn.reply);
+  assert.equal(lost.last.type, "saved");
+  const sound = Buffer.from(pieces[0].audio, "base64");
+  assert.deepEqual([sound.subarray(0, 4).toString(), sound.readUInt32LE(24), sound.readUInt32LE(40)], ["RIFF", 24000, sound.length - 44]);
+});
 test("in danger there is an answer even when Astra cannot write one", async () => {
   const { kinds, turn: said } = await turn(a, { text: "crisis, no reply" });
   assert.match(kinds, /^understanding help voice /);
@@ -338,7 +349,7 @@ test("what they did not hear is marked, and Lilt itself decides when to think lo
   const [call, reply] = (await astraCalls()).slice(-2);
   assert.match(call.text, /You: I can read… \(they stopped you here/);
   // The words that used to raise it do nothing by themselves.
-  assert.deepEqual([call.name, call.effort, reply.name, reply.effort, reply.most], ["turn", "low", "reply", "medium", 8000]);
+  assert.deepEqual([call.name, call.effort, reply.name, reply.effort, reply.most], ["turn", "low", "reply", "medium", 4000]);
   await turn(b, { conversation: crypto.randomUUID(), text: "hi", cut: { turn: first.turn.id, words: 1 } });
   assert.equal(sql(`select heard_words from turns where id='${first.turn.id}'`), "3");
   assert.equal((await turn(a, { text: "hi", cut: { turn: "x", words: -1 } })).status, 400);
@@ -373,6 +384,194 @@ test("search and paging in earlier talks", async () => {
   assert.ok(all.every((talk) => talk.title));
   const rest = await a.json(`conversations?before=${encodeURIComponent(all[0].createdAt)}`);
   assert.equal(rest.length, all.length - 1);
+});
+test("cancelling before the message has even arrived: nothing is saved and nothing is paid", async () => {
+  const before = (await astraCalls()).length;
+  const id = crypto.randomUUID();
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  assert.equal((await a.json(`turns/${id}/cancel`, { method: "POST" })).cancelled, true, "it must say that nothing will be kept");
+  assert.equal((await turn(a, { id, text: "piano goal, taken back", media: [media.id] })).last.type, "cancelled");
+  assert.equal((await turn(a, { id, text: "piano goal, taken back" })).last.type, "cancelled", "nor when it arrives twice");
+  assert.equal((await a.call(`turns/${id}`)).status, 404);
+  assert.equal(sql(`select count(*) from turns where id = '${id}'`), "0");
+  assert.equal((await astraCalls()).length, before, "Astra was asked all the same");
+  assert.equal(sql(`select count(*) from storage.objects where name='${media.path}'`), "0");
+
+  // The same in a private talk.
+  const hidden = crypto.randomUUID();
+  const clip = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  assert.equal((await a.json(`turns/${hidden}/cancel`, { method: "POST" })).cancelled, true);
+  assert.equal((await turn(a, { id: hidden, media: [clip.id], private: true })).last.type, "cancelled");
+  assert.equal((await astraCalls()).length, before, "Astra heard a private message that was taken back");
+  assert.equal(sql(`select count(*) from storage.objects where name='${clip.path}'`), "0");
+});
+test("cancelling at any moment: what it says is what happens", async () => {
+  for (const wait of [0, 5, 10, 20, 40, 80, 400, 1500, 2600, 3500]) {
+    const id = crypto.randomUUID();
+    const running = turn(a, { id, text: "hello" });
+    await new Promise((resolve) => setTimeout(resolve, wait));
+    const { cancelled } = await a.json(`turns/${id}/cancel`, { method: "POST" });
+    const { last } = await running;
+    assert.equal(sql(`select count(*) from turns where id = '${id}'`), cancelled ? "0" : "1", `after ${wait} ms it said cancelled: ${cancelled}`);
+    assert.equal(last.type, cancelled ? "cancelled" : "saved", `after ${wait} ms`);
+  }
+});
+test("the server measures how long a recording is, whatever the phone says", async () => {
+  const short = await upload(a, "a.m4a", "audio", "audio/mp4", 1);
+  assert.ok(Math.abs(short.seconds - 4) < 0.2, `kept ${short.seconds} s for a recording of 4 s`);
+  await a.call(`media/${short.id}`, { method: "DELETE" });
+  // Far too long, and the phone says ten seconds. Once as it is, and once with nothing in the file that says its length.
+  ff("-f", "lavfi", "-i", "sine=200:d=400", "-c:a", "libopus", "-b:a", "16k", file("long.webm"));
+  execFileSync("sh", ["-c", `ffmpeg -v error -y -i ${file("long.webm")} -c copy -f webm - > ${file("live.webm")}`]);
+  for (const name of ["long.webm", "live.webm"]) {
+    const id = crypto.randomUUID();
+    const bytes = readFileSync(file(name));
+    const { path, token } = await a.json("media/init", { method: "POST", json: { id, kind: "audio", type: "audio/webm", bytes: bytes.length, seconds: 10 } });
+    await fetch(`${SUPABASE}/storage/v1/object/upload/sign/clips/${path}?token=${token}`, { method: "PUT", headers: { "content-type": "audio/webm", "x-upsert": "true" }, body: bytes });
+    const done = await a.call("media/complete", { method: "POST", json: { id } });
+    assert.deepEqual([done.status, (await done.json()).error], [400, "too-long"], name);
+    assert.equal(sql(`select (select count(*) from media_assets where id='${id}'), (select count(*) from storage.objects where name='${path}')`), "0|0", `${name} is still kept`);
+  }
+});
+test("a deleted note does not come back by itself, in the same words or others", async () => {
+  const c = await guest();
+  try {
+    const notes = () => sql(`select string_agg(content, '|') from memories where user_id='${c.id}'`);
+    const conversation = crypto.randomUUID();
+    const first = await turn(c, { text: "piano goal", conversation });
+    const [note] = await c.json("memories");
+    assert.match(note.content, /Clair de lune/);
+    assert.equal((await c.call(`memories/${note.id}`, { method: "DELETE" })).status, 200);
+    assert.doesNotMatch(sql(`select coalesce(string_agg(f::text, ' '), '') from forgotten_notes f where user_id='${c.id}'`), /clair|lune/i, "the deleted words are still readable");
+    await turn(c, { text: "piano goal again", conversation });
+    assert.equal(notes(), "", "came back in the same talk");
+    await turn(c, { text: "Clair" });
+    assert.doesNotMatch((await astraCalls()).at(-1).text, new RegExp(`Older talks that may matter[^]*${first.turn.request}\\b(?! again|,)`), "the talk it came from is brought up by itself");
+    await turn(c, { text: "Clair de lune, piano goal" });
+    assert.equal(notes(), "", "came back in another talk");
+    await turn(c, { text: "note it otherwise" });
+    assert.equal(notes(), "", "came back in other words");
+    await turn(c, { text: "please remember Clair" });
+    assert.match(notes(), /Clair de lune/, "asked for again, it is kept again");
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
+test("a note that is off is not learned again in other words", async () => {
+  const c = await guest();
+  try {
+    await turn(c, { text: "piano goal" });
+    const [note] = await c.json("memories");
+    await c.call(`memories/${note.id}`, { method: "PATCH", json: { enabled: false } });
+    await turn(c, { text: "note it otherwise" });
+    assert.equal(sql(`select count(*) from memories where user_id='${c.id}' and enabled`), "0");
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
+test("what they left out of their patterns does not reach Astra by itself", async () => {
+  const c = await guest();
+  try {
+    const { turn: said } = await turn(c, { text: "listen to me beatbox" });
+    await c.call(`activities/${said.activities[0].id}`, { method: "PATCH", json: { excluded: true } });
+    const { turn: piano } = await turn(c, { text: "piano goal" });
+    for (const item of piano.activities) await c.call(`activities/${item.id}`, { method: "PATCH", json: { excluded: true } });
+    await turn(c, { text: "hello, beatbox and piano goal" });
+    const { text } = (await astraCalls()).at(-1);
+    assert.doesNotMatch(text, /Beatboxing|Known names|Older talks that may matter|Lately/);
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
+test("the export holds every table with something about them", async () => {
+  await turn(a, { text: "piano goal" });
+  const all = await a.json("me/export");
+  // Every table that leads to a person, by itself or through a turn. Claims only exist while a reply is being made.
+  const tables = sql("select distinct table_name from information_schema.columns where table_schema='public' and column_name in ('user_id', 'turn_id')").split("\n").filter((name) => name !== "turn_claims");
+  assert.deepEqual(tables.filter((name) => !(name in all)), []);
+  assert.ok(all.turn_topics.length > 0 && all.turn_topics.every((row) => all.turns.some((item) => item.id === row.turn_id)));
+  assert.deepEqual(all.daily_usage.map((row) => row.user_id), [a.id]);
+});
+test("signing in keeps what either side had switched off", async () => {
+  const [c, d] = [await guest(), await guest()];
+  try {
+    await turn(c, { text: "piano goal" });
+    await turn(d, { text: "piano goal" });
+    const [note] = await c.json("memories");
+    await c.call(`memories/${note.id}`, { method: "PATCH", json: { enabled: false } });
+    await c.call("me", { method: "PATCH", json: { memoryEnabled: false } });
+    await d.call("me", { method: "PATCH", json: { insightsEnabled: false } });
+    sql(`select merge_user('${c.id}', '${d.id}')`);
+    const me = await d.json("me");
+    assert.deepEqual([me.memoryEnabled, me.insightsEnabled], [false, false]);
+    assert.equal(sql(`select string_agg(enabled::text, ',') from memories where user_id='${d.id}' and content like '%Clair%'`), "false", "one note, and off");
+    // To an account that is brand new.
+    const e = await guest();
+    sql(`select merge_user('${d.id}', '${e.id}')`);
+    const fresh = await e.json("me");
+    assert.deepEqual([fresh.memoryEnabled, fresh.insightsEnabled], [false, false]);
+    await e.call("me", { method: "DELETE" });
+  } finally {
+    await c.call("me", { method: "DELETE" });
+    await d.call("me", { method: "DELETE" });
+  }
+});
+test("a very long talk opens at its newest part, oldest first", async () => {
+  const conversation = crypto.randomUUID();
+  await a.call("me", { method: "PATCH", json: { voice: "calm" } }); // So that there is a person, also when this runs alone.
+  sql(`insert into conversations (id, user_id) values ('${conversation}', '${a.id}');
+    insert into turns (id, conversation_id, user_id, local_day, local_hour, request_text, transcript, reply, delivery, created_at)
+    select gen_random_uuid(), '${conversation}', '${a.id}', '2026-01-01', 9, 'number ' || n, '', 'ok', 'even', now() - interval '1 day' + n * interval '1 second' from generate_series(1, 230) n`);
+  const list = await a.json(`turns?conversation=${conversation}`);
+  assert.deepEqual([list.length, list[0].request, list.at(-1).request], [200, "number 31", "number 230"]);
+  await a.call(`conversations/${conversation}`, { method: "DELETE" });
+});
+test("one message at a time for each person, and the next one waits its turn", async () => {
+  const started = Date.now();
+  const both = await Promise.all([turn(a, { text: "hello one" }), turn(a, { text: "hello two" })]);
+  assert.deepEqual(both.map((item) => item.last.type), ["saved", "saved"]);
+  const [one, two] = (await astraCalls()).slice(-2);
+  assert.ok(two.at - one.at > 900, `asked ${two.at - one.at} ms apart, so together`);
+  assert.ok(Date.now() - started < 40_000);
+});
+test("what is held back covers the most it can cost, and a cost nobody reported counts in full", async () => {
+  const c = await guest();
+  try {
+    const spent = () => Number(sql(`select coalesce(sum(micro_usd), 0) from daily_usage where user_id='${c.id}'`));
+    const id = crypto.randomUUID();
+    const running = turn(c, { id, text: "slow hello" });
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const held = Number(sql(`select reserved from turn_claims where turn_id='${id}'`));
+    assert.equal(spent(), held);
+    const asked = (await astraCalls()).at(-1);
+    assert.ok(held >= asked.most * 40 + asked.size / 4 * 8, `held ${held} for up to ${asked.most} tokens`);
+    await running;
+    assert.equal(spent(), Number(sql(`select sum(micro_usd) from usage_ledger where user_id='${c.id}'`)), "settled at what it cost");
+    assert.ok(spent() < held);
+    const before = spent();
+    assert.equal((await turn(c, { text: "broken off" })).last.type, "error");
+    assert.ok(spent() - before >= asked.most * 40, `a reply that broke off counted as ${spent() - before}`);
+    assert.match(sql(`select string_agg(service, '|') from usage_ledger where user_id='${c.id}'`), /not reported/);
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
+test("five requests at once for everyone, and never past the money", async () => {
+  const people = await Promise.all(Array.from({ length: 7 }, guest));
+  try {
+    const all = Promise.all(people.map((who) => turn(who, { text: "slow hello" })));
+    let most = 0;
+    let done = false;
+    void all.finally(() => (done = true));
+    while (!done) {
+      most = Math.max(most, Number(sql("select count(*) from turn_claims where claimed_at > now() - interval '300 seconds' and work <> 'none'")));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    }
+    assert.deepEqual([...new Set((await all).map((item) => item.last.type))], ["saved"]);
+    assert.equal(most, 5);
+  } finally {
+    await Promise.all(people.map((who) => who.call("me", { method: "DELETE" })));
+  }
 });
 test("bad input is refused", async () => {
   const bad = (json) => a.call("media/init", { method: "POST", json }).then((response) => response.status);
@@ -416,8 +615,9 @@ test("one person can never reach another's things", async () => {
 test("limits hold when requests arrive together", async () => {
   sql(`insert into daily_usage (user_id, day, turns) values ('${b.id}', (now() at time zone 'utc')::date, 38) on conflict (user_id, day) do update set turns = 38, micro_usd = 0`);
   const results = await Promise.all(Array.from({ length: 6 }, () => turn(b, { text: "hello" })));
-  assert.equal(results.filter((result) => result.status === 200).length, 2);
-  assert.equal(results.filter((result) => result.status === 429).length, 4);
+  // One at a time, so some hear it right away and some after they waited.
+  assert.equal(results.filter((result) => result.last?.type === "saved").length, 2);
+  assert.equal(results.filter((result) => result.status === 429 || result.last?.code === "limit").length, 4);
   sql(`update daily_usage set turns = 0, micro_usd = 1990000 where user_id='${b.id}'`);
   assert.equal((await turn(b, { text: "hello" })).status, 429, "money limit");
   // Everyone together: $100 a day. Someone else has used nearly all of it, so even a new person has to wait.
@@ -427,7 +627,7 @@ test("limits hold when requests arrive together", async () => {
   try {
     all(99_950_000);
     assert.equal((await turn(c, { text: "hello" })).status, 429, "the whole app's limit");
-    all(99_000_000);
+    all(98_000_000);
     assert.equal((await turn(c, { text: "hello" })).status, 200, "just under it");
   } finally {
     await c.call("me", { method: "DELETE" });

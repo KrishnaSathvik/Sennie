@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { isActivityKind } from "../src/lib/activities.ts";
 import { analyze, type Segment } from "./analyze.ts";
-import { Unmeasurable } from "./audio.ts";
+import { lengthOf, Unmeasurable } from "./audio.ts";
 import { holdAgainst, type Note } from "./notes.ts";
 import { withRecording } from "./store.ts";
 
@@ -59,13 +59,16 @@ async function read(request: IncomingMessage): Promise<unknown> {
 async function answer(request: IncomingMessage, secret: Buffer): Promise<[number, object]> {
   const route = `${request.method} ${request.url}`;
   if (route === "GET /health") return [200, { ok: true }];
-  if (route !== "POST /measure" && route !== "POST /notes") return [404, { error: "not-found" }];
+  if (route !== "POST /measure" && route !== "POST /notes" && route !== "POST /length") return [404, { error: "not-found" }];
   if (!timingSafeEqual(hash(request.headers.authorization ?? ""), secret)) return [401, { error: "signed-out" }];
   const sent = await read(request);
   const listening = route === "POST /notes" ? checkNotes(sent) : null;
   const body = route === "POST /measure" ? check(sent) : null;
-  if (!body && !listening) return [400, { error: "bad-request" }];
+  const path = route === "POST /length" ? (sent as { path?: unknown } | null)?.path : null;
+  const timed = isPlainPath(path) ? path : null;
+  if (!body && !listening && !timed) return [400, { error: "bad-request" }];
   try {
+    if (timed) return [200, { seconds: await withRecording(timed, lengthOf) }];
     if (listening) {
       const { path, sung, reference } = listening;
       const segment: Segment = { kind: sung ? "singing" : "instrument_practice", startMs: null, endMs: null };

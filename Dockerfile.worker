@@ -8,6 +8,6 @@ RUN npm ci --omit=dev
 COPY worker ./worker
 COPY src/lib/activities.ts src/lib/metrics.ts src/lib/types.ts ./src/lib/
 USER node
-ENV NODE_ENV=production WORKER_HOST=0.0.0.0 WORKER_PORT=4020
+ENV NODE_ENV=production ORT_DISABLE_TELEMETRY=1 WORKER_HOST=0.0.0.0 WORKER_PORT=4020
 EXPOSE 4020
 CMD ["node", "worker/main.ts"]

@@ -34,7 +34,6 @@ export function Camera({ photo, original, onDone, onClose }: { photo: boolean; o
         stream.current = opened;
         view.current!.srcObject = opened;
         consent("camera", true);
-        setState("ready");
       })
       .catch((error) => {
         console.error("camera", error);
@@ -68,8 +67,15 @@ export function Camera({ photo, original, onDone, onClose }: { photo: boolean; o
     else setNote("That did not work. Try once more.");
   }
 
+  /** Only now is there something to take. Right after opening, a camera has no picture yet. */
+  function seeing() {
+    if (stream.current && view.current?.srcObject === stream.current && view.current.videoWidth > 0) setState((now) => (now === "opening" ? "ready" : now));
+  }
+
   async function start() {
-    const running = await film(stream.current!, original, () => void stop());
+    const filmed = stream.current!;
+    const running = await film(filmed, original, () => void stop());
+    if (stream.current !== filmed) return running.cancel(); // Closed or turned around meanwhile.
     recording.current = running;
     setNote(running.note);
     setSeconds(0);
@@ -97,11 +103,11 @@ export function Camera({ photo, original, onDone, onClose }: { photo: boolean; o
         onClose();
       }}
     >
-      <video ref={view} autoPlay muted playsInline data-mirror={facing === "user"} aria-label="What the camera sees" />
+      <video ref={view} autoPlay muted playsInline onLoadedData={seeing} onPlaying={seeing} onResize={seeing} data-mirror={facing === "user"} aria-label="What the camera sees" />
       <div className="said">
         {state === "recording" ? <p className="time" role="timer">{clock(seconds)}</p> : null}
         {state === "opening" ? <p role="status">Opening the camera</p> : null}
-        {state === "ready" ? <p>{photo ? "" : "Up to 5 minutes. "}If someone else is in it, ask them first.</p> : null}
+        {state === "ready" ? <p>{photo ? "" : "Up to a minute. "}If someone else is in it, ask them first.</p> : null}
         {state === "off" ? <p role="alert">{photo ? "The camera is off. Allow it" : "The camera or microphone is off. Allow both"} in your browser’s settings, then open this again.</p> : null}
         {note ? <p className="small">{note}</p> : null}
       </div>

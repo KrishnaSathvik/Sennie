@@ -1,12 +1,14 @@
 import "server-only";
-import { reflect, type Spent } from "@/lib/server/astra";
+import { reflect } from "@/lib/server/astra";
 import { db, must } from "@/lib/server/db";
-import { limits } from "@/lib/server/limits";
+import { claim, settle, writeDown } from "@/lib/server/money";
 import { insightsOn } from "@/lib/server/patterns";
 import { fingerprint, reflectionInput } from "@/lib/patterns";
 import type { PatternsView } from "@/lib/types";
 
 const ENOUGH_TALKS = 5;
+/** A first guess. The real most is held back just before asking. */
+const HOLD = 80_000;
 const REST = 6 * 60 * 60 * 1000;
 
 /**
@@ -26,17 +28,16 @@ export async function refreshReflection(userId: string, network: string, view: P
 
   // Counted against the same daily money limits as a turn, but not as a turn.
   const id = crypto.randomUUID();
-  const claim = must(await db().rpc("claim_turn", { p_turn: id, p_user: userId, p_network: network, p_reserve: 30_000, p_limits: limits() }));
-  if (claim !== "go") return;
-  let spent: Spent | null = null;
+  const started = await claim({ id, userId, network, work: "look-back", hold: HOLD });
+  if (started.answer !== "go") return;
+  const { purse } = started;
   try {
     const { turnIds, ...facts } = reflectionInput(view);
-    const reflection = await reflect(facts, (item) => (spent = item));
+    const reflection = await reflect(facts, { purse, until: AbortSignal.timeout(50_000) });
     const row = { user_id: userId, period: view.period, starts: view.starts, fingerprint: fingerprint(view), reflection, turn_ids: turnIds, created_at: new Date().toISOString() };
     must(await db().from("insight_snapshots").upsert(row).select("starts"));
   } finally {
-    const cost = (spent as Spent | null)?.microUsd ?? 0;
-    const { error: ending } = await db().rpc("end_turn", { p_turn: id, p_saved: false, p_spent: cost });
-    if (ending) console.error("end reflection", ending.message);
+    await settle(id, purse, false);
+    await writeDown(userId, null, purse);
   }
 }

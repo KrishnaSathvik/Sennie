@@ -2,17 +2,18 @@ import "server-only";
 import { z } from "zod";
 import { ACTIVITY_KINDS } from "@/lib/activities";
 import { blockSchema } from "@/lib/blocks";
+import { astraMost, costOf, FILE_MOST, fileCost, MAKE_MOST, PICTURE_MOST, spokenSeconds } from "@/lib/budget";
 import { DANGERS } from "@/lib/help";
 import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
+import { within, type Means } from "@/lib/server/money";
 import { followUpPrompt, listenPrompt, REFLECT } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
 import type { MediaKind } from "@/lib/types";
 
 const MODEL = "gpt-6.3-astra";
-// Far more than a spoken reply needs. It only stops an answer that runs away.
-const MOST_TOKENS = 8000;
-// A two-handed piece is several hundred notes, and it has to think first.
-const MOST_MAKING = 16_000;
+/** One answer at most. The whole request has a deadline of its own, see src/lib/server/money.ts. */
+const PATIENCE = 150_000;
+const REFLECT_MOST = 1500;
 type Effort = "low" | "medium";
 
 const seconds = z.number().nullable();
@@ -87,8 +88,6 @@ export type Background = {
   afterDanger: boolean;
 };
 
-export type Spent = { service: string; input: number; output: number; microUsd: number };
-
 const block = (title: string, lines: string[]) => lines.length > 0 && `${title}:\n- ${lines.join("\n- ")}`;
 
 const earlierTalk = (turns: Background["earlier"]) =>
@@ -106,7 +105,7 @@ export async function listen(
   background: Background,
   attempt: string | null,
   onText: (json: string) => void,
-  onSpent: (spent: Spent) => void,
+  means: Means,
 ): Promise<Answer> {
   const known = [
     `It is ${background.when} for them.`,
@@ -129,15 +128,15 @@ export async function listen(
     for (const item of attachments) {
       const inline = () => `data:${item.type};base64,${item.bytes.toString("base64")}`;
       if (item.kind === "audio") content.push({ type: "input_audio", audio_url: inline() });
-      else if (item.kind === "image") content.push({ type: "input_image", image_url: inline() });
+      else if (item.kind === "image") content.push(photo(inline()));
       else {
-        const id = await upload(item);
+        const id = await upload(item, means.until);
         uploaded.push(id);
         content.push({ type: "input_video_reference", execution: "server", file_id: id });
       }
     }
     // Hosted video cannot share a request with our own tools, so what Lilt wants to do first is a set of fields, not tools.
-    return await ask("turn", listenPrompt(), content, answerSchema, onText, onSpent, { video: uploaded.length > 0, effort: "low" });
+    return await ask("turn", listenPrompt(), content, answerSchema, onText, means, { media: attachments, effort: "low", most: astraMost("listen", spokenSeconds(attachments)) });
   } finally {
     await Promise.all(uploaded.map((id) => openai(`files/${id}`, null, { method: "DELETE" }).catch((error) => console.error("file", String(error)))));
   }
@@ -149,8 +148,10 @@ export function replyWith(
   results: object,
   background: Background,
   onText: (json: string) => void,
-  onSpent: (spent: Spent) => void,
+  means: Means,
 ): Promise<z.infer<typeof followUpSchema>> {
+  // Astra itself says when something needs thought. Several results at once do too.
+  const long = answer.think || Object.keys(results).length > 1;
   const { observations, intent, transcript, activities, look_up, recall, adjust, make, danger, sensitive } = answer;
   const asked = { open_link: answer.open_link, compare: answer.compare, measure: answer.measure };
   const text = [
@@ -163,85 +164,91 @@ export function replyWith(
     `Your notes: ${JSON.stringify({ observations, intent, danger, sensitive, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
     `Results: ${JSON.stringify(results)}`,
   ];
-  return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, onSpent, {
-    // Astra itself says when something needs thought. Several results at once do too.
-    effort: answer.think || Object.keys(results).length > 1 ? "medium" : "low",
+  return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, means, {
+    effort: long ? "medium" : "low",
+    most: astraMost(long ? "long reply" : "reply"),
     // In danger nobody should wait long: after this, plain words written beforehand are spoken.
     patience: danger ? 20_000 : undefined,
   });
 }
 
 /** Writes the things for the screen. `known` is everything it may use, already in words. */
-export function make(known: (string | false | null | undefined)[], photos: Attachment[], onSpent: (spent: Spent) => void): Promise<Making> {
-  const content = [
-    { type: "input_text", text: known.filter(Boolean).join("\n\n") },
-    ...photos.map((item) => ({ type: "input_image", image_url: `data:${item.type};base64,${item.bytes.toString("base64")}` })),
-  ];
-  return ask("make", makePrompt(), content, makeSchema, () => {}, onSpent, { effort: "medium", most: MOST_MAKING });
+export function make(known: (string | false | null | undefined)[], photos: Attachment[], means: Means): Promise<Making> {
+  const content = [{ type: "input_text", text: known.filter(Boolean).join("\n\n") }, ...photos.map((item) => photo(`data:${item.type};base64,${item.bytes.toString("base64")}`))];
+  // A two-handed piece is several hundred notes, and it has to think first.
+  return ask("make", makePrompt(), content, makeSchema, () => {}, means, { media: photos, effort: "medium", most: MAKE_MOST });
 }
 
 /** One picture from words, as PNG. */
-export async function draw(describe: string, onSpent: (spent: Spent) => void): Promise<Buffer> {
+export function draw(describe: string, { purse, until }: Means): Promise<Buffer> {
   const model = "gpt-image-2.6-flare";
-  const response = await openai("images/generations", { model, prompt: describe, size: "1024x1024", quality: "medium", n: 1 }, { signal: AbortSignal.timeout(120_000) });
-  const { data, usage } = (await response.json()) as { data?: { b64_json?: string }[]; usage?: { input_tokens: number; output_tokens: number } };
-  // $5 and $30 per million tokens.
-  if (usage) onSpent({ service: model, input: usage.input_tokens, output: usage.output_tokens, microUsd: usage.input_tokens * 5 + usage.output_tokens * 30 });
-  if (!data?.[0]?.b64_json) throw new Error("no picture came back");
-  return Buffer.from(data[0].b64_json, "base64");
+  return purse.pay(model, PICTURE_MOST, async (report) => {
+    const response = await openai("images/generations", { model, prompt: describe, size: "1024x1024", quality: "medium", n: 1 }, { signal: within(until, 120_000) });
+    const { data, usage } = (await response.json()) as { data?: { b64_json?: string }[]; usage?: { input_tokens: number; output_tokens: number } };
+    // $5 and $30 per million tokens.
+    if (usage) report({ service: model, input: usage.input_tokens, output: usage.output_tokens, microUsd: usage.input_tokens * 5 + usage.output_tokens * 30 });
+    if (!data?.[0]?.b64_json) throw new Error("no picture came back");
+    return Buffer.from(data[0].b64_json, "base64");
+  });
 }
 
 /** One file, made by code that runs at OpenAI and never here. */
-export async function makeFile(name: string, task: string, onSpent: (spent: Spent) => void): Promise<Buffer> {
-  const response = await openai(
-    "responses",
-    {
-      model: MODEL,
-      store: false,
-      reasoning: { effort: "low" },
-      max_output_tokens: MOST_TOKENS,
-      instructions: FILE_PROMPT,
-      tools: [{ type: "code_interpreter", container: { type: "auto", memory_limit: "1g" } }],
-      tool_choice: "required",
-      input: [{ role: "user", content: [{ type: "input_text", text: `Name: ${name}\n\nTask: ${task}` }] }],
-    },
-    { signal: AbortSignal.timeout(180_000) },
-  );
+export async function makeFile(name: string, task: string, { purse, until }: Means): Promise<Buffer> {
   type Cited = { type: string; container_id?: string; file_id?: string; filename?: string };
-  const answer = (await response.json()) as { output?: { type: string; content?: { annotations?: Cited[] }[] }[]; usage?: { input_tokens: number; output_tokens: number } };
-  const { input_tokens: input = 0, output_tokens: output = 0 } = answer.usage ?? {};
-  onSpent({ service: `${MODEL} with a container`, input, output, microUsd: input * 8 + output * 40 + CONTAINER });
+  type Filed = { output?: { type: string; content?: { annotations?: Cited[] }[] }[]; usage?: { input_tokens: number; output_tokens: number } };
+  const text = `Name: ${name}\n\nTask: ${task}`;
+  const service = `${MODEL} with a container`;
+  const answer = await purse.pay(service, fileCost(Buffer.byteLength(FILE_PROMPT + text)), async (report) => {
+    const response = await openai(
+      "responses",
+      {
+        model: MODEL,
+        store: false,
+        reasoning: { effort: "low" },
+        max_output_tokens: FILE_MOST.tokens,
+        instructions: FILE_PROMPT,
+        tools: [{ type: "code_interpreter", container: { type: "auto", memory_limit: "1g" } }],
+        tool_choice: "required",
+        input: [{ role: "user", content: [{ type: "input_text", text }] }],
+      },
+      { signal: within(until, PATIENCE) },
+    );
+    const filed = (await response.json()) as Filed;
+    if (filed.usage) report({ service, input: filed.usage.input_tokens, output: filed.usage.output_tokens, microUsd: filed.usage.input_tokens * 8 + filed.usage.output_tokens * 40 + FILE_MOST.container });
+    return filed;
+  });
   const cited = (answer.output ?? []).flatMap((item) => item.content ?? []).flatMap((part) => part.annotations ?? []).filter((item) => item.type === "container_file_citation");
   const ending = name.split(".")[1];
   const found = cited.find((item) => item.filename === name) ?? cited.find((item) => item.filename?.toLowerCase().endsWith(`.${ending}`));
   if (!found) throw new Error("no file came back");
-  const file = await openai(`containers/${found.container_id}/files/${found.file_id}/content`, null, { method: "GET", signal: AbortSignal.timeout(60_000) });
+  const file = await openai(`containers/${found.container_id}/files/${found.file_id}/content`, null, { method: "GET", signal: within(until, 60_000) });
   return Buffer.from(await file.arrayBuffer());
 }
-// A careful guess for one short session, in millionths of a dollar.
-const CONTAINER = 30_000;
 
 /** A few sentences about a week or month, from counted facts only. */
-export async function reflect(facts: object, onSpent: (spent: Spent) => void): Promise<string> {
+export async function reflect(facts: object, means: Means): Promise<string> {
   const answer = await ask(
     "reflection",
     REFLECT,
     [{ type: "input_text", text: JSON.stringify(facts) }],
     z.object({ text: z.string() }),
     () => {},
-    onSpent,
-    { effort: "low" },
+    means,
+    { effort: "low", most: REFLECT_MOST },
   );
   return answer.text;
 }
 
-async function upload(item: Attachment): Promise<string> {
+// Detail is named so that a photo has a known most. Left out, one large photo may be ten times as much.
+const photo = (image_url: string) => ({ type: "input_image", image_url, detail: "high" });
+
+async function upload(item: Attachment, until: AbortSignal): Promise<string> {
   const form = new FormData();
   form.set("purpose", "user_data");
   form.set("expires_after[anchor]", "created_at");
   form.set("expires_after[seconds]", "3600"); // Deleted right after use. This is for when that fails.
   form.set("file", new Blob([new Uint8Array(item.bytes)], { type: item.type }), item.type === "video/webm" ? "video.webm" : item.type === "video/quicktime" ? "video.mov" : "video.mp4");
-  const response = await openai("files", form, { signal: AbortSignal.timeout(60_000) });
+  const response = await openai("files", form, { signal: within(until, 60_000) });
   return ((await response.json()) as { id: string }).id;
 }
 
@@ -251,42 +258,49 @@ async function ask<T extends z.ZodType>(
   content: object[],
   shape: T,
   onText: (json: string) => void,
-  onSpent: (spent: Spent) => void,
-  { video = false, effort, most = MOST_TOKENS, patience = 180_000 }: { video?: boolean; effort: Effort; most?: number; patience?: number },
+  { purse, until }: Means,
+  { media = [], effort, most: wanted, patience = PATIENCE }: { media?: Attachment[]; effort: Effort; /** Several: the most that today's money allows. */ most: number | number[]; patience?: number },
 ): Promise<z.infer<T>> {
   const { $schema: _, ...schema } = z.toJSONSchema(shape);
-  const response = await openai(
-    "responses",
-    {
-      model: MODEL,
-      store: false,
-      stream: true,
-      reasoning: { effort },
-      max_output_tokens: most,
-      instructions,
-      input: [{ role: "user", content }],
-      ...(video ? { tools: [{ type: "video_read", execution: "server" }] } : {}),
-      text: { format: { type: "json_schema", name, strict: true, schema } },
-    },
-    { signal: AbortSignal.timeout(patience) },
-  );
-  let json = "";
-  let finished = false;
-  for await (const event of serverEvents(response.body!)) {
-    if (event.type === "response.output_text.delta") onText((json += event.delta));
-    if (event.response?.usage) {
-      // Also when it stopped early: those words were paid for too.
-      const { input_tokens: input, output_tokens: output } = event.response.usage;
-      // $8 and $40 per million tokens, so 8 and 40 millionths of a dollar each.
-      onSpent({ service: MODEL, input, output, microUsd: input * 8 + output * 40 });
+  const video = media.some((item) => item.kind === "video");
+  const free = content.reduce((sum: number, item) => sum + Buffer.byteLength((item as { text?: string }).text ?? ""), 0);
+  const price = (most: number) => costOf({ fixed: instructions.length + JSON.stringify(schema).length, free, media, most });
+  let [most, ...less] = [wanted].flat();
+  while (less.length > 0 && !(await purse.room(price(most)))) [most, ...less] = less;
+  return purse.pay(MODEL, price(most), async (report) => {
+    const response = await openai(
+      "responses",
+      {
+        model: MODEL,
+        store: false,
+        stream: true,
+        reasoning: { effort },
+        max_output_tokens: most,
+        instructions,
+        input: [{ role: "user", content }],
+        ...(video ? { tools: [{ type: "video_read", execution: "server" }] } : {}),
+        text: { format: { type: "json_schema", name, strict: true, schema } },
+      },
+      { signal: within(until, patience) },
+    );
+    let json = "";
+    let finished = false;
+    for await (const event of serverEvents(response.body!)) {
+      if (event.type === "response.output_text.delta") onText((json += event.delta));
+      if (event.response?.usage) {
+        // Also when it stopped early: those words were paid for too.
+        const { input_tokens: input, output_tokens: output } = event.response.usage;
+        // $8 and $40 per million tokens, so 8 and 40 millionths of a dollar each.
+        report({ service: MODEL, input, output, microUsd: input * 8 + output * 40 });
+      }
+      if (event.type === "response.completed") finished = true;
+      else if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
+        throw new Error(`Astra stopped early: ${event.type}`);
+      }
     }
-    if (event.type === "response.completed") finished = true;
-    else if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
-      throw new Error(`Astra stopped early: ${event.type}`);
-    }
-  }
-  if (!finished || !json) throw new Error("Astra returned no answer");
-  return shape.parse(JSON.parse(json));
+    if (!finished || !json) throw new Error("Astra returned no answer");
+    return shape.parse(JSON.parse(json));
+  });
 }
 
 type ServerEvent = { type: string; delta?: string; response?: { usage?: { input_tokens: number; output_tokens: number } | null } };

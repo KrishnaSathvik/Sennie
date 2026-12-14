@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db, must, withUser } from "@/lib/server/db";
-import { MEDIA_LIMITS } from "@/lib/server/limits";
+import { GRACE_SECONDS, MEDIA_LIMITS } from "@/lib/server/limits";
 
 const bodySchema = z
   .object({
@@ -13,7 +13,7 @@ const bodySchema = z
   })
   .refine(({ kind, type, bytes, seconds }) => {
     const limit = MEDIA_LIMITS[kind];
-    return limit.types.includes(type) && bytes <= limit.bytes && seconds <= limit.seconds + 5;
+    return limit.types.includes(type) && bytes <= limit.bytes && seconds <= limit.seconds + GRACE_SECONDS;
   });
 
 const ENDINGS: Record<string, string> = {

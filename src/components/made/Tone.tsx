@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Creation, Tone } from "@/lib/blocks";
 import { strike } from "@/lib/client/band";
 import { useKept } from "@/lib/client/use-made";
+import { takeFloor } from "@/lib/client/one-sound";
 import { release, soundWanted, wakeAudio } from "@/lib/client/voice";
 import { centsFrom, pitchOf } from "@/lib/pitch-now";
 import { noteName } from "@/lib/score";
@@ -19,8 +20,15 @@ export function ToneView({ item, block }: { item: Creation; block: Tone }) {
   const [off, setOff] = useState<number | null>(null);
   const stop = useRef<() => void>(() => {});
   const aim = useRef(note);
+  const here = useRef(true);
 
-  useEffect(() => () => stop.current(), []);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      stop.current();
+    };
+  }, []);
 
   function choose(midi: number) {
     setNote(midi);
@@ -34,6 +42,7 @@ export function ToneView({ item, block }: { item: Creation; block: Tone }) {
     try {
       const audio = await wakeAudio();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: soundWanted(true) });
+      if (!here.current) return release(stream);
       const source = audio.createMediaStreamSource(stream);
       const analyser = audio.createAnalyser();
       analyser.fftSize = 4096;
@@ -69,6 +78,8 @@ export function ToneView({ item, block }: { item: Creation; block: Tone }) {
         setOff(null);
         stop.current = () => {};
       };
+      // Anything that starts to sound or record ends this.
+      if (!takeFloor(() => stop.current())) return stop.current();
       setListening(true);
     } catch (error) {
       console.error("mic", error);

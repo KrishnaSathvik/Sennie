@@ -22,13 +22,14 @@ import { clock, dayLabel } from "@/lib/client/when";
 import { heardPart, notThere } from "@/lib/reply-stream";
 import type { Me, Turn, TurnRequest, VoiceId } from "@/lib/types";
 
-const STATES: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow"];
+const STATES: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow", "refused"];
 
 const PROBLEMS: Partial<Record<TalkState, [string, string]>> = {
   denied: ["The microphone is off", "Allow it in your browser’s settings, then tap the mic. You can also type."],
   offline: ["No connection", "What you sent is kept. It goes again when you’re back."],
   slow: ["That took too long", "What you sent is kept. Tap to try again."],
   failed: ["That did not go through", "What you sent is kept. Tap to try again."],
+  refused: ["I can’t take that one", "It is too long or the file is damaged. Sound can be 5 minutes, video one minute."],
   limit: ["That’s enough for today", "You can talk again tomorrow."],
 };
 
@@ -369,7 +370,7 @@ export function TalkApp() {
             <button type="button" onClick={() => reset()}>
               Discard
             </button>
-          ) : state === "limit" ? (
+          ) : state === "limit" || state === "refused" ? (
             <button type="button" onClick={() => reset()}>
               Close
             </button>

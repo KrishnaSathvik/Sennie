@@ -44,14 +44,17 @@ const MOST = 6;
 
 /** What is on their screen in this talk, then a few things from earlier talks. Only the newest version of each. */
 export async function onScreen(userId: string, conversationId: string, memoryOn: boolean): Promise<Creation[]> {
-  const ask = () => db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).order("created_at", { ascending: false });
+  const ask = () => db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id, activities(excluded))`).eq("user_id", userId).order("created_at", { ascending: false });
   const [here, before] = await Promise.all([
     ask().eq("turns.conversation_id", conversationId).limit(20),
-    memoryOn ? ask().neq("turns.conversation_id", conversationId).eq("turns.sensitive", false).limit(12) : { data: [], error: null },
+    memoryOn ? ask().neq("turns.conversation_id", conversationId).eq("turns.sensitive", false).eq("turns.let_be", false).limit(12) : { data: [], error: null },
   ]);
   const newest = new Map<string, Creation>();
   const tries = new Map<string, Creation["tries"]>();
-  for (const row of [...must(here), ...must(before)] as unknown as CreationRow[]) {
+  type Row = CreationRow & { turns: { activities: { excluded: boolean }[] } };
+  // From an earlier talk only when they left nothing of that talk out.
+  const earlier = (must(before) as unknown as Row[]).filter((row) => !row.turns.activities.some((item) => item.excluded));
+  for (const row of [...(must(here) as unknown as Row[]), ...earlier]) {
     const item = toCreation(row);
     tries.set(item.root, [...item.tries, ...(tries.get(item.root) ?? [])]);
     const known = newest.get(item.root);

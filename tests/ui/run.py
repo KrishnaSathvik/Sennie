@@ -1,8 +1,8 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
 Needs the app for tests on 3002 (npm run dev:test), local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
-  python3 tests/ui/run.py PICTURE_FOLDER [flow|care|beside|made|tried|screens|drawn|clean]
-"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all eight.
+  python3 tests/ui/run.py PICTURE_FOLDER [flow|care|beside|sounds|made|tried|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all nine.
 "care" has its own guest: help numbers while Lilt talks and when it cannot, and sound that is missing or broken.
 "tried" goes on from "made". "beside" and "made" each have their own guest and need the worker on 4020.
 """
@@ -84,7 +84,7 @@ def flow(p):
     quiet(3); step("recording and words together")
 
     last = turns.last
-    last.get_by_role("button", name="What I").click()
+    last.get_by_role("button", name=re.compile("^What I (heard|noticed)")).click()
     last.get_by_role("button", name=re.compile("^Play from")).last.click()
     expect(last.get_by_role("button", name="Stop", exact=True)).to_be_visible(timeout=10_000)
     page.wait_for_timeout(700)
@@ -113,7 +113,7 @@ def flow(p):
     button("Send").click()
     expect(page.locator(".notes li").first).to_be_visible(timeout=30_000); page.screenshot(path=OUT / "flow-heard.png"); quiet(4)
     last = turns.last
-    last.get_by_role("button", name="Sources").click()
+    last.get_by_role("button", name="What I looked at").click()
     last.get_by_role("button", name=re.compile("^Save: ")).first.click()
     expect(last.get_by_role("button", name=re.compile("^Saved: "))).to_have_count(1); step("video and photo, looking something up, saving a source")
 
@@ -133,6 +133,7 @@ def flow(p):
     button("Send").click()
     expect(page.get_by_text("That did not go through")).to_be_visible(timeout=60_000)
     page.screenshot(path=OUT / "flow-failed.png")
+    page.wait_for_timeout(61_000)  # Permission to upload lasts a minute on local Supabase (two hours when hosted). Trying again has to ask for a new one.
     cut["on"] = False; sent.clear()
     button("Try again").click(); quiet(5)
     assert sent and min(sent) > 0, f"started again from nothing: {sent}"
@@ -153,6 +154,13 @@ def flow(p):
     expect(page.get_by_text("That did not go through")).to_be_visible(timeout=30_000)
     with page.expect_response(lambda r: "/api/media/" in r.url and r.request.method == "DELETE") as gone: button("Discard").click()
     assert gone.value.status == 200, gone.value.status; page.unroute("**/api/turns"); quiet(6); step("discarding a failed recording deletes it")
+
+    # The server measured it and will not take it. Trying again cannot help, so it is not offered, and the words come back.
+    page.route("**/api/media/complete", lambda r: r.fulfill(status=400, body='{"error":"too-long"}'))
+    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(photo); page.get_by_label("Say what it is").fill("my sketch"); button("Send").click()
+    expect(page.get_by_text("I can’t take that one")).to_be_visible(timeout=30_000); expect(button("Try again")).to_have_count(0)
+    expect(page.get_by_label("Type to Lilt")).to_have_value("my sketch"); page.screenshot(path=OUT / "flow-refused.png")
+    page.unroute("**/api/media/complete"); page.get_by_label("Type to Lilt").fill(""); button("Stop typing").click(); button("Close").click(); quiet(6); step("what the server will not take is not tried again")
 
     button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow one"); page.keyboard.press("Enter")
     expect(button("Cancel")).to_be_visible(); page.wait_for_timeout(1200); button("Cancel").click()
@@ -318,7 +326,7 @@ def beside(p):
     page.reload(); quiet(3); expect(tempo).to_contain_text("120 BPM last time"); step("a comparison shows both real numbers, and keeps them")
 
     write("what does https://example.com/guide say"); quiet(4)
-    expect(turns.last.get_by_role("button", name="Sources")).to_be_visible(); step("a page they linked")
+    expect(turns.last.get_by_role("button", name="What I looked at")).to_be_visible(); step("a page they linked")
 
     write("hello there"); expect(page.locator(".caption i.on").nth(3)).to_be_attached(timeout=30_000)
     button("Jump in").click(); expect(button("Stop and send")).to_be_visible(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(6)
@@ -408,13 +416,57 @@ def made(p):
     ended(); context.storage_state(path=str(OUT / "made.json")); browser.close()
 
 
+def sounds(p):
+    """One sound at a time, the microphone only while it is wanted, and the camera only once there is a picture."""
+    piano = make("piano.m4a", "-f", "lavfi", "-i", "sine=440:d=8,volume='if(lt(t,4),0.2,0.9)':eval=frame")
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone", "camera"])
+    # Remembers every microphone and camera that was opened, and can make them slow to open.
+    context.add_init_script("""if (self === top) { localStorage.setItem('lilt-save-offered', 'yes'); window.opened = []; window.slow = 0;
+      const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (asked) => { if (window.slow) await new Promise((done) => setTimeout(done, window.slow)); const stream = await real(asked); window.opened.push(stream); return stream; } }""")
+    page = context.new_page(); watch(page); turns = page.locator("article.turn")
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    live = lambda: page.evaluate("window.opened.flatMap((stream) => stream.getTracks()).filter((track) => track.readyState === 'live').length")
+    page.goto(APP + "/talk")
+    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(piano); button("Send").click(); expect(turns).to_have_count(1, timeout=60_000)
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("make music"); page.keyboard.press("Enter")
+    made = turns.last.locator(".made"); expect(made.get_by_role("heading", name="Two hands together")).to_be_visible(timeout=60_000)
+    clip = turns.first.locator(".print"); music = made.locator(".transport .play")
+
+    music.click(); expect(music).to_have_accessible_name("Stop"); clip.get_by_role("button").click()
+    expect(clip.get_by_role("button")).to_have_accessible_name("Stop"); expect(music).not_to_have_accessible_name("Stop", timeout=800)  # Long before it would end by itself.
+    music.click(); expect(music).to_have_accessible_name("Stop"); expect(clip.get_by_role("button")).not_to_have_accessible_name("Stop", timeout=800)
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow hello")
+    page.evaluate("() => { window.heard = []; const pause = HTMLMediaElement.prototype.pause; HTMLMediaElement.prototype.pause = function () { window.heard.push('paused'); return pause.call(this) } }")
+    clip.get_by_role("button").click(); expect(clip.get_by_role("button")).to_have_accessible_name("Stop"); page.get_by_label("Type to Lilt").press("Enter")
+    page.wait_for_timeout(400); assert page.evaluate("window.heard.length") > 0, "a recording goes on while a message is sent"
+    expect(turns).to_have_count(3, timeout=60_000); step("a recording, music and a message being sent never sound together")
+
+    made = turns.nth(1).locator(".made"); page.evaluate("window.slow = 1500")
+    made.get_by_role("button", name="Record my try").click(); expect(made.get_by_text("Getting the microphone")).to_be_visible(); made.get_by_role("button", name="Discard").click()
+    page.wait_for_timeout(2600); expect(made.locator(".trying")).to_have_count(0); assert live() == 0, "the microphone is open after Discard"
+    page.evaluate("window.slow = 0"); step("a try discarded while the microphone opens stays discarded")
+
+    for _ in range(5):
+        button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
+        expect(page.locator(".ready li")).to_have_count(1, timeout=3000); button("Discard").click()
+    button("Add", exact=True).click(); button("Take a photo").click(); page.evaluate("window.slow = 1500"); button("Use the front camera").click()
+    expect(button("Take the photo")).to_be_disabled(); button("Close", exact=True).click(); page.wait_for_timeout(2000); assert live() == 0, "the camera is open after Close"
+    step("a photo taken the moment the button allows it, five times, and the camera closes when they do")
+    page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
+      await fetch('/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + access_token } }) }""")
+    browser.close()
+
+
 def tried(p):
     """The same person plays the piece back: the microphone hears the piece itself. Then pictures of everything."""
     wav = OUT / "piece.wav"
     browser = p.chromium.launch(args=[*FAKE, f"--use-file-for-fake-audio-capture={wav}%noloop"])
     context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"], storage_state=str(OUT / "made.json")); page = context.new_page(); watch(page)
     page.goto(APP + "/patterns"); talk = APP + page.locator(".practice a").first.get_attribute("href")
-    page.goto(talk); turns = page.locator("article.turn"); expect(turns.nth(16)).to_be_visible(timeout=20_000); count = turns.count()
+    page.goto(talk); turns = page.locator("article.turn"); expect(turns.nth(16)).to_be_visible(timeout=20_000)
+    page.wait_for_load_state("networkidle"); page.wait_for_timeout(1000); count = turns.count()  # In development the list loads twice.
     piece = turns.first.locator(".made"); piece.get_by_role("button", name=re.compile("^Repeating")).click(); piece.get_by_role("button", name="Play it all").click()
     piece.get_by_role("button", name="Record my try").click(); expect(piece.get_by_text("Counting in 4")).to_be_visible()
     piece.screenshot(path=OUT / "made-trying.png")
@@ -506,7 +558,7 @@ def drawn(p):
                 measurements=[{"activityId": act, "items": [fact("lowest_note", "Lowest note", 60, "valid"), fact("tempo", "Tempo", 58.2, "estimated")]}] if ready else [],
                 comparable=[{"turnId": "11111111-1111-4111-8111-111111111111", "at": at(2), "title": "Clair de lune, slowly"}])
             route.fulfill(json=view)
-        comparison = {"basis": "Clair de lune", "first": {"turnId": rid, "mediaId": None, "at": at(2)}, "latest": {"turnId": rid, "mediaId": None, "at": at(12)}, "rows": [{"metric": "tempo", "label": "Tempo", "unit": "BPM", "first": 48, "latest": 58}, {"metric": "highest_note", "label": "Highest note", "unit": "note", "first": 72, "latest": 76}]}
+        comparison = {"basis": "Clair de lune", "first": {"turnId": "11111111-1111-4111-8111-111111111111", "mediaId": None, "at": at(2)}, "latest": {"turnId": rid, "mediaId": None, "at": at(12)}, "rows": [{"metric": "tempo", "label": "Tempo", "unit": "BPM", "first": 48, "latest": 58}, {"metric": "highest_note", "label": "Highest note", "unit": "note", "first": 72, "latest": 76}]}
         page.route("**/api/recordings/*", recording)
         page.route("**/api/compare", lambda route: route.fulfill(json=comparison))
         page.goto(f"{APP}/recordings/{rid}")
@@ -566,6 +618,7 @@ with sync_playwright() as p:
     if PART in ("all", "flow"): flow(p)
     if PART in ("all", "care"): care(p)
     if PART in ("all", "beside"): beside(p)
+    if PART in ("all", "sounds"): sounds(p)
     if PART in ("all", "made"): made(p)
     if PART in ("all", "made", "tried"): tried(p)
     if PART in ("all", "screens"): screens(p)
