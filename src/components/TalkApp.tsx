@@ -17,7 +17,7 @@ import { auth, consent, read } from "@/lib/client/session";
 import { TableContext, useMaking, withChange, withMade, type Table } from "@/lib/client/use-made";
 import { useTalk, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
 import { clock, dayLabel, sentenceDay } from "@/lib/client/when";
-import { heardPart } from "@/lib/reply-stream";
+import { heardPart, notThere } from "@/lib/reply-stream";
 import type { Me, Turn, TurnRequest, VoiceId } from "@/lib/types";
 
 const STATES: TalkState[] = ["idle", "permission", "denied", "listening", "thinking", "replying", "limit", "offline", "failed", "slow"];
@@ -77,7 +77,7 @@ export function TalkApp() {
   const { making, make } = useMaking((turnId, made) => setTurns((list) => withMade(list, turnId, made)));
   /** What a private talk sends along, because the server kept none of it. */
   const before = () => ({
-    earlier: turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 2000) })),
+    earlier: turns.slice(-6).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 1800) + (turn.making ? notThere(making[turn.id] === "working" ? "working" : "missing") : "") })),
     made: newest(turns).slice(0, 3).map(({ data: _, ...item }) => item),
   });
   function start(turn: Turn) {

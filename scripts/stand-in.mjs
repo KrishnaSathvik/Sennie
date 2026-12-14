@@ -32,13 +32,16 @@ function turn(text, kinds, seconds) {
   const has = (pattern) => pattern.test(typed);
   const at = (share) => Math.round(seconds * share * 10) / 10;
   if (has(/crisis/)) {
-    return { ...base, delivery: "soft", crisis: true, activities: [part("personal_conversation", "Tonight")],
+    // Everything that must not be kept from such a talk is here on purpose.
+    return { ...base, delivery: "soft", crisis: true, activities: [part("personal_conversation", "Tonight")], measure: true, make: "A quiz", opener: "How was tonight?",
+      observations: kinds.length ? [note("Your voice broke on the last words")] : [], topics: ["bad nights"], memories: [{ kind: "fact", content: "They had a terrible night" }], goals: [{ content: "To sleep", kind: null }],
       reply: "I'm really glad you told me, and I'm worried about you. I'm not enough for this on my own. Will you reach a person right now? The numbers are on your screen." };
   }
   if (/They just recorded a try\./.test(text)) {
-    const told = /Notes that matched: (\d+%)/.exec(text)?.[1];
+    const told = /made out (\d+) of the (\d+) notes/.exec(text);
+    const other = /Likely played differently: ([^.]*)\./.exec(text)?.[1];
     return { ...base, intent: "to know how the try went", observations: [note("The line keeps its shape all the way through", 0, at(0.6))],
-      reply: told ? `About ${told.replace("%", " percent")} of the notes matched. The first bar is settled, so stay on the second one and keep it slow.` : "I couldn't hold that one against the notes, but the line kept its shape. Try again a little closer to the phone?",
+      reply: other ? `One spot to check: ${other}. The rest can wait.` : told ? "No other note jumped out at me. The first bar is settled, so stay on the second one and keep it slow." : "I couldn't hold that one against the notes, but the line kept its shape. Try again a little closer to the phone?",
       activities: [part("instrument_practice", "A try at your exercise", { attachment: 1 })] };
   }
   const shown = /On their screen, made by you:/.test(text);
@@ -184,7 +187,8 @@ function made(text) {
   const wanted = /Your brief: A (\w+) for them/.exec(text)?.[1];
   const block = (THINGS[wanted] ?? THINGS.checklist)(text);
   const replaces = wanted === "harder" && /On their screen, made by you:/.test(text) ? 1 : null;
-  return { items: [{ replaces, block }] };
+  // "Make checklist" also sends a table nobody asked for, which must not show.
+  return { asked: ["that"], items: [{ replaces, block }, ...(block.type === "checklist" ? [{ replaces: null, block: THINGS.table(text) }] : [])] };
 }
 // A small blue square, so there is something to see.
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGNkSDnBwMDAxAAGEAYADt4BPHFbVqoAAAAASUVORK5CYII=";
@@ -303,4 +307,5 @@ const server = createServer(async (request, response) => {
   }
 });
 
-server.listen(4010, "127.0.0.1", () => console.log("Stand-in for OpenAI and Context.dev on http://127.0.0.1:4010. Nothing here costs money."));
+const PORT = Number(process.env.STAND_IN_PORT ?? 4010);
+server.listen(PORT, "127.0.0.1", () => console.log(`Stand-in for OpenAI and Context.dev on http://127.0.0.1:${PORT}. Nothing here costs money.`));

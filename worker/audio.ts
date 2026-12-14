@@ -78,3 +78,14 @@ export function dynamics(samples: Float32Array, rate = RATE): number | null {
   const heard = levels.filter((level) => level > Math.max(top - 40, -60));
   return heard.length < 20 ? null : quantile(heard, 0.95) - quantile(heard, 0.1);
 }
+
+/** The same for struck notes, from how loud each one starts. */
+export function strokes(samples: Float32Array, starts: number[], rate = RATE): number | null {
+  const step = Math.round(rate / 10);
+  const levels = starts.flatMap((start) => {
+    const at = Math.max(0, Math.round((start * rate) / 1000));
+    const loud = [0, step / 2, step].map((more) => at + Math.round(more)).filter((from) => from + step <= samples.length).map((from) => rms(samples, from, from + step));
+    return loud.length > 0 ? [20 * Math.log10(Math.max(...loud) + 1e-9)] : [];
+  });
+  return levels.length < 8 ? null : quantile(levels, 0.95) - quantile(levels, 0.1);
+}

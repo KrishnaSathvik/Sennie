@@ -4,6 +4,7 @@ import { localMoment, validZone } from "@/lib/dates";
 import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { limits, networkOf, reserve } from "@/lib/server/limits";
+import { roomToMake } from "@/lib/server/make";
 import { shownSchema } from "@/lib/server/creations";
 import { findPiece, runTurn, speaker, type MediaRow } from "@/lib/server/run-turn";
 import { findTurn, toTurn, TURN_FIELDS } from "@/lib/server/turns";
@@ -109,7 +110,11 @@ export const POST = withUser(async (request, user) => {
         practice,
         background: async () => {
           if (body.cut && !body.private) await markCut(user.id, body.conversation, body.cut);
-          return gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private, shown as Creation[]);
+          const [known, room] = await Promise.all([
+            gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private, shown as Creation[]),
+            roomToMake(user.id, networkOf(request)),
+          ]);
+          return { ...known, full: !room };
         },
       },
       send,

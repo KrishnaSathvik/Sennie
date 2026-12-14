@@ -8,6 +8,7 @@ import { TableContext, useKept } from "@/lib/client/use-made";
 import { usePlayer } from "@/lib/client/player";
 import { dateLabel } from "@/lib/client/when";
 import { record, type Recording } from "@/lib/client/voice";
+import { formatMetric } from "@/lib/metrics";
 import { barsIn, isRounded, noteName, sharpsIn, toAbc, toMidi, written } from "@/lib/score";
 
 const BARS_SHOWN = 4;
@@ -194,10 +195,7 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
             {tries.slice(-4).map((one, index) => (
               <li key={index}>
                 <span>{dateLabel(one.at)}</span>
-                <i aria-hidden="true">
-                  <i style={{ width: `${one.right}%` }} />
-                </i>
-                <span>About {Math.round(one.right)}% of the notes</span>
+                <span>{one.timingMs === null ? "Kept" : `Notes usually early or late by about ${formatMetric("timing_deviation", one.timingMs)}`}</span>
               </li>
             ))}
           </ul>

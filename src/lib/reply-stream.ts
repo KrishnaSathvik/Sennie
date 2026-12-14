@@ -38,6 +38,21 @@ export function heardPart(reply: string, words: number | null): string {
   return words === 0 ? "(they cut in before you said anything)" : `${all.slice(0, words).join(" ")}… (they stopped you here and did not hear the rest)`;
 }
 
+/** Whole sentences, up to `most` characters at a time. Given about 200 at once, the voice sometimes leaves out the last sentence. */
+export function passages(text: string, most: number): string[] {
+  const found: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?…]["'”’)]*\s+)(?=\S)/)) {
+    const last = found.at(-1);
+    if (last !== undefined && last.length + sentence.length <= most) found[found.length - 1] = last + sentence;
+    else found.push(sentence);
+  }
+  return found;
+}
+
+/** Added to what Lilt said when nothing is there yet, so it never talks as if it were. */
+export const notThere = (state: "working" | "missing") =>
+  state === "working" ? " (what you said you would put on their screen is still being made)" : " (what you said you would put on their screen was NOT made, so they do not have it. Be plain about that if it comes up)";
+
 /** The web address someone typed, or null. Only ever one they gave us, never one a model wrote. */
 export function addressIn(typed: string): string | null {
   const found = /\bhttps?:\/\/[^\s<>"]+/i.exec(typed)?.[0].replace(/[.,;:!?)\]}'’”]+$/, "");

@@ -8,10 +8,10 @@ import { insightsOn } from "@/lib/server/patterns";
 import { readPage, research, type Visit } from "@/lib/server/research";
 import { findTurn, removeFiles } from "@/lib/server/turns";
 import { speak } from "@/lib/server/voice";
-import { addressIn, firstSentence, readStringField, speakable } from "@/lib/reply-stream";
+import { addressIn, firstSentence, passages, readStringField, speakable } from "@/lib/reply-stream";
 import type { Creation, Music } from "@/lib/blocks";
-import { formatMetric } from "@/lib/metrics";
-import { expected, noteName } from "@/lib/score";
+import { formatMetric, METRICS } from "@/lib/metrics";
+import { expected, noteName, sharpsIn } from "@/lib/score";
 import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
 
 export type MediaRow = Media & { path: string };
@@ -74,18 +74,19 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
     }
     if (!voice.spoken()) throw new Error("Astra wrote no reply");
     answer = { ...answer, reply: speakable(answer.reply) }; // Kept as it was spoken.
-    const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers]);
+    // Two different counts of the same notes would only confuse.
+    const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers.filter((item) => !attempt?.match || item.label !== METRICS.note_count.label)]);
     const making = answer.crisis ? null : text(answer.make, 1500);
     const changing = answer.adjust && !answer.crisis ? background.made[Math.round(answer.adjust.item) - 1] : undefined;
     const state = changing && adjustedState(changing, answer.adjust!);
 
     const match = attempt?.match;
-    const measured = job.practice && match && (await insightsOn(job.userId)) ? { id: job.practice.id, ...match } : null;
+    const measured = !answer.crisis && job.practice && match && (await insightsOn(job.userId)) ? { id: job.practice.id, ...match } : null;
 
     const save = async (): Promise<Turn | null> => {
       const news = {
         ...(changing && state ? { adjusted: { id: changing.id, state } } : {}),
-        ...(measured ? { tried: { id: measured.id, result: { at: new Date().toISOString(), turnId: job.isPrivate ? null : job.id, right: measured.accuracy, timingMs: measured.deviationMs } } } : {}),
+        ...(measured ? { tried: { id: measured.id, result: { at: new Date().toISOString(), turnId: job.isPrivate ? null : job.id, right: share(measured), timingMs: measured.deviationMs } } } : {}),
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       if (!must(await db().rpc("save_turn", { p: payload(job, answer, more.visits) }))) return null;
@@ -95,7 +96,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       // The reply is safe by now. If one of these fails, only the extra is missing.
       if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
       if (measured) {
-        const { error } = await db().from("creation_tries").insert({ user_id: job.userId, creation_id: measured.id, turn_id: job.id, right_notes: measured.accuracy, timing_ms: measured.deviationMs });
+        const { error } = await db().from("creation_tries").insert({ user_id: job.userId, creation_id: measured.id, turn_id: job.id, right_notes: share(measured), timing_ms: measured.deviationMs });
         if (error) console.error("try", error.message);
       }
       return { ...(await findTurn(job.id, job.userId))!.turn, ...news };
@@ -136,7 +137,10 @@ export function speaker(voice: VoiceId, send: Send, onSpent: (spent: Spent) => v
       const reply = readStringField(json, "reply");
       if (!reply || spoken.length === reply.value.length) return;
       const words = reply.done ? reply.value.slice(spoken.length) : spoken ? null : firstSentence(reply.value);
-      if (words?.trim()) say(words, (readStringField(json, "delivery")?.value ?? "even") as Delivery);
+      if (!words?.trim()) return;
+      const delivery = (readStringField(json, "delivery")?.value ?? "even") as Delivery;
+      // Hard or urgent: one sentence at a time, so that none is left out. The crisis flag comes after the reply, too late to use here.
+      for (const part of passages(words, delivery === "soft" || delivery === "clear" ? 0 : 130)) say(part, delivery);
     },
     spoken: () => parts.length > 0,
     finished: () => Promise.all(parts),
@@ -257,7 +261,11 @@ async function setDifferently(job: Job, item: Creation, state: Creation["state"]
   must(await db().from("creations").insert({ user_id: job.userId, turn_id: job.id, root: item.root, version: item.version, block: item.block, state }).select("id"));
 }
 
-type Attempt = { told: string; match: { accuracy: number; deviationMs: number | null } | null; numbers: Written["numbers"] };
+type Held = { written: number; madeOut: number; different: { startMs: number; midi: number; heard: number }[]; deviationMs: number | null };
+type Attempt = { told: string; match: Held | null; numbers: Written["numbers"] };
+const MOST_DIFFERENT = 3;
+/** Kept with a try, but never shown: it says as much about the app as about them. */
+const share = ({ madeOut, written }: Held) => (madeOut / written) * 100;
 
 /** Holds a recorded try against the notes they were given, with what they had switched off left out. */
 async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promise<Attempt> {
@@ -269,11 +277,27 @@ async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promis
     if (!media) throw new Error("nothing to hear");
     const { match } = await notesHeard(media, 45_000, reference);
     if (!match) return { told: `${what} It could not be held against the notes: too few were clear.`, match: null, numbers: [] };
-    const before = piece.tries.at(-1);
-    const numbers: Written["numbers"] = [{ label: "Notes that matched", value: formatMetric("note_accuracy", match.accuracy), before: before ? formatMetric("note_accuracy", before.right) : null, rough: true }];
-    if (match.deviationMs !== null) numbers.push({ label: "Usual distance from the beat", value: formatMetric("timing_deviation", match.deviationMs), before: before?.timingMs != null ? formatMetric("timing_deviation", before.timingMs) : null, rough: true });
-    const told = numbers.map((item) => `${item.label}: ${item.value}${item.before ? `, ${item.before} last time` : ""}`).join(". ");
-    return { told: `${what} Measured against the notes as written, estimated: ${told}. These are on the screen.`, match, numbers };
+    const { beats, key } = piece.block;
+    const name = (midi: number) => noteName(midi, sharpsIn(key) < 0);
+    const byPlace = new Map<string, string>();
+    for (const item of match.different) {
+      const beat = (item.startMs * tempo) / 60_000 + 0.01;
+      const where = `Bar ${(piece.state.loop?.[0] ?? 0) + Math.floor(beat / beats) + 1}, beat ${Math.floor(beat % beats) + 1}`;
+      byPlace.set(where, [byPlace.get(where), `sounded like ${name(item.heard)}, written ${name(item.midi)}`].filter(Boolean).join("; "));
+    }
+    const places = [...byPlace].slice(0, MOST_DIFFERENT);
+    const numbers: Written["numbers"] = [
+      { label: "Notes the app could make out", value: `${match.madeOut} of ${match.written}`, before: null, rough: false },
+      ...places.map(([label, what]) => ({ label, value: what.replace(/^s/, "S"), before: null, rough: false })),
+    ];
+    const last = piece.tries.at(-1)?.timingMs;
+    if (match.deviationMs !== null) numbers.push({ label: "Notes usually early or late by", value: formatMetric("timing_deviation", match.deviationMs), before: last != null ? formatMetric("timing_deviation", last) : null, rough: true });
+    const told = [
+      `The app made out ${match.madeOut} of the ${match.written} notes as written. That is a limit of the app, not a score: it misses notes in perfect takes too, so never say that the others were missed or wrong, and never turn it into a grade.`,
+      places.length > 0 ? `Likely played differently: ${places.map(([where, what]) => `${where}, ${what}`).join(". ")}.` : "It heard no other note in place of a written one, which does not prove that every note was right.",
+      match.deviationMs !== null && `From note to note they were usually early or late by ${formatMetric("timing_deviation", match.deviationMs)}${last != null ? `, ${formatMetric("timing_deviation", last)} last time` : ""}, estimated.`,
+    ];
+    return { told: `${what} ${told.filter(Boolean).join(" ")} These are on the screen.`, match, numbers };
   } catch (error) {
     console.error("try", String(error));
     return { told: `${what} It could not be held against the notes this time.`, match: null, numbers: [] };

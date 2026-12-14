@@ -241,7 +241,7 @@ function Help() {
         <a href="https://findahelpline.com" target="_blank" rel="noreferrer">
           findahelpline.com
         </a>
-        . In danger now? Call your local emergency number.
+        . Hurt or threatened by someone? In the US, call <a href="tel:18007997233">1-800-799-7233</a>. In danger now? Call your local emergency number.
       </small>
     </div>
   );

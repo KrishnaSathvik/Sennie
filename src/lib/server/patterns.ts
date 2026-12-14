@@ -186,7 +186,7 @@ async function readPractice(userId: string, zone: string, { starts, ends }: Rang
       day: day(row.created_at),
       usedDay: row.used_at && day(row.used_at),
       finishedDay: row.finished_at && day(row.finished_at),
-      tries: item.tries.map((each) => ({ day: day(each.at), at: each.at, right: each.right })),
+      tries: item.tries.map((each) => ({ day: day(each.at), at: each.at })),
     };
   });
   return practiceIn(records, starts, ends, insights);
@@ -224,6 +224,9 @@ export async function readSection(userId: string, kind: ActivityKind, label: str
  * changing the status is what claims it, so two requests at once queue it only once.
  */
 export async function requeue(userId: string, media: { id: string; turnId: string }[]): Promise<boolean> {
+  // Someone in danger is never measured, also not later.
+  const heavy = new Set(must(await db().from("turns").select("id").eq("user_id", userId).eq("crisis", true).in("id", media.map((item) => item.turnId))).map((row) => row.id as string));
+  media = media.filter((item) => !heavy.has(item.turnId));
   if (media.length === 0 || !(await insightsOn(userId))) return false;
   const added = must(
     await db()

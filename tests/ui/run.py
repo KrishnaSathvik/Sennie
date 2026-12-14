@@ -19,7 +19,7 @@ problems = []
 
 
 def calls():
-    return json.load(urllib.request.urlopen("http://127.0.0.1:4010/calls"))
+    return json.load(urllib.request.urlopen(os.environ.get("STAND_IN", "http://127.0.0.1:4010") + "/calls"))
 
 
 def make(name, *args):
@@ -308,7 +308,7 @@ def made(p):
     ask("drums", "A simple beat"); button("Sheet and tab").click(); expect(last.locator(".paper svg .abcjs-tabNumber, .paper svg [class*=tab]").first).to_be_attached(); page.wait_for_timeout(500); last.screenshot(path=OUT / "made-tab.png"); button("Keys", exact=True).click(); step("drums and a guitar tab")
     for kind, title in (("table", "Two ways"), ("chart", "Your week"), ("timeline", "The road"), ("diagram", "How bread"), ("picture", "A fox"), ("file", "Your practice plan")): ask(kind, title)
     expect(last.locator(".btn")).to_be_visible(); step("a table, chart, timeline, diagram, picture and file")
-    write("make nothing"); expect(last.get_by_text("That did not work")).to_be_visible(timeout=40_000); step("a failure offers another go")
+    write("make nothing"); expect(last.get_by_text("Lilt could not make this")).to_be_visible(timeout=40_000); step("a failure offers another go")
     ended(); context.storage_state(path=str(OUT / "made.json")); browser.close()
 
 
@@ -325,8 +325,8 @@ def tried(p):
     expect(piece.locator(".trying b")).to_have_text("Recording", timeout=10_000); page.wait_for_timeout(15_000)
     piece.get_by_role("button", name="Done, send it").click(); count += 1; expect(turns).to_have_count(count, timeout=90_000)
     expect(piece.locator(".tries li")).to_have_count(1, timeout=20_000); heard = piece.locator(".tries li").inner_text()
-    right = int(re.search(r"(\d+)%", heard)[1]); assert right >= 70, heard
-    step(f"a try is held against the piece: {right}% of the notes")
+    assert "%" not in heard, heard; made_out = turns.last.locator("dt", has_text="make out").locator("xpath=following-sibling::dd").inner_text(); expect(turns.last.get_by_text("Sounded like")).to_have_count(0)
+    step(f"a perfect try is held against the piece: {made_out} made out, and nothing called wrong")
     page.goto(APP + "/patterns"); expect(page.get_by_role("heading", name="Made with Lilt")).to_be_visible(timeout=20_000); print("  ", page.locator(".practice").locator("xpath=..").inner_text().replace("\n", " | ")); step("it shows on Patterns")
 
     for theme, width in (("light", 320), ("dark", 390), ("light", 390), ("light", 820), ("dark", 1440), ("light", 1440)):

@@ -165,21 +165,17 @@ function Practice({ practice: { made, used, finished, items } }: { practice: Non
       <p className="lead">{line.charAt(0).toUpperCase() + line.slice(1)}.</p>
       <ul className="rows practice">
         {items.map((item, index) => {
-          const [first, last] = [item.tries[0], item.tries[item.tries.length - 1]];
           return (
             <li key={index}>
               <span className="first">
                 <Link href={`/talk?id=${item.conversationId}`}>{item.title}</Link>
                 <small>{[item.kind, item.status].filter(Boolean).join(", ")}</small>
               </span>
-              {last ? (
-                <>
-                  {item.tries.length > 1 ? <Spark values={item.tries.map((each) => each.right)} /> : null}
-                  <span>
-                    {item.tries.length > 1 && Math.round(first.right) !== Math.round(last.right) ? `${Math.round(first.right)} to ${Math.round(last.right)}%` : `${Math.round(last.right)}%`}
-                    <small>of the notes, {plural(item.tries.length, "try").replace("trys", "tries")}</small>
-                  </span>
-                </>
+              {item.tries > 0 ? (
+                <span>
+                  {plural(item.tries, "try").replace("trys", "tries")}
+                  <small>recorded</small>
+                </span>
               ) : null}
             </li>
           );

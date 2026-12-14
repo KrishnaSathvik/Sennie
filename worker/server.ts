@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server } from "node:http";
 import { isActivityKind } from "../src/lib/activities.ts";
 import { analyze, type Segment } from "./analyze.ts";
 import { Unmeasurable } from "./audio.ts";
-import { compareNotes, struckTogether, type Note } from "./notes.ts";
+import { holdAgainst, type Note } from "./notes.ts";
 import { withRecording } from "./store.ts";
 
 const MOST_BYTES = 256 * 1024;
@@ -72,8 +72,10 @@ async function answer(request: IncomingMessage, secret: Buffer): Promise<[number
       const { artifacts } = await withRecording(path, (file) => analyze(file, [segment], null, null));
       const notes = artifacts.notes ?? [];
       // A voice may sit an octave or two from the instrument it follows. That is still the same tune.
-      const held = [0, -12, 12, -24].map((shift) => compareNotes(struckTogether(notes), struckTogether(reference.map((note) => ({ ...note, midi: note.midi + shift }))), false));
-      const match = held.reduce((best, item) => (item && (!best || item.accuracy > best.accuracy) ? item : best));
+      const shifts = [0, -12, 12, -24].map((shift) => ({ shift, held: holdAgainst(notes, reference.map((note) => ({ ...note, midi: note.midi + shift }))) }));
+      const { shift, held } = shifts.reduce((best, item) => (item.held && (!best.held || item.held.madeOut > best.held.madeOut) ? item : best));
+      // Back to the pitches they were given to play.
+      const match = held && { ...held, different: held.different.map((item) => ({ ...item, midi: item.midi - shift, heard: item.heard - shift })) };
       return [200, { notes: notes.slice(0, MOST_NOTES), match }];
     }
     if (!body) return [400, { error: "bad-request" }];

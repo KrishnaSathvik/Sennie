@@ -289,12 +289,12 @@ test("holding a try against the notes it was meant to have", async () => {
   const good = { path, kind: "audio", sung: false, reference: reference(played) };
   const matched = async (body: unknown) => (await (await ask(body)).json()).match;
   try {
-    const { accuracy } = await matched(good);
-    assert.ok(accuracy >= 85, `the right notes: ${accuracy}`);
-    // An octave away is still the same tune, and half of it wrong is not.
-    assert.ok((await matched({ ...good, reference: reference(played.map((midi) => midi - 12)) })).accuracy >= 85);
-    const half = (await matched({ ...good, reference: reference(played.map((midi, index) => (index % 2 ? midi + 3 : midi))) }))?.accuracy ?? 0;
-    assert.ok(half <= accuracy - 25, `half the notes: ${half}`);
+    const right = await matched(good);
+    assert.ok(right.madeOut >= right.written * 0.85 && right.different.length === 0, JSON.stringify(right));
+    // An octave away is still the same tune.
+    assert.ok((await matched({ ...good, reference: reference(played.map((midi) => midi - 12)) })).madeOut >= right.written * 0.85);
+    const other = await matched({ ...good, reference: reference(played.map((midi, index) => (index === 5 ? midi + 1 : midi))) });
+    assert.deepEqual(other.different.map((item: { midi: number; heard: number }) => [item.midi, item.heard]), [[played[5] + 1, played[5]]]);
     assert.equal((await ask(good, "wrong")).status, 401);
     for (const bad of [{ ...good, path: "../x" }, { ...good, sung: "no" }, { ...good, reference: [{ midi: -1, startMs: 0, endMs: 1 }] }, { ...good, reference: [null] }, { ...good, reference: Array(1001).fill(good.reference[0]) }]) assert.equal((await ask(bad)).status, 400);
   } finally {

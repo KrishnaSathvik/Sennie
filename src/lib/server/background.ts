@@ -3,8 +3,8 @@ import { db, must } from "@/lib/server/db";
 import type { Background } from "@/lib/server/astra";
 import { nameOf, type ActivityKind } from "@/lib/activities";
 import type { Creation } from "@/lib/blocks";
-import { listed, onScreen } from "@/lib/server/creations";
-import { heardPart } from "@/lib/reply-stream";
+import { claimFor, listed, onScreen } from "@/lib/server/creations";
+import { heardPart, notThere } from "@/lib/reply-stream";
 
 /** Words to search with, safe to put in a query. */
 const wordsIn = (text: string, shortest: number) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= shortest).slice(0, 8);
@@ -37,6 +37,7 @@ export async function gatherBackground(
     db().from("turn_topics").select("name, turns!inner(user_id, created_at)").eq("turns.user_id", userId).limit(120),
     mine("activities", "kind, label, title, created_at, turns!inner(conversation_id, observations(description))")
       .eq("excluded", false)
+      .eq("turns.crisis", false)
       .neq("turns.conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(8),
@@ -75,16 +76,18 @@ async function recent(userId: string, conversationId: string): Promise<Backgroun
   const rows = must(
     await db()
       .from("turns")
-      .select("request_text, transcript, reply, heard_words, observations(description)")
+      .select("id, request_text, transcript, reply, heard_words, making, observations(description)")
       .eq("user_id", userId)
       .eq("conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(6),
   );
+  const promised = rows.filter((row) => row.making).map((row) => claimFor(row.id));
+  const working = new Set(promised.length > 0 ? must(await db().from("turn_claims").select("turn_id").in("turn_id", promised)).map((row) => row.turn_id as string) : []);
   // What it noticed goes along, so "how did I sound?" can be answered a message later.
   return rows.reverse().map((row) => {
     const noticed = row.observations.map((item) => item.description).join("; ");
-    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: heardPart(row.reply, row.heard_words) };
+    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: heardPart(row.reply, row.heard_words) + (row.making ? notThere(working.has(claimFor(row.id)) ? "working" : "missing") : "") };
   });
 }
 

@@ -141,6 +141,7 @@ export const stateSchema = z
   .strict();
 export type State = z.infer<typeof stateSchema>;
 
+/** `right` is the part of the notes the app made out. It is kept, but never shown, because perfect takes do not reach 100 either. */
 export type Try = { at: string; turnId: string | null; right: number; timingMs: number | null };
 
 export type Creation = {
@@ -370,8 +371,7 @@ export function describe({ block, state, version, finished, tries }: Pick<Creati
     parts.push(`written at ${block.tempo} beats a minute${state.tempo && state.tempo !== block.tempo ? `, they play it at ${state.tempo}` : ""}`);
     parts.push(`${count(barsIn(block), "bar")}, parts: ${block.tracks.map((track, index) => `${track.name}${muted.has(index) ? " (off)" : ""}`).join(", ")}`);
     if (state.loop) parts.push(`repeating bars ${state.loop[0] + 1} to ${state.loop[1] + 1}`);
-    const last = tries.at(-1);
-    if (last) parts.push(`${count(tries.length, "try").replace("trys", "tries")}, ${Math.round(last.right)}% of the notes matched in the last one`);
+    if (tries.length > 0) parts.push(`${count(tries.length, "try").replace("trys", "tries")} recorded`);
   } else if (block.type === "quiz") {
     const answers = state.answers ?? [];
     const given = block.questions.filter((_, index) => answers[index] != null);

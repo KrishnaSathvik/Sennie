@@ -37,7 +37,7 @@ Everything after `typecheck` needs the app and the stand-in running. They make g
 
 ### How good are the replies?
 
-`tests/quality/cases.mjs` has 107 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, danger flagged, nothing but words), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
+`tests/quality/cases.mjs` has 117 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger and the quieter signs of it, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, danger flagged, nothing but words), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
 
 Against the stand-in this only proves that the test works. For real scores, which **cost money**, start the gate with a limit and point the app and the judge at it:
 
@@ -47,15 +47,15 @@ GATE_USD=10 node scripts/gate.mjs
 JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
 ```
 
-The last word is optional: a number runs that many talks from across the list, an area (`safety`) or one name (`cut-stop`) runs only those. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
+What comes after the folder is optional: a number runs that many talks from across the list, and areas (`safety signs`) or names (`cut-stop`) run only those. `JUDGE=off` leaves the verdict to you and costs about half. What Lilt said is saved as sound too, so listen: the voice can differ from the text. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
 
 ### Trying the real services
 
-`tests/real` has sixteen talks with recordings whose mistakes are known. They give no score: a person reads them. They **cost about $2.50**, and [the last results](docs/REAL-TALKS.md) are kept.
+`tests/real` has talks with recordings whose mistakes are known. They give no score: a person reads them. They **cost about $2.50**, and [the last results](docs/REAL-TALKS.md) are kept.
 
 ```
 python3 tests/real/recordings.py recordings SINGING.ogg KNITTING.mp4
-GATE_USD=3 GATE_PORT=4031 GATE_FILE=spent.json node scripts/gate.mjs      # GATE_FILE keeps the count when it restarts
+GATE_USD=3 GATE_PORT=4031 GATE_FILE=spent.json node scripts/gate.mjs      # GATE_FILE keeps the count when it restarts. GATE_MOST_OUTPUT holds less for each call, to use the last of the money
 # the app on 3005, with OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL set to http://127.0.0.1:4031/v1
 node --env-file=.env.development.local tests/real/sixteen.mjs recordings quality-results/real
 ```

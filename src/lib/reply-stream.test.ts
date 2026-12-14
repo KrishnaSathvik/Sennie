@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressIn, firstSentence, heardPart, readStringField, speakable } from "./reply-stream.ts";
+import { addressIn, firstSentence, heardPart, passages, readStringField, speakable } from "./reply-stream.ts";
 
 test("every prefix of a reply decodes to a prefix of the reply", () => {
   const reply = 'She said "no".\nThat’s \\ hard 😔 café. What now?';
@@ -40,4 +40,13 @@ test("a reply is cut where they stopped it", () => {
 test("only a public web address they typed can be opened", () => {
   assert.equal(addressIn("look at https://example.com/a?b=1, please"), "https://example.com/a?b=1");
   for (const no of ["no link", "http://localhost:3000", "http://127.0.0.1/x", "http://[::1]/", "https://me:pass@example.com", "http://db.internal/x", "file:///etc/passwd"]) assert.equal(addressIn(no), null, no);
+});
+
+test("a long reply is spoken in passages that lose nothing and never break a sentence", () => {
+  const reply = `I'm worried about you. ${"Please call someone you trust right now, and ask them to stay. ".repeat(8)}It costs 3.5 dollars. “Are you safe?” You don't have to face this alone.`;
+  const parts = passages(reply, 130);
+  assert.equal(parts.join(""), reply);
+  assert.ok(parts.length >= 3 && parts.every((part) => part.length <= 130 && /[.!?]["”]?\s*$/.test(part)));
+  assert.deepEqual(passages("One short line.", 130), ["One short line."]);
+  assert.deepEqual(passages("Call him now. You're not alone. Stay.", 0), ["Call him now. ", "You're not alone. ", "Stay."]);
 });

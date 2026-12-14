@@ -154,11 +154,69 @@ export function compareNotes(played: Note[], reference: Note[], anyKey: boolean)
   const accuracy = (pairs.length / Math.max(played.length, reference.length)) * 100;
   // Timing means nothing unless most of the notes are the same.
   if (pairs.length < 8 || accuracy < 60) return { accuracy, deviationMs: null };
-  const points = pairs.map(([a, b]) => [reference[b].startMs, played[a].startMs]);
+  return { accuracy, deviationMs: inTime(pairs.map(([a, b]) => [reference[b].startMs, played[a].startMs])).deviationMs };
+}
+
+/** A written note, in time with the piece as written, that was heard as another one. */
+export type Difference = { startMs: number; midi: number; heard: number };
+export type Held = { written: number; madeOut: number; different: Difference[]; deviationMs: number | null };
+
+const NEAR_MS = 200;
+/** A note in place of another starts with it. This is stricter, because it says that someone played something else. */
+const INSTEAD_MS = 120;
+/** Real notes are nearly always at least this strong, and about half of the false ones are not. */
+export const CLEAR = 0.45;
+
+/**
+ * Holds a try against the notes as written. A note that was not made out is not called a mistake: even in a perfect
+ * take this program misses up to a third of them when hands play together. So there is no score, only what was heard.
+ */
+export function holdAgainst(played: Note[], reference: Note[]): Held | null {
+  const [mine, wanted] = [struckTogether(played), struckTogether(reference)];
+  if (mine.length < 5 || wanted.length < 5 || mine.length * wanted.length > 5e7) return null;
+  const pairs = align(mine.map((note) => note.midi), wanted.map((note) => note.midi));
+  // Without a good part in common, nothing says which moment belongs to which.
+  if (pairs.length < 5 || pairs.length < wanted.length * 0.4) return null;
+  // From one note to the next, so that stopping once does not make everything after it late.
+  const steps = pairs.slice(1).map(([a, b], i) => [wanted[b].startMs - wanted[pairs[i][1]].startMs, mine[a].startMs - mine[pairs[i][0]].startMs]).filter(([x]) => x > 0);
+  if (steps.length === 0) return null;
+  const speed = median(steps.map(([x, y]) => y / x));
+  const deviationMs = median(steps.map(([x, y]) => Math.abs(y - speed * x)));
+  // Someone who stops or speeds up is still playing the piece, so time is taken from the notes around a gap.
+  const when = (index: number) => {
+    const after = pairs.findIndex(([, b]) => b > index);
+    const next = pairs[after];
+    const last = pairs[after === -1 ? pairs.length - 1 : after - 1];
+    const [x, y] = last ? [wanted[last[1]].startMs, mine[last[0]].startMs] : [wanted[next[1]].startMs, mine[next[0]].startMs];
+    const span = last && next ? wanted[next[1]].startMs - x : 0;
+    return y + (wanted[index].startMs - x) * (span > 0 ? (mine[next[0]].startMs - y) / span : speed);
+  };
+  const left = new Set(mine);
+  const found = new Set<number>();
+  for (const [a, b] of pairs) {
+    left.delete(mine[a]);
+    found.add(b);
+  }
+  const nearest = (at: number, within: number, fits: (note: Note) => boolean) => {
+    let best: Note | null = null;
+    for (const note of left) if (fits(note) && Math.abs(note.startMs - at) <= within && (!best || Math.abs(note.startMs - at) < Math.abs(best.startMs - at))) best = note;
+    if (best) left.delete(best);
+    return best;
+  };
+  const missing = wanted.map((note, index) => ({ ...note, at: when(index) })).filter((note, index) => !found.has(index) && !nearest(note.at, NEAR_MS, (other) => other.midi === note.midi));
+  const different = missing.flatMap((note): Difference[] => {
+    const other = nearest(note.at, INSTEAD_MS, ({ midi, level }) => level >= CLEAR && Math.abs(midi - note.midi) <= 2);
+    return other ? [{ startMs: note.startMs, midi: note.midi, heard: other.midi }] : [];
+  });
+  return { written: wanted.length, madeOut: wanted.length - missing.length, different, deviationMs: pairs.length < 8 ? null : deviationMs };
+}
+
+/** The speed and start that fit best, and how far notes usually are from it. Each point is [as written, as played]. */
+function inTime(points: number[][]): { speed: number; offset: number; deviationMs: number } {
   const reach = Math.floor(points.length / 2);
   const speed = median(points.slice(reach).map(([x, y], i) => (y - points[i][1]) / Math.max(1, x - points[i][0])));
   const offset = median(points.map(([x, y]) => y - speed * x));
-  return { accuracy, deviationMs: median(points.map(([x, y]) => Math.abs(y - speed * x - offset))) };
+  return { speed, offset, deviationMs: median(points.map(([x, y]) => Math.abs(y - speed * x - offset))) };
 }
 
 /** Longest run of notes in the same order in both. */

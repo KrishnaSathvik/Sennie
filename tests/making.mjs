@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC } = process.env;
 const APP = process.env.APP_URL ?? "http://localhost:3001";
+const STAND_IN = process.env.STAND_IN_URL ?? "http://127.0.0.1:4010";
 assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
 const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-tA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
 const folder = mkdtempSync(join(tmpdir(), "lilt-making-"));
@@ -44,7 +45,7 @@ async function ask(who, word, more) {
   assert.equal(response.status, 200, await response.clone().text());
   return { turn, made: (await response.json()).made };
 }
-const calls = async () => (await fetch("http://127.0.0.1:4010/calls")).json();
+const calls = async () => (await fetch(`${STAND_IN}/calls`)).json();
 /** A recording of these notes, one sine wave each. */
 function play(notes, name, beat) {
   const path = join(folder, name);
@@ -121,13 +122,16 @@ test("a try is measured against the notes that were switched on", async () => {
   const before = (await calls()).length;
   const first = await say(a, "", { conversation: talk, media: [good], practice: music.id });
   const told = (await calls()).slice(before).find((call) => call.name === "turn").text;
-  assert.match(told, /They just recorded a try\. It is their try at "Two hands together", which you made\. Measured against the notes as written, estimated: Notes that matched: (9\d|100)%/);
+  assert.match(told, /They just recorded a try\. It is their try at "Two hands together", which you made\. The app made out \d+ of the \d+ notes as written\..*It heard no other note in place of a written one/);
   assert.equal(first.written.numbers[0].before, null);
   const half = await upload(a, play(line.map(([midi, at], i) => [i % 2 ? midi + 1 : midi, at]), "half.m4a", 0.75), "audio", "audio/mp4", 13);
   const second = await say(a, "", { conversation: talk, media: [half], practice: music.id });
-  const value = (text) => Number(text.replace("%", ""));
-  assert.ok(value(second.written.numbers[0].value) < 75, second.written.numbers[0].value);
-  assert.equal(second.written.numbers[0].before, first.written.numbers[0].value);
+  for (const { written } of [first, second]) assert.doesNotMatch(JSON.stringify(written.numbers), /%|match/, "what the app could make out is not a grade");
+  const places = (turn) => turn.written.numbers.filter((item) => /^Bar \d+, beat \d+$/.test(item.label));
+  assert.equal(places(first).length, 0, "nothing is called wrong in a good take");
+  assert.ok(places(second).length > 0);
+  for (const item of places(second)) assert.match(item.value, /^Sounded like [A-G]#?\d, written [A-G]#?\d/);
+  assert.match(second.reply, /Bar \d+, beat \d+, sounded like/, "what is said is what is shown");
   const [kept] = await a.json(`turns?conversation=${talk}`);
   assert.equal(kept.made[0].tries.length, 2);
 });
@@ -153,7 +157,7 @@ test("asking for it harder makes a new version that keeps the speed", async () =
 test("every other kind arrives whole", async () => {
   for (const word of ["drums", "tune", "chords", "graph", "quiz", "cards", "checklist", "recipe", "table", "timeline", "diagram", "page"]) {
     const { made } = await ask(a, word);
-    assert.equal(made.length, 1, word);
+    assert.equal(made.length, 1, `${word}: only what was asked for`);
     assert.ok(made[0].block.title, word);
     assert.equal(made[0].file, false);
     fresh(a);
@@ -209,6 +213,21 @@ test("a failed try can be asked for again, and costs no more than it used", asyn
   fresh(a);
 });
 
+test("a promise that was not kept is never talked about as if it were there", async () => {
+  const conversation = crypto.randomUUID();
+  const turn = await say(a, "please make nothing", { conversation });
+  assert.equal((await make(a, turn.id)).status, 502);
+  await say(a, "thanks, where is it?", { conversation });
+  assert.match((await calls()).findLast((call) => call.name === "turn").text, /what you said you would put on their screen was NOT made/);
+  // With too little left for today, Astra hears so before it promises anything.
+  sql(`update daily_usage set micro_usd = 1700000 where user_id = '${a.id}'`);
+  await say(a, "hello again", { conversation });
+  assert.match((await calls()).findLast((call) => call.name === "turn").text, /Nothing more can be made for their screen today/);
+  fresh(a);
+  await say(a, "and now?", { conversation });
+  assert.doesNotMatch((await calls()).findLast((call) => call.name === "turn").text, /Nothing more can be made/);
+});
+
 test("a private talk makes things and keeps none of them", async () => {
   const count = () => sql(`select (select count(*) from creations where user_id = '${b.id}') + (select count(*) from turns where user_id = '${b.id}') + (select count(*) from creation_tries where user_id = '${b.id}') + (select count(*) from media_assets where user_id = '${b.id}')`);
   const turn = await say(b, "please make picture", { private: true, earlier: [], made: [] });
@@ -231,6 +250,7 @@ test("a crisis talk never makes anything", async () => {
   const turn = await say(a, "crisis, please make music");
   assert.equal(turn.crisis, true);
   assert.equal(turn.making, null);
+  assert.equal((await make(a, turn.id)).status, 404);
 });
 
 test("deleting a turn takes what was made and its file with it, and the export has the rest", async () => {

@@ -185,7 +185,7 @@ export type PatternsView = {
     made: number;
     used: number;
     finished: number;
-    items: { title: string; kind: string; conversationId: string; status: string; tries: { at: string; right: number }[] }[];
+    items: { title: string; kind: string; conversationId: string; status: string; tries: number }[];
   } | null;
 };
 

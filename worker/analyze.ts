@@ -1,14 +1,14 @@
 import { METRICS } from "../src/lib/metrics.ts";
 import type { ActivityKind } from "../src/lib/activities.ts";
 import type { Artifacts, Measurement, Quality } from "../src/lib/types.ts";
-import { decode, dynamics, peaksOf, probe, RATE } from "./audio.ts";
-import { compareNotes, findBeat, findNotes, onsetsOf, unevenness, type Note } from "./notes.ts";
+import { decode, dynamics, peaksOf, probe, RATE, strokes } from "./audio.ts";
+import { CLEAR, compareNotes, findBeat, findNotes, onsetsOf, unevenness, type Note } from "./notes.ts";
 import { pitchLine, pitchQuality, steadiness, STEP_MS, sungNotes, vibrato } from "./pitch.ts";
 import { findSpeech, SPEECH_RATE, speechNumbers, without, type Span } from "./speech.ts";
 import { total } from "./stats.ts";
 
 /** Goes up whenever numbers could come out differently. */
-export const VERSION = "2";
+export const VERSION = "3";
 
 export type Segment = {
   kind: ActivityKind;
@@ -96,14 +96,20 @@ export async function analyze(file: string, segments: Segment[], transcript: str
     }
     if (!quality) continue;
     artifacts.notes = [...(artifacts.notes ?? []), ...notes].sort((a, b) => a.startMs - b.startMs);
-    add("lowest_note", Math.min(...notes.map((note) => note.midi)), quality);
-    add("highest_note", Math.max(...notes.map((note) => note.midi)), quality);
+    // An echo is faint, and one is enough to make a scale look higher than it went.
+    const clear = notes.filter((note) => note.level >= CLEAR);
+    if (clear.length > 0) {
+      add("lowest_note", Math.min(...clear.map((note) => note.midi)), quality);
+      add("highest_note", Math.max(...clear.map((note) => note.midi)), quality);
+    }
     add("note_count", notes.length, quality);
-    add("dynamics", dynamics(sound) ?? NaN, quality === "valid" ? "estimated" : quality);
+    // A struck note dies away by itself, so only its start says how loud it was played.
+    add("dynamics", (segment.kind === "singing" ? dynamics(sound) : strokes(sound, onsetsOf(notes).map((start) => start - from))) ?? NaN, quality === "valid" ? "estimated" : quality);
     const match = segment.reference && compareNotes(notes, segment.reference, segment.kind === "singing");
     if (match) {
       const sure = quality === "unreliable" ? quality : "estimated";
-      add("note_accuracy", match.accuracy, sure);
+      // Playing the same notes twice gave anything from 65 to 100%, so this is kept but never shown as how well it went.
+      add("note_accuracy", match.accuracy, "unreliable");
       add("timing_deviation", match.deviationMs ?? NaN, sure);
     }
   }

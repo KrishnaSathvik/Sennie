@@ -7,7 +7,7 @@ export type MadeRecord = Pick<Creation, "root" | "version" | "block" | "state" |
   day: string;
   usedDay: string | null;
   finishedDay: string | null;
-  tries: { day: string; at: string; right: number }[];
+  tries: { day: string; at: string }[];
 };
 
 const KINDS: Record<BlockType, string> = {
@@ -43,7 +43,7 @@ export function practiceIn(records: MadeRecord[], starts: string, ends: string, 
       kind: KINDS[latest.block.type],
       conversationId: latest.conversationId,
       status: statusOf(latest, used, finished),
-      tries: tries.slice(-12).map(({ at, right }) => ({ at, right })),
+      tries: tries.length,
     })),
   };
 }

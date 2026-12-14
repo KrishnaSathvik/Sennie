@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC, CRON_SECRET } = process.env;
 const APP = process.env.APP_URL ?? "http://localhost:3001";
+const STAND_IN = process.env.STAND_IN_URL ?? "http://127.0.0.1:4010";
 assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
 const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-tA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
 const folder = mkdtempSync(join(tmpdir(), "lilt-test-"));
@@ -43,7 +44,7 @@ async function turn(who, more = {}) {
   const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
   return { status: 200, events, kinds: events.map((event) => (event.type === "stage" ? event.stage : event.type)).join(" "), last: events.at(-1), turn: events.at(-1).turn, json };
 }
-const astraCalls = async () => (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "astra");
+const astraCalls = async () => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "astra");
 const tests = [];
 const test = (name, work) => tests.push([name, work]);
 
@@ -55,7 +56,7 @@ let piano;
 test("audio: notices first, then speaks, then saves everything", async () => {
   const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   piano = await turn(a, { text: "piano goal", media: [media.id] });
-  assert.equal(piano.kinds, "understanding heard voice voice voice-end saved");
+  assert.match(piano.kinds, /^understanding heard (voice ){2,}voice-end saved$/);
   assert.equal(piano.turn.activities.length, 2);
   assert.equal(piano.turn.activities[0].target, "Clair de lune");
   assert.deepEqual([piano.turn.activities[0].startMs, piano.turn.activities[0].endMs], [0, 3000]);
@@ -72,7 +73,7 @@ test("video with research: hosted video, no mixed tools, sources saved, files re
   assert.equal(result.kinds, "understanding heard researching voice voice voice voice-end saved".replace("voice voice voice ", result.events.filter((event) => event.type === "voice").map(() => "voice ").join("")));
   assert.equal(result.turn.sources.length, 2);
   assert.equal(result.turn.activities[0].project, "Lake painting");
-  const search = (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "search").at(-1);
+  const search = (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "search").at(-1);
   assert.ok(search.query.length <= 200 && !search.query.includes("Clair"));
   const saved = await a.json(`sources/${result.turn.sources[0].id}`, { method: "PATCH", json: { saved: true } });
   assert.equal(saved.saved, true);
@@ -158,10 +159,26 @@ test("private talk: replies, then nothing is left", async () => {
 test("crisis is flagged and never searched", async () => {
   const result = await turn(a, { text: "crisis" });
   assert.equal(result.turn.crisis, true);
+  const spoken = result.events.filter((event) => event.type === "voice").map((event) => event.text.trim());
+  assert.equal(spoken.join(" "), result.turn.reply);
+  assert.ok(spoken.every((part) => !/[.?!]\s/.test(part)), "one sentence at a time");
   assert.equal(result.turn.sources.length, 0);
   assert.equal(await a.json("opener"), null);
   assert.deepEqual(result.turn.activities.map((item) => [item.kind, item.title]), [["personal_conversation", "A talk"]]);
   assert.equal(sql(`select count(*) from turn_topics where turn_id='${result.turn.id}'`), "0");
+});
+test("someone in danger is not measured, and nothing about it is remembered", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const { turn: said, events } = await turn(a, { text: "crisis", media: [media.id] });
+  assert.equal(events.some((event) => ["measuring", "comparing", "researching", "recalling"].includes(event.stage)), false);
+  assert.equal(said.written, null);
+  assert.equal(said.making, null);
+  const left = (table) => Number(sql(`select count(*) from ${table} where turn_id = '${said.id}'`));
+  for (const table of ["analysis_runs", "turn_topics", "research_runs", "creations", "creation_tries"]) assert.equal(left(table), 0, table);
+  for (const table of ["memories", "goals"]) assert.equal(sql(`select count(*) from ${table} where source_turn_id = '${said.id}'`), "0", table);
+  assert.equal((await (await a.call(`analysis`, { method: "POST", json: { turnId: said.id } })).json()).queued, false, "not when asked for later either");
+  await turn(a, { text: "good morning" });
+  assert.doesNotMatch((await astraCalls()).at(-1).text, /voice broke|terrible night/);
 });
 test("a crisis talk is never brought up again", async () => {
   await turn(a, { text: "crisis about the lighthouse" });
@@ -181,13 +198,13 @@ test("a link they typed is read, only that one, and kept as a source", async () 
   const result = await turn(a, { text: "what does https://example.com/guide? say" });
   assert.match(result.kinds, /^understanding opening voice /);
   assert.deepEqual([result.turn.sources.length, result.turn.sources[0].url], [1, "https://example.com/guide"]);
-  const scrapes = (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "scrape");
+  const scrapes = (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "scrape");
   assert.equal(scrapes.at(-1).url, "https://example.com/guide");
   const broken = await turn(a, { text: "and https://example.com/broken" });
   assert.match(broken.turn.reply, /couldn't open/);
   const inside = await turn(a, { text: "read http://127.0.0.1:4010/calls" });
   assert.match(inside.turn.reply, /couldn't open/);
-  assert.equal((await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.service === "scrape").length, scrapes.length + 1);
+  assert.equal((await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "scrape").length, scrapes.length + 1);
 });
 test("looking back searches their own talks, but not in private or with memory off", async () => {
   const found = await turn(a, { text: "remember when gap year" });
@@ -322,7 +339,7 @@ test("feedback, memory edits, export, cleanup", async () => {
 });
 test("a reflection is written once, only from enough history, and not with insights off", async () => {
   const c = await guest();
-  const count = async () => (await (await fetch("http://127.0.0.1:4010/calls")).json()).filter((call) => call.name === "reflection").length;
+  const count = async () => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.name === "reflection").length;
   const look = async () => { const view = await c.json("patterns?period=week&zone=America/Chicago"); await new Promise((done) => setTimeout(done, 1500)); return view; };
   const before = await count();
   try {

@@ -1,10 +1,9 @@
 import "server-only";
-import { createHash } from "node:crypto";
 import { clean, FILE_TYPES, type Block, type Creation } from "@/lib/blocks";
 import { FAMILY_OF, type ActivityKind } from "@/lib/activities";
 import { draw, make, makeFile, type Attachment, type Background, type Spent } from "@/lib/server/astra";
 import { gatherBackground } from "@/lib/server/background";
-import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
+import { claimFor, CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { db, must } from "@/lib/server/db";
 import { limits } from "@/lib/server/limits";
 import { notesHeard } from "@/lib/server/run-turn";
@@ -15,8 +14,9 @@ const MOST_ITEMS = 3;
 /** Held back before starting, and swapped for the real cost after. */
 const RESERVE = 400_000;
 
-/** The same turn always gets the same claim, so two taps never pay twice. */
-const claimFor = (turnId: string) => createHash("sha256").update(`make ${turnId}`).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5");
+/** Whether today's limits still leave enough to make something, so a reply does not promise what cannot be made. */
+export const roomToMake = async (userId: string, network: string): Promise<boolean> =>
+  must(await db().rpc("has_room", { p_user: userId, p_network: network, p_need: RESERVE, p_limits: limits() })) as unknown as boolean;
 
 export type Made = { made: Creation[] } | "limit" | "working" | "nothing";
 
@@ -47,11 +47,11 @@ export async function makeFor(job: Job): Promise<Made> {
     const photos = turn ? await photosOf(turn) : [];
     const heard = turn ? await heardIn(turn, job.userId) : null;
     const known = knownTo(turn ?? null, job.isPrivate?.brief ?? turn!.making!, background, heard);
-    const { items } = await make([...known.told, ...known.own], photos, onSpent);
+    const { asked, items } = await make([...known.told, ...known.own], photos, onSpent);
 
     const given = { photos: photos.map((photo) => photo.id), text: known.told.filter(Boolean).join("\n") };
     const ready: { replaces: Creation | undefined; block: Block; file: { bytes: Buffer; mime: string } | null }[] = [];
-    const work = items.slice(0, MOST_ITEMS).map(async ({ replaces, block: draft }) => {
+    const work = items.slice(0, Math.min(MOST_ITEMS, Math.max(1, asked.length))).map(async ({ replaces, block: draft }) => {
       const checked = clean(draft, given);
       if ("problem" in checked) throw new Error(`${draft.type}: ${checked.problem}`);
       const file = await fileFor(checked.block, onSpent);

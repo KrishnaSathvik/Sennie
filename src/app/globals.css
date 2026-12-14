@@ -218,10 +218,8 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .trying b::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--you); margin-right: 10px; }
 .trying span { color: var(--soft); margin-top: 2px; }
 .tries { display: grid; gap: 8px; }
-.tries li { display: grid; grid-template-columns: 60px minmax(40px, 1fr) auto; gap: 14px; align-items: center; font-size: 15px; padding: 4px 0; font-variant-numeric: tabular-nums; }
+.tries li { display: grid; grid-template-columns: 60px 1fr; gap: 14px; align-items: baseline; font-size: 15px; padding: 4px 0; font-variant-numeric: tabular-nums; }
 .tries li > span:first-child { color: var(--soft); }
-.tries li > i { height: 8px; border-radius: 4px; background: var(--raise); overflow: hidden; }
-.tries li > i > i { display: block; height: 100%; border-radius: 4px; background: var(--music); }
 
 .roll { display: grid; }
 .roll svg { display: block; width: 100%; height: 190px; overflow: visible; }

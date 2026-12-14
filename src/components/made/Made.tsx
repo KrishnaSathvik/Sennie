@@ -84,7 +84,7 @@ export function Waiting({ state, onMake }: { state?: Making; onMake: () => void 
   }
   return (
     <div className="made waiting">
-      <p role="status">{state === "limit" ? "That’s enough for today. You can make this tomorrow." : state === "failed" ? "That did not work." : "Lilt did not get to make this."}</p>
+      <p role="status">{state === "limit" ? "Today’s limit is reached, so this was not made. You can make it tomorrow." : state === "failed" ? "Lilt could not make this, so there is nothing here yet." : "This was not made yet."}</p>
       {state === "limit" ? null : (
         <button className="link" type="button" onClick={onMake}>
           {state === "failed" ? "Try again" : "Make it now"}

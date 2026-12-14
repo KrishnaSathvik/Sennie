@@ -58,7 +58,7 @@ const answerSchema = z.object({
   crisis: z.boolean(),
 });
 const followUpSchema = z.object({ make: z.string().nullable(), delivery, reply: z.string(), written });
-const makeSchema = z.object({ items: z.array(z.object({ replaces: z.number().nullable(), block: blockSchema })) });
+const makeSchema = z.object({ asked: z.array(z.string()), items: z.array(z.object({ replaces: z.number().nullable(), block: blockSchema })) });
 
 export type Answer = z.infer<typeof answerSchema>;
 export type Making = z.infer<typeof makeSchema>;
@@ -76,6 +76,8 @@ export type Background = {
   earlier: { you: string; lilt: string }[];
   /** Things Lilt made that are on their screen, one numbered line each. */
   shown: string[];
+  /** Today's limits leave nothing for making things. */
+  full?: boolean;
 };
 
 export type Spent = { service: string; input: number; output: number; microUsd: number };
@@ -86,6 +88,9 @@ const earlierTalk = (turns: Background["earlier"]) =>
   turns.length > 0 && `Earlier in this talk:\n${turns.map((turn) => `Them: ${turn.you}\nYou: ${turn.lilt}`).join("\n")}`;
 
 const onTheScreen = (shown: string[]) => shown.length > 0 && `On their screen, made by you:\n${shown.join("\n")}`;
+
+const nothingLeft = (full?: boolean) =>
+  full && "Nothing more can be made for their screen today: the daily limit is reached. Leave make null and never say that something is coming. If they want such a thing, say that it has to wait until tomorrow, and help in words now.";
 
 /** One listen. onText gets the JSON so far each time more of it arrives. */
 export async function listen(
@@ -105,6 +110,7 @@ export async function listen(
     block("Older talks that may matter", background.matches),
     earlierTalk(background.earlier),
     onTheScreen(background.shown),
+    nothingLeft(background.full),
     attempt && `They just recorded a try. ${attempt}`,
     ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}`),
     typed ? `They typed: ${typed}` : "They typed nothing. Take it from the attachments.",
@@ -143,6 +149,7 @@ export function replyWith(
     block("What you remember about them", background.memories),
     earlierTalk(background.earlier.slice(-3)),
     onTheScreen(background.shown),
+    nothingLeft(background.full),
     `They typed: ${typed || "(nothing)"}`,
     `Your notes: ${JSON.stringify({ observations, intent, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
     `Results: ${JSON.stringify(results)}`,

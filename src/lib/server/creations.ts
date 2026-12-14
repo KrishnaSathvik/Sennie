@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { blockSchema, describe, stateSchema, type Block, type Creation, type State } from "@/lib/blocks";
 import { barsIn } from "@/lib/score";
@@ -35,6 +36,9 @@ export const toCreation = (row: CreationRow): Creation => ({
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .map((item) => ({ at: item.created_at, turnId: item.turn_id, right: item.right_notes, timingMs: item.timing_ms })),
 });
+
+/** Making something for a turn always has the same claim, so two taps never pay twice. */
+export const claimFor = (turnId: string) => createHash("sha256").update(`make ${turnId}`).digest("hex").replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, "$1-$2-4$3-8$4-$5");
 
 const MOST = 6;
 

@@ -19,16 +19,16 @@ test("made, used and finished are counted apart", () => {
 test("versions of one thing are one thing, with all its tries", () => {
   const view = week([
     item({ version: 2, day: "2026-12-12", conversationId: "new" }),
-    item({ day: "2026-11-01", tries: [{ day: "2026-11-02", at: "2026-11-02", right: 10 }, { day: "2026-12-11", at: "2026-12-11", right: 60 }] }),
+    item({ day: "2026-11-01", tries: [{ day: "2026-11-02", at: "2026-11-02" }, { day: "2026-12-11", at: "2026-12-11" }] }),
   ])!;
   assert.equal(view.items.length, 1);
   assert.equal(view.items[0].conversationId, "new");
-  assert.deepEqual(view.items[0].tries.map((each) => each.right), [60]);
+  assert.equal(view.items[0].tries, 1);
   assert.equal(view.used, 1);
 });
 
 test("another week is empty, and tries are left out when measuring is off", () => {
   assert.equal(practiceIn([item({})], "2026-11-01", "2026-11-07", true), null);
-  const old = item({ day: "2026-11-01", tries: [{ day: "2026-12-11", at: "2026-12-11", right: 60 }] });
+  const old = item({ day: "2026-11-01", tries: [{ day: "2026-12-11", at: "2026-12-11" }] });
   assert.equal(week([old], false), null);
 });

@@ -131,7 +131,8 @@ test("a try is held only against what they had switched on", () => {
 
 test("Astra is told what they changed", () => {
   const line = describe({ block: good(piece()), state: { tempo: 60, muted: [1], loop: [0, 1] }, version: 2, finished: false, tries: [{ at: "", turnId: null, right: 81.6, timingMs: null }] });
-  assert.match(line, /version 2.*at 90 .*at 60.*Left hand \(off\).*bars 1 to 2.*1 try, 82%/);
+  assert.match(line, /version 2.*at 90 .*at 60.*Left hand \(off\).*bars 1 to 2.*1 try recorded/);
+  assert.doesNotMatch(line, /%/, "a share of the notes is not a grade");
 });
 
 test("text that is too long ends after a whole word", () => {

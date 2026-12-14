@@ -7,6 +7,7 @@ import { eligible, formatMetric, METRICS } from "../../src/lib/metrics.ts";
 import type { Measurement } from "../../src/lib/types.ts";
 import { analyze, type Segment } from "../../worker/analyze.ts";
 import { Unmeasurable } from "../../worker/audio.ts";
+import { holdAgainst } from "../../worker/notes.ts";
 import { fillers, speechNumbers } from "../../worker/speech.ts";
 import { ffmpeg, joined, noise, path, place, pluck, quietParts, random, RATE, say, silence, tone, wav } from "./sounds.ts";
 
@@ -122,6 +123,37 @@ test("tempo across speeds, and chords", async (t) => {
   const found = wanted.filter(({ midi, at }) => artifacts.notes!.some((note) => note.midi === midi && Math.abs(note.startMs - at) <= 50));
   t.diagnostic(`chords: found ${found.length} of ${wanted.length} notes, ${artifacts.notes!.length - found.length} extra`);
   assert.ok(found.length >= wanted.length * 0.9 && artifacts.notes!.length - found.length <= wanted.length * 0.15);
+});
+
+test("a try is never blamed for what the app missed", async (t) => {
+  const melody = Array.from({ length: 24 }, (_, i) => SCALE[(i * 3) % 8]);
+  const written = melody.map((midi, i) => ({ midi, startMs: i * 600, endMs: i * 600 + 500, level: 1 }));
+  const held = async (samples: Float32Array, against = written) => holdAgainst((await one(samples, "instrument_practice")).artifacts.notes!, against)!;
+  const stop = (at: number[]) => at.map((time, i) => (i >= 10 ? time + 1.4 : time));
+  const takes = { even: steady(24, 0.6), slower: steady(24, 0.8), "with a stop": stop(steady(24, 0.6)), "speeding up": steady(24, 0.6).map((time, i) => time - i * i * 0.005) };
+  for (const [name, times] of Object.entries(takes)) {
+    const right = await held(played(times, melody));
+    t.diagnostic(`${name}: made out ${right.madeOut} of ${right.written}, usually ${Math.round(right.deviationMs!)} ms early or late`);
+    assert.deepEqual(right.different, [], name);
+    assert.ok(right.madeOut >= 22, name);
+  }
+  assert.ok((await held(played(takes["with a stop"], melody))).deviationMs! < 40, "one stop does not make every note late");
+  const slips = await held(played(takes["with a stop"], melody.map((midi, i) => (i === 4 || i === 15 ? midi + 1 : midi))));
+  assert.deepEqual(slips.different.map((item) => item.startMs), [4 * 600, 15 * 600]);
+  // Hands an octave apart: the app misses many notes of a perfect take, and says nothing is wrong.
+  const both = [...written, ...written.map((note) => ({ ...note, midi: note.midi - 12 }))];
+  const octaves = await held(place(16, melody.flatMap((midi, i) => [midi, midi - 12].map((each) => ({ at: 0.3 + i * 0.6, sound: pluck(each, 0.5) })))), both);
+  t.diagnostic(`octaves: made out ${octaves.madeOut} of ${octaves.written}`);
+  assert.deepEqual(octaves.different, []);
+  assert.equal(holdAgainst([], written), null);
+});
+
+test("gaps between notes are not loud and quiet playing", async (t) => {
+  const times = [0.3, 0.8, 1.9, 2.4, 3.6, 4.1, 5.4, 6.0, 6.5, 7.7];
+  const same = await one(played(times), "instrument_practice");
+  near(t, "the same strength with gaps, in dB", same.value("dynamics"), 0, 3);
+  const soft = await one(place(9, times.map((at, i) => ({ at, sound: pluck(SCALE[i % 8], 0.5, i % 2 ? 0.3 : 0.1) }))), "instrument_practice");
+  near(t, "every other note 9.5 dB softer", soft.value("dynamics"), 9.5, 3);
 });
 
 test("against a reference", async (t) => {
