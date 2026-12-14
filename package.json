@@ -2,7 +2,8 @@
   "name": "lilt",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:test": "node scripts/dev.mjs test",
     "build": "next build",
     "start": "next start",
     "test": "node --test 'src/**/*.test.ts'",

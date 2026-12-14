@@ -1,15 +1,17 @@
-// Runs against the local app (3001), Supabase and the stand-in (4010). Makes two guests and deletes them.
+// Runs against the local app for tests (3002), Supabase and the stand-in (4010). Makes two guests and deletes them.
 // node --env-file=.env.development.local tests/engine.mjs
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mustUse } from "./which-ai.mjs";
 
 const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC, CRON_SECRET } = process.env;
-const APP = process.env.APP_URL ?? "http://localhost:3001";
+const APP = process.env.APP_URL ?? "http://localhost:3002";
 const STAND_IN = process.env.STAND_IN_URL ?? "http://127.0.0.1:4010";
 assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
+await mustUse(APP, STAND_IN);
 const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-tA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
 const folder = mkdtempSync(join(tmpdir(), "lilt-test-"));
 const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);

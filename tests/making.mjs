@@ -6,11 +6,13 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mustUse } from "./which-ai.mjs";
 
 const { NEXT_PUBLIC_SUPABASE_URL: SUPABASE, NEXT_PUBLIC_SUPABASE_KEY: PUBLIC } = process.env;
-const APP = process.env.APP_URL ?? "http://localhost:3001";
+const APP = process.env.APP_URL ?? "http://localhost:3002";
 const STAND_IN = process.env.STAND_IN_URL ?? "http://127.0.0.1:4010";
 assert.match(SUPABASE, /127\.0\.0\.1|localhost/, "only ever run this against a local database");
+await mustUse(APP, STAND_IN);
 const sql = (query) => execFileSync("docker", ["exec", "-i", "supabase_db_lilt", "psql", "-U", "postgres", "-tA", "-v", "ON_ERROR_STOP=1"], { input: query, stdio: ["pipe", "pipe", "pipe"] }).toString().trim();
 const folder = mkdtempSync(join(tmpdir(), "lilt-making-"));
 const ff = (...args) => execFileSync("ffmpeg", ["-v", "error", "-y", ...args]);

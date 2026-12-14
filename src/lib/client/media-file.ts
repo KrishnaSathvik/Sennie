@@ -3,7 +3,7 @@ import type { Media } from "@/lib/types";
 const MB = 1024 * 1024;
 export const LIMITS = { audioSeconds: 20 * 60, videoSeconds: 5 * 60, audioBytes: 36_000_000, videoBytes: 50 * MB, imageBytes: 10 * MB, attachments: 4 };
 export const LIMITS_TEXT = "Up to 4 at a time. Sound up to 20 minutes or 36 MB, video up to 5 minutes or 50 MB, photos up to 10 MB.";
-export const ACCEPT = "audio/*,video/mp4,video/webm,video/quicktime,image/jpeg,image/png,image/webp,.m4a,.mov";
+export const ACCEPTS = { audio: "audio/*,.m4a,.mp3,.wav", media: "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.mov" };
 
 /** Something on this phone that is not sent yet. */
 export type Draft = Media & { blob: Blob; url: string; originalSound: boolean };

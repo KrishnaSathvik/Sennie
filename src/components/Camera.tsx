@@ -2,18 +2,18 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { TurnIcon } from "@/components/icons";
-import { LIMITS, type Draft } from "@/lib/client/media-file";
+import { fromFile, LIMITS, type Draft } from "@/lib/client/media-file";
 import { consent } from "@/lib/client/session";
 import { film, release, soundWanted, type Recording } from "@/lib/client/voice";
 import { clock } from "@/lib/client/when";
 
-/** Records a video. Nothing is kept until it is stopped. */
-export function Camera({ original, onDone, onClose }: { original: boolean; onDone: (draft: Draft) => void; onClose: () => void }) {
+/** Takes a photo or records a video. Nothing is kept until it is taken or stopped. */
+export function Camera({ photo, original, onDone, onClose }: { photo: boolean; original: boolean; onDone: (draft: Draft) => void; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const view = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const recording = useRef<Recording | null>(null);
-  const [facing, setFacing] = useState<"user" | "environment">("user");
+  const [facing, setFacing] = useState<"user" | "environment">(photo ? "environment" : "user");
   const [state, setState] = useState<"opening" | "ready" | "recording" | "off">("opening");
   const [note, setNote] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
@@ -28,7 +28,7 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
     let active = true;
     setState("opening");
     navigator.mediaDevices
-      .getUserMedia({ video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: soundWanted(original) })
+      .getUserMedia({ video: { facingMode: facing, width: { ideal: photo ? 1920 : 1280 }, height: { ideal: photo ? 1080 : 720 } }, audio: photo ? false : soundWanted(original) })
       .then((opened) => {
         if (!active) return release(opened);
         stream.current = opened;
@@ -47,7 +47,7 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
       if (stream.current) release(stream.current);
       stream.current = null;
     };
-  }, [facing, original]);
+  }, [facing, original, photo]);
 
   const stop = useCallback(async () => {
     const running = recording.current;
@@ -56,6 +56,17 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
     const clip = await running.stop();
     onDone({ id: crypto.randomUUID(), kind: "video", type: clip.blob.type, seconds: clip.seconds, peaks: clip.peaks, blob: clip.blob, url: URL.createObjectURL(clip.blob), originalSound: original });
   }, [onDone, original]);
+
+  async function take() {
+    const seen = view.current!;
+    const picture = document.createElement("canvas");
+    picture.width = seen.videoWidth;
+    picture.height = seen.videoHeight;
+    picture.getContext("2d")!.drawImage(seen, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => picture.toBlob(resolve, "image/jpeg", 0.9));
+    if (blob) onDone(await fromFile(new File([blob], "photo.jpg", { type: "image/jpeg" })));
+    else setNote("That did not work. Try once more.");
+  }
 
   async function start() {
     const running = await film(stream.current!, original, () => void stop());
@@ -80,7 +91,7 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
     <dialog
       className="camera"
       ref={dialog}
-      aria-label="Record a video"
+      aria-label={photo ? "Take a photo" : "Record a video"}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
@@ -90,8 +101,8 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
       <div className="said">
         {state === "recording" ? <p className="time" role="timer">{clock(seconds)}</p> : null}
         {state === "opening" ? <p role="status">Opening the camera</p> : null}
-        {state === "ready" ? <p>Up to 5 minutes. If someone else is in it, ask them first.</p> : null}
-        {state === "off" ? <p role="alert">The camera or microphone is off. Allow both in your browser’s settings, then open this again.</p> : null}
+        {state === "ready" ? <p>{photo ? "" : "Up to 5 minutes. "}If someone else is in it, ask them first.</p> : null}
+        {state === "off" ? <p role="alert">{photo ? "The camera is off. Allow it" : "The camera or microphone is off. Allow both"} in your browser’s settings, then open this again.</p> : null}
         {note ? <p className="small">{note}</p> : null}
       </div>
       <div className="bar">
@@ -101,10 +112,10 @@ export function Camera({ original, onDone, onClose }: { original: boolean; onDon
         <button
           className="shoot"
           type="button"
-          aria-pressed={state === "recording"}
-          aria-label={state === "recording" ? "Stop recording" : "Start recording"}
+          aria-pressed={photo ? undefined : state === "recording"}
+          aria-label={photo ? "Take the photo" : state === "recording" ? "Stop recording" : "Start recording"}
           disabled={state !== "ready" && state !== "recording"}
-          onClick={() => void (state === "recording" ? stop() : start())}
+          onClick={() => void (photo ? take() : state === "recording" ? stop() : start())}
         />
         {state === "recording" ? (
           <span />

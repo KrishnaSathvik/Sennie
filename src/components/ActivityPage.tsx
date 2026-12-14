@@ -18,14 +18,16 @@ const EMPTY: Record<Span, string> = { week: "Nothing in the last 7 days.", month
 
 type Found = { span: Span; section: PatternSection | null; sample: boolean };
 
-async function load(kind: ActivityKind, called: string | null, span: Span): Promise<Found> {
+async function load(kind: ActivityKind, called: string | null, span: Span, example: boolean): Promise<Found> {
+  if (example) {
+    const view = await readPatterns(span === "all" ? "week" : span, true);
+    return { span, section: view.sections.find((item) => item.kind === kind) ?? null, sample: true };
+  }
   const query = new URLSearchParams({ zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(span === "all" ? {} : { period: span }), ...(called && { called }) });
   const response = await api(`activities/${kind}?${query}`);
   if (response.ok) return { span, section: await response.json(), sample: false };
   if (response.status !== 404 && response.status !== 401) throw new Error(String(response.status));
-  // Either there is none of this, or nothing at all yet. Then the example goes on here.
-  const view = await readPatterns(span === "all" ? "week" : span);
-  return { span, section: view.sample ? (view.sections.find((item) => item.kind === kind) ?? null) : null, sample: view.sample };
+  return { span, section: null, sample: false };
 }
 
 /** One activity, in a period or over all time. */
@@ -34,26 +36,27 @@ export function ActivityPage({ kind }: { kind: ActivityKind }) {
   const params = useSearchParams();
   const asked = params.get("period");
   const called = kind === "other" ? params.get("called") : null;
+  const example = params.get("example") !== null;
   const span = SPANS.find((item) => item === asked) ?? "all";
   const [found, setFound] = useState<Found | "failed" | null>(null);
   useEffect(() => {
     let active = true;
-    load(kind, called, span).then((next) => active && setFound(next), () => active && setFound("failed"));
+    load(kind, called, span, example).then((next) => active && setFound(next), () => active && setFound("failed"));
     return () => {
       active = false;
     };
-  }, [kind, called, span]);
+  }, [kind, called, span, example]);
 
   const stale = found !== null && found !== "failed" && found.span !== span;
   return (
     <Shell>
       <main className="page" data-family={FAMILY_OF[kind]}>
         <div>
-          <Link className="link back-link" href={span === "all" ? "/patterns" : `/patterns?period=${span}`}>
+          <Link className="link back-link" href={`/patterns?${new URLSearchParams({ ...(span !== "all" && { period: span }), ...(example && { example: "" }) })}`.replace(/\?$/, "")}>
             <BackIcon /> Patterns
           </Link>
           <h1>{nameOf({ kind, label: called })}</h1>
-          <Periods options={SPANS} chosen={span} onChoose={(item) => router.replace(`/patterns/${kind}?${new URLSearchParams({ period: item, ...(called && { called }) })}`, { scroll: false })} />
+          <Periods options={SPANS} chosen={span} onChoose={(item) => router.replace(`/patterns/${kind}?${new URLSearchParams({ period: item, ...(called && { called }), ...(example && { example: "" }) })}`, { scroll: false })} />
           {found === "failed" ? (
             <p className="lead">That did not load. Check your connection and open this page again.</p>
           ) : found ? (

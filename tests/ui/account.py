@@ -1,12 +1,13 @@
 """Saves a guest's talks with an email code, then moves a second phone's talks into the same account.
 
-Needs the app on 3001, local Supabase and the stand-in. Codes are read from the local mailbox.
+Needs the app for tests on 3002 (npm run dev:test), local Supabase and the stand-in. Codes are read from the local mailbox.
   python3 tests/ui/account.py
 """
 import json, os, re, time, urllib.request, uuid
 from playwright.sync_api import expect, sync_playwright
+from which_ai import only_stand_in
 
-APP, MAIL = os.environ.get("APP", "http://localhost:3001"), "http://127.0.0.1:55324/api/v1"
+APP, MAIL = os.environ.get("APP", "http://localhost:3002"), "http://127.0.0.1:55324/api/v1"
 EMAIL = f"sample-{uuid.uuid4().hex[:8]}@example.com"
 get = lambda url: json.load(urllib.request.urlopen(url))
 
@@ -41,6 +42,7 @@ def save(page, seen):
     expect(page.get_by_text(EMAIL).first).to_be_visible(timeout=20_000)
 
 
+only_stand_in(APP)
 with sync_playwright() as p:
     browser = p.chromium.launch(); seen = set()
     first = phone(browser, "from the first phone"); save(first, seen); print("ok saved with a code, and a wrong code is refused")

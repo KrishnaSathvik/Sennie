@@ -45,6 +45,30 @@ export const PlusIcon = () => (
   </Icon>
 );
 
+export const CameraIcon = () => (
+  <Icon size={24}>
+    <path d="M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" {...stroke} />
+  </Icon>
+);
+
+export const FilmIcon = () => (
+  <Icon size={24}>
+    <path d="M3 6.5h12v11H3zM15 10.8l6-3.3v9l-6-3.3" {...stroke} />
+  </Icon>
+);
+
+export const SoundIcon = () => (
+  <Icon size={24}>
+    <path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3" {...stroke} />
+  </Icon>
+);
+
+export const UploadIcon = () => (
+  <Icon size={24}>
+    <path d="M12 15.5V4M7.5 8.5 12 4l4.5 4.5M4 15v5h16v-5" {...stroke} />
+  </Icon>
+);
+
 export const CloseIcon = () => (
   <Icon size={20}>
     <path d="m5 5 10 10M15 5 5 15" {...stroke} />

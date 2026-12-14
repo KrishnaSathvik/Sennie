@@ -9,12 +9,13 @@ Needs Docker, `ffmpeg` and Node 26 (the worker runs TypeScript directly). The sp
 ```
 npm install
 npm run db          # accounts, database, file storage and the queue
-npm run stand-in    # free stand-in for OpenAI and Context.dev, on 4010
 npm run worker      # measures recordings, on 4020
-npm run dev -- -p 3001
+npm run dev         # the app on 3001, with real AI
 ```
 
-**Nothing here costs money while developing.** `.env.development.local` points OpenAI and Context.dev at the stand-in, and the server refuses to call the real ones unless it runs in production. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. "make music", "make quiz" and the other words listed at the top of `scripts/stand-in.mjs` have it make something. To try the real model, clear those two addresses on purpose; that spends real money.
+**This is the real Lilt, and it costs money.** `npm run dev` uses real Astra, voice, pictures, files and Context.dev, with the keys in `.env.local`. Every call goes through `scripts/gate.mjs`, which refuses to pass $2 a day. Set `LILT_LOCAL_USD` in `.env.development.local` to change that, and restart. The gate holds back the most a call could cost before it is sent, so making something (up to $0.74) is refused a little before the limit. `curl localhost:4032/spent` says what is spent today. The limits for each person in `limits.ts` count too. When a service fails or the limit is reached, Lilt says it did not go through, and the terminal says why. It never answers with something written beforehand, except the help numbers and plain words for someone in danger, which are part of Lilt.
+
+**The automated tests never cost money.** `npm run dev:test` starts a second app on 3002 with the free stand-in, and can run beside the real one. Each test first asks the app which AI it uses, and stops if it is not the stand-in. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. "make music", "make quiz" and the other words listed at the top of `scripts/stand-in.mjs` have it make something.
 
 Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 
@@ -33,7 +34,7 @@ python3 tests/ui/account.py
 node --env-file=.env.development.local tests/quality/run.mjs quality-results
 ```
 
-Everything after `typecheck` needs the app and the stand-in running. They make guests, then delete them. `tests/ui/demo.py` fills a guest with sample history and takes the pictures in `design/screens`.
+Everything after `typecheck` needs `npm run dev:test` running. They make guests, then delete them. `tests/ui/demo.py` fills a guest with sample history and takes the pictures in `design/screens`.
 
 ### How good are the replies?
 
@@ -43,8 +44,8 @@ Against the stand-in this only proves that the test works. For real scores, whic
 
 ```
 GATE_USD=10 node scripts/gate.mjs
-# the app: OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL set to http://127.0.0.1:4030/v1
-JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
+NEXT_DIST_DIR=.next-test OPENAI_BASE_URL=http://127.0.0.1:4030/v1 CONTEXT_DEV_BASE_URL=http://127.0.0.1:4030/v1 npx next dev -p 3003   # stop dev:test first
+APP_URL=http://localhost:3003 JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
 ```
 
 What comes after the folder is optional: a number runs that many talks from across the list, and areas (`safety signs places medicine quiet ordinary`) or names (`cut-stop`) run only those. `JUDGE=off` leaves the verdict to you and costs about half. What Lilt said is saved as sound too, so listen: the voice can differ from the text. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
@@ -56,7 +57,7 @@ What comes after the folder is optional: a number runs that many talks from acro
 ```
 python3 tests/real/recordings.py recordings SINGING.ogg KNITTING.mp4
 GATE_USD=3 GATE_PORT=4031 GATE_FILE=spent.json node scripts/gate.mjs      # GATE_FILE keeps the count when it restarts. GATE_MOST_OUTPUT holds less for each call, to use the last of the money
-# the app on 3005, with OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL set to http://127.0.0.1:4031/v1
+NEXT_DIST_DIR=.next-test OPENAI_BASE_URL=http://127.0.0.1:4031/v1 CONTEXT_DEV_BASE_URL=http://127.0.0.1:4031/v1 npx next dev -p 3005   # stop dev:test first
 node --env-file=.env.development.local tests/real/sixteen.mjs recordings quality-results/real
 ```
 

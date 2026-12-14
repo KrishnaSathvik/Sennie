@@ -17,7 +17,8 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const talking = pathname === "/talk";
+  // The menu has it too, so only a recording offers it up here.
+  const offerNew = pathname.startsWith("/recordings");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
@@ -41,12 +42,12 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
         <button className="go" type="button" onClick={fresh}>
           <NewIcon /> New talk
         </button>
-        <Link className="go" href="/patterns" aria-current={pathname.startsWith("/patterns") ? "page" : undefined}>
+        <Link className="go" href="/patterns" onClick={() => setOpen(false)} aria-current={pathname.startsWith("/patterns") ? "page" : undefined}>
           <PatternsIcon /> Patterns
         </Link>
         <Earlier onOpen={() => setOpen(false)} onGone={fresh} />
         <ThemeSwitch />
-        <Link className="go last" href="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
+        <Link className="go last" href="/settings" onClick={() => setOpen(false)} aria-current={pathname === "/settings" ? "page" : undefined}>
           <SettingsIcon /> Settings
         </Link>
       </aside>
@@ -57,11 +58,11 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
             <MenuIcon /> Menu
           </button>
           {middle}
-          {talking ? null : (
+          {offerNew ? (
             <Link href="/talk">
               <NewIcon /> New talk
             </Link>
-          )}
+          ) : null}
         </header>
         {children}
       </div>

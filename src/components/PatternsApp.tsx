@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Example, fromTo, plural, Spark, TimeChart } from "@/components/charts";
 import { DownIcon, NextIcon } from "@/components/icons";
 import { MiniRing } from "@/components/Ring";
@@ -21,7 +21,9 @@ const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 export function PatternsApp() {
   const router = useRouter();
-  const asked = useSearchParams().get("period");
+  const params = useSearchParams();
+  const asked = params.get("period");
+  const example = params.get("example") !== null;
   const period = PERIODS.find((item) => item === asked) ?? "week";
   const [view, setView] = useState<PatternsView | null>(null);
   const [failed, setFailed] = useState(false);
@@ -29,7 +31,7 @@ export function PatternsApp() {
   useEffect(() => {
     let active = true;
     const load = () =>
-      readPatterns(period).then(
+      readPatterns(period, example).then(
         (found) => {
           if (!active) return;
           setView(found);
@@ -43,19 +45,21 @@ export function PatternsApp() {
       active = false;
       window.removeEventListener(CHANGED, load);
     };
-  }, [period]);
+  }, [period, example]);
 
   const stale = view?.period !== period;
   return (
     <Shell>
       <main className="page">
         <div>
-          <Periods options={PERIODS} chosen={period} onChoose={(item) => router.replace(`/patterns?period=${item}`, { scroll: false })} />
+          {view?.sample && !example ? null : <Periods options={PERIODS} chosen={period} onChoose={(item) => router.replace(`/patterns?period=${item}${example ? "&example" : ""}`, { scroll: false })} />}
           {failed ? (
             <>
               <h1>That did not load.</h1>
               <p className="lead">Check your connection and open this page again.</p>
             </>
+          ) : view?.sample && !example ? (
+            <Nothing />
           ) : view ? (
             <Example.Provider value={view.sample}>
               <div style={{ opacity: stale ? 0.5 : 1 }} aria-busy={stale} key={`${view.period}${view.starts}`}>
@@ -71,11 +75,32 @@ export function PatternsApp() {
   );
 }
 
-/** Nobody has an account before their first talk, so the example is made here. */
-export const readPatterns = async (period: Period) =>
-  (await read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`)) ?? samplePatterns(localMoment(zone()).day, period);
+/** Before the first talk there is nothing to show, and nothing is made up to fill it. */
+function Nothing() {
+  return (
+    <div className="nothing">
+      <h1>See what unfolds.</h1>
+      <p className="lead">As you talk, practice, learn and create with Lilt, this space becomes a reflection of what you’ve been doing.</p>
+      <p className="lead">Start a conversation to begin your history.</p>
+      <Link className="btn" href="/talk">
+        Start a conversation
+      </Link>
+      <Link className="link" href="/patterns?example">
+        See a made-up example
+      </Link>
+    </div>
+  );
+}
 
-export const ExampleNote = () => <p className="example">This is a made-up example. Yours starts with your first talk.</p>;
+/** Nobody has an account before their first talk, and then this says the same as the server: nothing of their own yet. */
+export const readPatterns = async (period: Period, example: boolean) =>
+  (example ? null : await read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`)) ?? samplePatterns(localMoment(zone()).day, period);
+
+export const ExampleNote = () => (
+  <p className="example">
+    This is a made-up example, not yours. <Link href="/patterns">Back to your Patterns</Link>
+  </p>
+);
 
 export function Waiting({ title }: { title?: string }) {
   return (
@@ -217,8 +242,9 @@ function Overview({ overview, period }: { overview: PatternsView["overview"]; pe
 /** One activity in short: how often, and the one thing about it worth seeing. */
 function Card({ section, period }: { section: PatternSection; period: Period }) {
   const family = FAMILY_OF[section.kind];
+  const example = useContext(Example);
   return (
-    <Link className="card" href={`/patterns/${section.kind}?${new URLSearchParams({ period, ...(section.label && { called: section.label }) })}`} data-family={family}>
+    <Link className="card" href={`/patterns/${section.kind}?${new URLSearchParams({ period, ...(section.label && { called: section.label }), ...(example && { example: "" }) })}`} data-family={family}>
       <span className="head">
         <MiniRing radius={15} seed={section.title.length} />
         <b>{section.title}</b>

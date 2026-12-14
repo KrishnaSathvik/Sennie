@@ -2,16 +2,21 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Clip } from "@/components/Clip";
-import { PlusIcon } from "@/components/icons";
+import { CameraIcon, FilmIcon, PlusIcon, SoundIcon, UploadIcon } from "@/components/icons";
 import { Sheet, Switch } from "@/components/Sheet";
-import { ACCEPT, fromFile, LIMITS, LIMITS_TEXT, Refused, type Draft } from "@/lib/client/media-file";
+import { ACCEPTS, fromFile, LIMITS, LIMITS_TEXT, Refused, type Draft } from "@/lib/client/media-file";
 import { usePlayer } from "@/lib/client/player";
 
 /** Ways to show Lilt something other than talking. */
-export function AddSheet({ room, original, onOriginal, onCamera, onFiles, onClose }: { room: number; original: boolean; onOriginal: (on: boolean) => void; onCamera: () => void; onFiles: (drafts: Draft[]) => void; onClose: () => void }) {
+export function AddSheet({ room, original, onOriginal, onCamera, onFiles, onClose }: { room: number; original: boolean; onOriginal: (on: boolean) => void; onCamera: (what: "photo" | "video") => void; onFiles: (drafts: Draft[]) => void; onClose: () => void }) {
   const picker = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+
+  function browse(accept: string) {
+    picker.current!.accept = accept;
+    picker.current!.click();
+  }
 
   async function pick(files: File[]) {
     if (files.length === 0) return;
@@ -30,29 +35,34 @@ export function AddSheet({ room, original, onOriginal, onCamera, onFiles, onClos
   }
 
   return (
-    <Sheet title="Show me something" onClose={onClose}>
-      <ul className="options">
+    <Sheet title="Share something" onClose={onClose}>
+      <ul className="options share">
+        {[
+          { icon: <CameraIcon />, name: "Take a photo", note: "Show Lilt what you’re looking at", act: () => onCamera("photo") },
+          { icon: <FilmIcon />, name: "Record a video", note: "Show what you’re doing", act: () => onCamera("video") },
+          { icon: <SoundIcon />, name: "Upload audio", note: "Music, recordings and sounds", act: () => browse(ACCEPTS.audio) },
+          { icon: <UploadIcon />, name: "Upload media", note: "Choose a photo or video", act: () => browse(ACCEPTS.media) },
+        ].map(({ icon, name, note, act }) => (
+          <li key={name}>
+            <button type="button" disabled={busy || room === 0} onClick={act}>
+              {icon}
+              <span>
+                {name}
+                <small>{note}</small>
+              </span>
+            </button>
+          </li>
+        ))}
         <li>
-          <button type="button" disabled={room === 0} onClick={onCamera}>
-            Record video
-          </button>
-        </li>
-        <li>
-          <button type="button" disabled={busy || room === 0} onClick={() => picker.current!.click()}>
-            {busy ? "Opening it" : "Upload a recording, photo or video"}
-            <small>{LIMITS_TEXT}</small>
-          </button>
-        </li>
-        <li>
-          <Switch name="Keep original sound" note="For music. Your phone stops cleaning up the sound, so wear headphones if something is playing." on={original} onChange={onOriginal} />
+          <Switch name="Keep original sound" note="For music. Use headphones if something is playing." on={original} onChange={onOriginal} />
         </li>
       </ul>
+      <p className="small" role="status">{busy ? "Opening it" : LIMITS_TEXT}</p>
       <input
         ref={picker}
         type="file"
         multiple
         hidden
-        accept={ACCEPT}
         onChange={(event) => {
           void pick([...event.target.files!]);
           event.target.value = "";

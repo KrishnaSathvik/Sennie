@@ -3,6 +3,8 @@
 .env*.local
 node_modules
 .next
+.next-test
+.lilt-spent.json
 out
 dist
 .vercel

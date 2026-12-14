@@ -4,6 +4,7 @@
 // is sent, at the most it could cost, and refused once the limit could be passed. Nothing typed, said or secret is logged.
 // To see what happens when making something breaks off halfway: /break cuts every such answer short, /mend stops that.
 // Set GATE_FILE to keep the count in a file, so that stopping and starting again does not give a fresh limit.
+// Set GATE_DAILY=1 to make it a limit for each day, which is how npm run dev uses it.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -27,14 +28,18 @@ const kindOf = (path) =>
   (/^(files(\/[\w-]+)?|containers\/[\w-]+\/files\/[\w-]+\/content)$/.test(path) ? "file" : null);
 
 const count = { astra: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
-let spent = FILE && existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")).spent : 0;
+const today = () => (process.env.GATE_DAILY ? new Date().toLocaleDateString("en-CA") : null);
+let day = today();
+const saved = FILE && existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
+let spent = saved && (saved.day ?? null) === day ? saved.spent : 0;
 let held = 0;
 let breaking = false;
 const dollars = (amount) => `$${amount.toFixed(3)}`;
 
-const keep = () => FILE && writeFileSync(FILE, JSON.stringify({ limit: LIMIT, spent: spent + held }));
+const keep = () => FILE && writeFileSync(FILE, JSON.stringify({ limit: LIMIT, day, spent: spent + held }));
 
 createServer(async (request, response) => {
+  if (day !== today()) [day, spent] = [today(), 0];
   if (request.url === "/spent") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ limit: LIMIT, spent, held, ...count }));
   if (request.url === "/break" || request.url === "/mend") {
     breaking = request.url === "/break";

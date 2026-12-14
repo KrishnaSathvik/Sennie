@@ -1,14 +1,14 @@
 import "server-only";
 
 /**
- * Where paid services live. Outside production this must point at the local stand-in
- * (npm run stand-in), so developing and testing never spend money by accident.
+ * Where paid services live. Outside production scripts/dev.mjs says where: the real services through a gate that
+ * limits what they cost (npm run dev), or the free stand-in (npm run dev:test). There is no going from one to the other.
  */
 function base(name: "OPENAI_BASE_URL" | "CONTEXT_DEV_BASE_URL", live: string): string {
   const set = process.env[name];
   if (set) return set;
   if (process.env.NODE_ENV === "production") return live;
-  throw new Error(`${name} is not set. Start the stand-in, or set it to ${live} to spend real money.`);
+  throw new Error(`${name} is not set. Start Lilt with npm run dev, or npm run dev:test for the stand-in.`);
 }
 
 async function call(service: string, url: string, key: string | undefined, body: BodyInit | object | null, init: RequestInit): Promise<Response> {

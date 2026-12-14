@@ -1,6 +1,6 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
-Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
+Needs the app for tests on 3002 (npm run dev:test), local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
   python3 tests/ui/run.py PICTURE_FOLDER [flow|care|beside|made|tried|screens|drawn|clean]
 "flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all eight.
 "care" has its own guest: help numbers while Lilt talks and when it cannot, and sound that is missing or broken.
@@ -8,10 +8,11 @@ Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in
 """
 import json, os, pathlib, re, subprocess, sys, urllib.request
 from playwright.sync_api import expect, sync_playwright
+from which_ai import only_stand_in
 
 expect.set_options(timeout=20_000)
 
-APP = os.environ.get("APP", "http://localhost:3001")
+APP = os.environ.get("APP", "http://localhost:3002")
 OUT = pathlib.Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 PART = sys.argv[2] if len(sys.argv) > 2 else "all"
 STATE, IDS = OUT / "guest.json", OUT / "ids.json"
@@ -52,7 +53,7 @@ def flow(p):
     quiet = lambda count: (expect(turns).to_have_count(count, timeout=40_000), page.wait_for_timeout(400))
 
     page.goto(APP + "/talk")
-    expect(page.get_by_text("bring it here")).to_be_visible()
+    expect(page.get_by_text("What’s on your mind today?")).to_be_visible()
     button("Type", exact=True).click()
     page.get_by_label("Type to Lilt").fill("I finally called my sister")
     page.keyboard.press("Enter")
@@ -99,7 +100,9 @@ def flow(p):
     button("Save this moment").click(); page.get_by_label("A note, if you like").fill("The quiet part"); button("Save", exact=True).click()
     expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); step("correct, helpful, save a moment")
 
-    button("Add", exact=True).click(); button("Record video").click()
+    button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
+    expect(page.locator(".ready li")).to_have_count(1); expect(page.locator(".ready")).to_contain_text("Photo"); page.locator(".ready img").wait_for(); button("Discard").click(); step("a photo from the camera")
+    button("Add", exact=True).click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-add.png"); button("Record a video").click()
     button("Start recording").click(timeout=15_000)
     page.wait_for_timeout(2500); page.screenshot(path=OUT / "flow-camera.png")
     button("Stop recording").click()
@@ -167,7 +170,12 @@ def flow(p):
     turns.last.get_by_role("button", name="More").click(); button("Delete this turn").click(); button("Delete it").click(); quiet(7); step("delete a turn")
 
     asked = len(calls())
-    button("Private").click(); expect(page.get_by_text("Same Lilt. A private conversation.")).to_be_visible()
+    button("Private").click(); expect(page.get_by_role("dialog")).to_contain_text("This talk stays as it is, in your talks."); page.screenshot(path=OUT / "flow-switch.png")
+    button("Stay here").click(); expect(button("Normal")).to_have_attribute("aria-pressed", "true"); expect(turns.last).to_be_visible()
+    button("Private").click(); button("Start a private talk").click(); expect(page.get_by_text("Not kept in your history")).to_be_visible(); assert "id=" not in page.url
+    # Before anything is said it is only a setting: no question, and what they wrote stays.
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("half a thought"); button("Normal").click(); expect(page.get_by_label("Type to Lilt")).to_have_value("half a thought")
+    button("Private").click(); expect(page.get_by_label("Type to Lilt")).to_have_value("half a thought"); button("Stop typing").click(); step("private is a setting, and never changes a talk that has begun")
     for words in ("my secret plan", "and one more thing"):
         button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
         page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
@@ -177,6 +185,8 @@ def flow(p):
     turns.last.get_by_role("button", name="Play your recording").click(); expect(turns.last.get_by_role("button", name="Stop", exact=True)).to_be_visible()
     page.screenshot(path=OUT / "flow-private.png")
     assert "id=" not in page.url
+    button("Normal").click(); expect(page.get_by_role("dialog")).to_contain_text("This private talk ends here"); button("Start a normal talk").click()
+    expect(page.locator(".turn")).to_have_count(0); expect(button("Normal")).to_have_attribute("aria-pressed", "true")
     page.goto(talk); quiet(7)
     button("Menu").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
     page.get_by_label("Search your talks").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
@@ -220,7 +230,7 @@ def care(p):
             found = {key: value for key, value in page.evaluate(CHECK).items() if value}
             if found: print("look", name, theme, width, found)
     page.route("**/voice/wait-*", lambda route: route.fulfill(status=404, body=""))  # "Give me a second" is not part of a reply.
-    page.goto(APP + "/talk"); expect(page.get_by_text("bring it here")).to_be_visible(timeout=60_000)
+    page.goto(APP + "/talk"); expect(page.get_by_text("What’s on your mind today?")).to_be_visible(timeout=60_000)
 
     # In danger: the numbers are there while it speaks, and fit the danger and the country.
     write("crisis, locked in")
@@ -261,7 +271,7 @@ def care(p):
     fresh = False; stuck("limit-in-danger", "still here", "That’s enough for today", 429)
     # Once the talk has moved on, something else going wrong does not bring the danger back.
     write("hello"); quiet(4); fresh = True; stuck("failed-after-danger", "hello", "That did not go through", 500)
-    page.goto(APP + "/talk"); expect(page.get_by_text("bring it here")).to_be_visible(timeout=30_000); fresh = True
+    page.goto(APP + "/talk"); expect(page.get_by_text("What’s on your mind today?")).to_be_visible(timeout=30_000); fresh = True
     stuck("limit", "hello", "That’s enough for today", 429); stuck("failed", "hello", "That did not go through", 500); stuck("offline", "hello", "No connection", None)
     step("a way to reach someone when the limit is used up, the server fails or there is no connection")
     page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
@@ -433,7 +443,7 @@ def tried(p):
 SCREENS = [
     ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?state=private"),
     ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
-    ("week", "/patterns"), ("month", "/patterns?period=month"), ("year", "/patterns?period=year"), ("activity", "/patterns/instrument_practice"),
+    ("week", "/patterns"), ("month", "/patterns?period=month"), ("year", "/patterns?period=year"), ("activity", "/patterns/instrument_practice"), ("example", "/patterns?example"), ("example-activity", "/patterns/instrument_practice?example"),
     ("settings", "/settings"), ("privacy", "/privacy"), ("terms", "/terms"),
 ]
 # Sideways scrolling, small targets and controls with no name.
@@ -551,6 +561,7 @@ def clean(p):
     browser.close()
 
 
+only_stand_in(APP)
 with sync_playwright() as p:
     if PART in ("all", "flow"): flow(p)
     if PART in ("all", "care"): care(p)

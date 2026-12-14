@@ -107,6 +107,7 @@ export function Ring({ mode, level }: { mode: RingMode; level?: React.RefObject<
     }
 
     function draw(time: number) {
+      if (!element.isConnected) return; // Leaving the page.
       const step = Math.min(0.05, (time - last) / 1000);
       last = time;
       const w = element.clientWidth;

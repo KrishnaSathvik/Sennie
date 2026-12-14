@@ -8,7 +8,7 @@ import { Help, HelpLink } from "@/components/Help";
 import { AddSheet, Preview, TypeBar } from "@/components/Composer";
 import { LockIcon, MicIcon, PlusIcon, StopIcon, TypeIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
-import { Sheet } from "@/components/Sheet";
+import { Confirm, Sheet } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
 import { SignIn } from "@/components/SignIn";
 import { TurnView } from "@/components/TurnView";
@@ -62,7 +62,7 @@ export function TalkApp() {
   const [text, setText] = useState("");
   const [media, setMedia] = useState<Draft[]>([]);
   const [typing, setTyping] = useState(false);
-  const [sheet, setSheet] = useState<"add" | "camera" | "save" | null>(forced === "save" ? "save" : null);
+  const [sheet, setSheet] = useState<"add" | "photo" | "video" | "save" | "switch" | null>(forced === "save" ? "save" : null);
   const conversation = useRef<string | null>(null);
   // Replies they spoke over. A private talk sends only the part that was heard, other talks say where it stopped.
   const cuts = useRef(new Map<string, number>());
@@ -226,8 +226,23 @@ export function TalkApp() {
     void talk.submit(message);
   }
 
-  function hide() {
+  // Whether a talk is kept never changes halfway. With something said or waiting, switching starts another talk, after asking.
+  const unsent = state === "offline" || state === "slow" || state === "failed";
+  const begun = !empty || unsent || (opened !== null && !loadFailed);
+  function choose(next: boolean) {
+    if (next === hidden) return;
+    if (begun) return setSheet("switch");
+    conversation.current = null;
+    setHidden(next);
+  }
+  function change() {
+    setSheet(null);
+    last.current = null; // Or leaving the address of the old talk would clear what they were writing.
     fresh();
+    // What was written but not sent belongs to them, so it comes along.
+    setText(text);
+    setMedia(media);
+    setTyping(typing);
     setHidden(!hidden);
     if (opened) window.history.replaceState(null, "", "/talk");
   }
@@ -236,9 +251,14 @@ export function TalkApp() {
     <Shell
       onNew={fresh}
       middle={
-        <button className="private" type="button" aria-pressed={hidden} disabled={busy} onClick={hide}>
-          <LockIcon /> {hidden ? "Private is on" : "Go private"}
-        </button>
+        <div className="seg privacy" role="group" aria-label="Keep this talk?">
+          <button type="button" aria-pressed={!hidden} disabled={busy} onClick={() => choose(false)}>
+            Normal
+          </button>
+          <button type="button" aria-pressed={hidden} disabled={busy} onClick={() => choose(true)}>
+            <LockIcon /> Private
+          </button>
+        </div>
       }
     >
       <main className="talk">
@@ -355,11 +375,11 @@ export function TalkApp() {
             </button>
           ) : state === "replying" ? null : (
             <>
-              <button type="button" onClick={() => setTyping(true)}>
-                <TypeIcon /> Type
-              </button>
               <button type="button" onClick={() => setSheet("add")}>
                 <PlusIcon /> Add
+              </button>
+              <button type="button" onClick={() => setTyping(true)}>
+                <TypeIcon /> Type
               </button>
             </>
           )}
@@ -403,20 +423,36 @@ export function TalkApp() {
           room={LIMITS.attachments - media.length}
           original={original}
           onOriginal={setOriginal}
-          onCamera={() => setSheet("camera")}
+          onCamera={setSheet}
           onFiles={(drafts) => {
             add(drafts);
             if (problem) reset();
           }}
           onClose={() => setSheet(null)}
         />
-      ) : sheet === "camera" ? (
+      ) : sheet === "photo" || sheet === "video" ? (
         <Camera
+          photo={sheet === "photo"}
           original={original}
           onDone={(draft) => {
             add([draft]);
             if (problem) reset();
           }}
+          onClose={() => setSheet(null)}
+        />
+      ) : sheet === "switch" ? (
+        <Confirm
+          title={hidden ? "Start a normal talk?" : "Start a private talk?"}
+          text={[
+            turns.length === 0 && !opened ? "" : hidden ? "This private talk ends here, and can’t be opened again." : "This talk stays as it is, in your talks.",
+            unsent ? "What did not go through is deleted." : "",
+            hidden ? "The new one is kept in your history." : "The new one is not kept in your history, memory or Patterns.",
+          ].filter(Boolean).join(" ")}
+          yes={hidden ? "Start a normal talk" : "Start a private talk"}
+          no="Stay here"
+          busy={false}
+          problem=""
+          onYes={change}
           onClose={() => setSheet(null)}
         />
       ) : sheet === "save" ? (
@@ -439,30 +475,21 @@ function newest(turns: Turn[]) {
   return [...found.values()].reverse();
 }
 
-/** What Lilt is for. The same for everyone: someone else may be looking at the screen, so nothing from before shows here. */
+/** The same for everyone: someone else may be looking at the screen, so nothing from before shows here. */
 function Opener({ hidden }: { hidden: boolean }) {
-  if (hidden) {
-    return (
-      <div className="opener">
-        <p className="say">Same Lilt. A private conversation.</p>
-        <p>Talk, play, share or explore without adding this conversation to your personal history.</p>
-        <ul className="fine">
-          <li>Not saved to conversation history</li>
-          <li>No new personal memories</li>
-          <li>Not included in Patterns</li>
-          <li>Recordings deleted from Lilt after processing</li>
-        </ul>
-        <p className="fine">
-          If a reply fails, its recording may stay for about a day so you can retry. AI providers still process what you share. <Link href="/privacy">Privacy policy</Link>
-        </p>
-      </div>
-    );
-  }
   return (
     <div className="opener">
-      <p className="say">Whatever you’re up to, bring it here.</p>
-      <p>Talk about your day, play something, share what you’re creating, or explore whatever you’re curious about.</p>
-      <p className="fine">Lilt is an AI for talking, music, video, photos, learning, research and making things together.</p>
+      <p className="say">What’s on your mind today?</p>
+      <p>Talk, play, show me something, or let’s create something together.</p>
+      {/* Both notes take their room, so nothing moves when switching. */}
+      <div className="fine" role="status">
+        <p data-off={hidden}>
+          Your conversation history and memory preferences are in <Link href="/settings">Settings</Link>.
+        </p>
+        <p data-off={!hidden}>
+          Not kept in your history, memory or Patterns. If a reply fails, its recording can stay for about a day so you can retry. AI providers still process what you share. <Link href="/privacy">Privacy policy</Link>
+        </p>
+      </div>
     </div>
   );
 }
