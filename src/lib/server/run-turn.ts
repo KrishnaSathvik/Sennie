@@ -10,6 +10,7 @@ import { findTurn, removeFiles } from "@/lib/server/turns";
 import { speak } from "@/lib/server/voice";
 import { addressIn, firstSentence, passages, readStringField, speakable } from "@/lib/reply-stream";
 import type { Creation, Music } from "@/lib/blocks";
+import { PLAIN_HELP, type Danger } from "@/lib/help";
 import { formatMetric, METRICS } from "@/lib/metrics";
 import { expected, noteName, sharpsIn } from "@/lib/score";
 import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
@@ -24,6 +25,8 @@ export type Job = {
   media: MediaRow[];
   day: string;
   hour: number;
+  /** Where their phone's clock says they are. Only for help numbers. */
+  country: string | null;
   voice: VoiceId;
   memoryOn: boolean;
   isPrivate: boolean;
@@ -52,10 +55,12 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       background,
       attempt?.told ?? null,
       (json) => {
-        // Observations are whole once the next field starts.
-        if (!noticed && json.includes('"intent"')) {
+        // Observations and danger are whole once the first thing to look up starts. In danger, the numbers come instead.
+        if (!noticed && json.includes('"look_up"')) {
           noticed = true;
-          const notes = notesIn(json);
+          const danger = readStringField(json, "danger")?.value as Danger | undefined;
+          const notes = danger ? [] : notesIn(json);
+          if (danger) send({ type: "help", danger, country: countryIn(readStringField(json, "country")?.value, job.country) });
           if (notes.length > 0) send({ type: "heard", notes });
         }
         voice.follow(json);
@@ -65,23 +70,32 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
 
     let more: Extra = { visits: [], numbers: [] };
     if (!voice.spoken()) {
-      const gathered = answer.crisis ? null : await gather(job, answer, send, onSpent);
+      const { danger } = answer;
+      const gathered = danger ? null : await gather(job, answer, send, onSpent);
       if (gathered) more = gathered;
-      if (gathered?.results || answer.crisis) {
-        const reply = await replyWith(job.typed, answer, gathered?.results ?? { safety: "They may be in danger. Nothing was looked up." }, background, voice.follow, onSpent);
+      if (gathered?.results || danger) {
+        const reply = await replyWith(job.typed, answer, gathered?.results ?? { safety: "They may be in danger. Nothing was looked up." }, background, (json) => voice.follow(json, danger), onSpent).catch((error) => {
+          if (!danger || voice.spoken()) throw error;
+          console.error("reply", String(error));
+          return { delivery: "soft" as const, reply: PLAIN_HELP[danger], written: null, make: null };
+        });
         answer = { ...answer, ...reply };
+        voice.follow(JSON.stringify(reply), danger); // Does nothing when it has all been said.
       }
     }
     if (!voice.spoken()) throw new Error("Astra wrote no reply");
     answer = { ...answer, reply: speakable(answer.reply) }; // Kept as it was spoken.
+    // Astra sometimes copies what was typed. Without a recording nothing was said, and it would show twice.
+    if (!job.media.some((item) => item.kind !== "image")) answer.transcript = "";
+    const shut = answer.danger !== null || answer.sensitive || background.afterDanger;
     // Two different counts of the same notes would only confuse.
     const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers.filter((item) => !attempt?.match || item.label !== METRICS.note_count.label)]);
-    const making = answer.crisis ? null : text(answer.make, 1500);
-    const changing = answer.adjust && !answer.crisis ? background.made[Math.round(answer.adjust.item) - 1] : undefined;
+    const making = answer.danger ? null : text(answer.make, 1500);
+    const changing = answer.adjust && !answer.danger ? background.made[Math.round(answer.adjust.item) - 1] : undefined;
     const state = changing && adjustedState(changing, answer.adjust!);
 
     const match = attempt?.match;
-    const measured = !answer.crisis && job.practice && match && (await insightsOn(job.userId)) ? { id: job.practice.id, ...match } : null;
+    const measured = !shut && job.practice && match && (await insightsOn(job.userId)) ? { id: job.practice.id, ...match } : null;
 
     const save = async (): Promise<Turn | null> => {
       const news = {
@@ -89,9 +103,9 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
         ...(measured ? { tried: { id: measured.id, result: { at: new Date().toISOString(), turnId: job.isPrivate ? null : job.id, right: share(measured), timingMs: measured.deviationMs } } } : {}),
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
-      if (!must(await db().rpc("save_turn", { p: payload(job, answer, more.visits) }))) return null;
+      if (!must(await db().rpc("save_turn", { p: payload(job, answer, more.visits, background.afterDanger) }))) return null;
       kept = true;
-      const opener = answer.crisis ? null : text(answer.opener, 160);
+      const opener = shut ? null : text(answer.opener, 160);
       if (opener || written || making) must(await db().from("turns").update({ opener, written, making }).eq("id", job.id).select("id"));
       // The reply is safe by now. If one of these fails, only the extra is missing.
       if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
@@ -130,17 +144,17 @@ export function speaker(voice: VoiceId, send: Send, onSpent: (spent: Spent) => v
     if (!clean) return;
     const ready = speak(clean, voice, delivery, onSpent);
     parts.push(Promise.all([ready, parts.at(-1)]).then(([audio]) => send({ type: "voice", audio, text: clean })));
-    parts.at(-1)!.catch(() => {}); // Reported by finished().
   };
   return {
-    follow(json: string) {
+    follow(json: string, known: Danger | null = null) {
       const reply = readStringField(json, "reply");
       if (!reply || spoken.length === reply.value.length) return;
       const words = reply.done ? reply.value.slice(spoken.length) : spoken ? null : firstSentence(reply.value);
       if (!words?.trim()) return;
       const delivery = (readStringField(json, "delivery")?.value ?? "even") as Delivery;
-      // Hard or urgent: one sentence at a time, so that none is left out. The crisis flag comes after the reply, too late to use here.
-      for (const part of passages(words, delivery === "soft" || delivery === "clear" ? 0 : 130)) say(part, delivery);
+      // Hard or urgent: one sentence at a time, so that none is left out.
+      const careful = known || readStringField(json, "danger") || delivery === "soft" || delivery === "clear";
+      for (const part of passages(words, careful ? 0 : 130)) say(part, delivery);
     },
     spoken: () => parts.length > 0,
     finished: () => Promise.all(parts),
@@ -160,6 +174,9 @@ async function fetchMedia(media: MediaRow): Promise<Attachment> {
   const blob = must(await db().storage.from("clips").download(media.path));
   return { kind: media.kind as MediaKind, type: media.type, seconds: media.seconds, bytes: Buffer.from(await blob.arrayBuffer()) };
 }
+
+/** A country they named themselves wins over their phone's clock. */
+const countryIn = (said: string | null | undefined, here: string | null) => (said && /^[A-Za-z]{2}$/.test(said.trim()) ? said.trim().toUpperCase() : here);
 
 const text = (value: string | null, most: number) => value?.trim().slice(0, most) || null;
 
@@ -191,18 +208,21 @@ function partsOf(job: Job, answer: Answer): Part[] {
       end_ms: at.end_ms ?? (media?.seconds ? Math.round(media.seconds * 1000) : null),
       project: text(item.project, 80),
       target: text(item.piece, 80),
+      measure: item.measure,
     };
   });
 }
 
-function payload(job: Job, answer: Answer, visits: Visit[]) {
+function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false) {
   const observations = answer.observations.slice(0, 4).flatMap((item) => {
     const media = pick(job, item.attachment);
     const description = text(item.note, 240);
     return description ? [{ media_id: media?.id ?? null, description, ...span(media, item.start, item.end), uncertainty: text(item.uncertainty, 160) }] : [];
   });
-  // A talk about being in danger is kept, but never named, remembered or counted as a topic.
-  if (answer.crisis) answer = { ...answer, activities: [], topics: [], memories: [], goals: [] };
+  // A talk about danger or something painful is kept, but never named, remembered or counted. save_turn holds to this too.
+  const { danger } = answer;
+  const shut = danger !== null || answer.sensitive || afterDanger;
+  if (shut) answer = { ...answer, activities: [], topics: [], goals: [], memories: danger ? [] : answer.memories.filter((item) => item.asked) };
   const activities = partsOf(job, answer);
   return {
     turn: {
@@ -216,13 +236,16 @@ function payload(job: Job, answer: Answer, visits: Visit[]) {
       transcript: answer.transcript,
       reply: answer.reply,
       delivery: answer.delivery,
-      crisis: answer.crisis,
+      crisis: danger !== null,
+      danger,
+      country: danger && countryIn(answer.country, job.country),
+      sensitive: shut,
     },
     media: job.media.map((item) => item.id),
-    observations,
-    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: answer.crisis ? "personal_conversation" : "other", label: null, title: answer.crisis ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null }],
+    observations: danger ? [] : observations,
+    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: shut ? "personal_conversation" : "other", label: null, title: shut ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null, measure: false }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
-    memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ ...item, content: item.content.trim().slice(0, 300) }] : [])) : [],
+    memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ kind: item.kind, content: item.content.trim().slice(0, 300) }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),
     research: visits.map(({ query, credits, found }) => ({ query, credits, sources: found })),
   };
@@ -239,7 +262,9 @@ function privateTurn(job: Job, answer: Answer, visits: Visit[], written: Written
     transcript: answer.transcript,
     reply: answer.reply,
     written,
-    crisis: answer.crisis,
+    crisis: answer.danger !== null,
+    danger: answer.danger,
+    country: answer.danger && countryIn(answer.country, job.country),
     media: [],
     heard: observations.map((item) => ({ text: item.description, mediaId: null, startMs: null, endMs: null, uncertainty: item.uncertainty })),
     activities: [],
@@ -362,7 +387,9 @@ async function gather(job: Job, answer: Answer, send: Send, onSpent: (spent: Spe
     else await step("earlier_talks", "recalling", () => recall(job.userId, job.conversationId, answer.recall!), "Their earlier talks could not be searched right now.");
   }
   if (answer.measure || answer.compare) {
-    const parts = partsOf(job, answer);
+    const all = partsOf(job, answer);
+    // They asked, so when no part was picked out it is all of it.
+    const parts = all.some((part) => part.measure) ? all : all.map((part) => ({ ...part, measure: true }));
     let measured: Measured[] = [];
     if (answer.measure || (!past && (await insightsOn(job.userId)))) {
       await step("measurements", answer.compare ? "comparing" : "measuring", async () => {
@@ -392,7 +419,7 @@ async function gather(job: Job, answer: Answer, send: Send, onSpent: (spent: Spe
 
 /** What goes on the screen. Astra writes the steps, and every number comes from measuring. */
 function writtenFor(answer: Answer, numbers: Written["numbers"]): Written | null {
-  if (answer.crisis) return null;
+  if (answer.danger) return null;
   const items = (answer.written?.items ?? []).map((item) => speakable(item).slice(0, 240)).filter(Boolean).slice(0, 6);
   if (items.length === 0 && numbers.length === 0) return null;
   return { title: items.length > 0 ? text(answer.written!.title, 80) : null, items, numbers };
@@ -421,7 +448,7 @@ async function measure(media: MediaRow[], parts: Part[], transcript: string): Pr
       kind: item.kind,
       // With two recordings, nobody can tell which words belong to which.
       transcript: timed.length === 1 ? transcript : "",
-      segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms })),
+      segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms, measure: part.measure })),
     }),
     signal: AbortSignal.timeout(45_000),
   });

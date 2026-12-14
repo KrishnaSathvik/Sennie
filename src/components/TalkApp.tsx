@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera } from "@/components/Camera";
+import { Help, HelpLine } from "@/components/Help";
 import { AddSheet, Preview, TypeBar } from "@/components/Composer";
 import { LockIcon, MicIcon, PlusIcon, StopIcon, TypeIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
@@ -210,6 +211,8 @@ export function TalkApp() {
   const empty = turns.length === 0;
   const preparing = media.length > 0 && !busy && !problem;
   const writing = typing && !busy && !preparing;
+  const danger = talk.help ?? (problem ? turns.findLast((turn) => turn.danger) : undefined);
+  const inDanger = danger?.danger && (state === "thinking" || state === "replying" || problem) ? { danger: danger.danger, country: danger.country } : null;
   const mode: RingMode = busy ? state : problem ? "problem" : empty ? "idle" : "chat";
   const resting = state === "thinking" || state === "limit";
 
@@ -299,8 +302,14 @@ export function TalkApp() {
           </div>
         ) : null}
         {state === "replying" ? (
-          <div className="live">
+          <div className="live" data-help={inDanger !== null}>
             <Caption words={talk.words} clock={talk.clock} />
+          </div>
+        ) : null}
+
+        {inDanger ? (
+          <div className="help-now">
+            <Help {...inDanger} />
           </div>
         ) : null}
 
@@ -315,6 +324,7 @@ export function TalkApp() {
               <>
                 <b>{problem[0]}</b>
                 <span>{problem[1]}</span>
+                {state !== "denied" && !inDanger ? <HelpLine /> : null}
               </>
             ) : state === "replying" ? (
               <span>Tap to jump in</span>

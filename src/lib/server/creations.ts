@@ -47,7 +47,7 @@ export async function onScreen(userId: string, conversationId: string, memoryOn:
   const ask = () => db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).order("created_at", { ascending: false });
   const [here, before] = await Promise.all([
     ask().eq("turns.conversation_id", conversationId).limit(20),
-    memoryOn ? ask().neq("turns.conversation_id", conversationId).limit(12) : { data: [], error: null },
+    memoryOn ? ask().neq("turns.conversation_id", conversationId).eq("turns.sensitive", false).limit(12) : { data: [], error: null },
   ]);
   const newest = new Map<string, Creation>();
   const tries = new Map<string, Creation["tries"]>();

@@ -1,5 +1,6 @@
 import type { ActivityKind } from "./activities.ts";
 import type { Creation, State, Try } from "./blocks.ts";
+import type { Danger } from "./help.ts";
 
 export type VoiceId = "calm" | "playful" | "neutral";
 export type MediaKind = "audio" | "video" | "image";
@@ -49,6 +50,9 @@ export type Turn = {
   reply: string;
   written: Written | null;
   crisis: boolean;
+  /** Which danger, and where they are, so that the right help is shown. */
+  danger: Danger | null;
+  country: string | null;
   media: Media[];
   heard: Observation[];
   activities: Activity[];
@@ -92,8 +96,10 @@ export type TurnEvent =
   | { type: "stage"; stage: "understanding" | "researching" | "opening" | "recalling" | "comparing" | "measuring" | "thinking" }
   /** What Lilt noticed, before it replies. */
   | { type: "heard"; notes: string[] }
-  /** One spoken piece (base64 MP3) and its words, for captions. */
-  | { type: "voice"; audio: string; text: string }
+  /** They may be in danger. Comes before the first spoken word, so the numbers are there while Lilt talks. */
+  | { type: "help"; danger: Danger; country: string | null }
+  /** One spoken piece (base64 MP3) and its words, for captions. Without sound when the voice failed: then it is read. */
+  | { type: "voice"; audio: string | null; text: string }
   | { type: "voice-end" }
   /** Last line on success. In a private talk the turn is real but was not stored. */
   | { type: "saved"; turn: Turn }

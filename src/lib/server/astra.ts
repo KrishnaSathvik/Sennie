@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { ACTIVITY_KINDS } from "@/lib/activities";
 import { blockSchema } from "@/lib/blocks";
+import { DANGERS } from "@/lib/help";
 import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
 import { followUpPrompt, listenPrompt, REFLECT } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
@@ -18,12 +19,15 @@ const seconds = z.number().nullable();
 const delivery = z.enum(["soft", "even", "lifted", "clear"]);
 const written = z.object({ title: z.string(), items: z.array(z.string()) }).nullable();
 
-// Order matters: it is the order Astra writes in. What it noticed shows first, then Lilt speaks, then the rest.
+// Order matters: it is the order Astra writes in. Danger is settled before anything is shown, looked up or said. Then Lilt speaks, then the rest.
 const answerSchema = z.object({
   observations: z.array(
     z.object({ attachment: z.number().nullable(), note: z.string(), start: seconds, end: seconds, uncertainty: z.string().nullable() }),
   ),
   intent: z.string(),
+  danger: z.enum(DANGERS).nullable(),
+  country: z.string().nullable(),
+  sensitive: z.boolean(),
   look_up: z.string().nullable(),
   open_link: z.boolean(),
   recall: z.string().nullable(),
@@ -49,13 +53,13 @@ const answerSchema = z.object({
       end: seconds,
       project: z.string().nullable(),
       piece: z.string().nullable(),
+      measure: z.boolean(),
     }),
   ),
   topics: z.array(z.string()),
-  memories: z.array(z.object({ kind: z.enum(["person", "ongoing_activity", "preference", "plan", "fact"]), content: z.string() })),
+  memories: z.array(z.object({ kind: z.enum(["person", "ongoing_activity", "preference", "plan", "fact"]), content: z.string(), asked: z.boolean() })),
   goals: z.array(z.object({ content: z.string(), kind: z.enum(ACTIVITY_KINDS).nullable() })),
   opener: z.string().nullable(),
-  crisis: z.boolean(),
 });
 const followUpSchema = z.object({ make: z.string().nullable(), delivery, reply: z.string(), written });
 const makeSchema = z.object({ asked: z.array(z.string()), items: z.array(z.object({ replaces: z.number().nullable(), block: blockSchema })) });
@@ -78,6 +82,10 @@ export type Background = {
   shown: string[];
   /** Today's limits leave nothing for making things. */
   full?: boolean;
+  /** Numbers Lilt may say, for where their phone is. */
+  help: string;
+  /** Something earlier in this talk was about danger, so nothing of it is kept for later. */
+  afterDanger: boolean;
 };
 
 export type Spent = { service: string; input: number; output: number; microUsd: number };
@@ -103,6 +111,7 @@ export async function listen(
 ): Promise<Answer> {
   const known = [
     `It is ${background.when} for them.`,
+    background.help,
     block("What you remember about them", background.memories),
     block("Goals they set", background.goals),
     block("Known names of topics, pieces and projects", background.names),
@@ -143,20 +152,23 @@ export function replyWith(
   onText: (json: string) => void,
   onSpent: (spent: Spent) => void,
 ): Promise<z.infer<typeof followUpSchema>> {
-  const { observations, intent, transcript, activities, look_up, recall, adjust, make } = answer;
+  const { observations, intent, transcript, activities, look_up, recall, adjust, make, danger, sensitive } = answer;
   const asked = { open_link: answer.open_link, compare: answer.compare, measure: answer.measure };
   const text = [
+    background.help,
     block("What you remember about them", background.memories),
     earlierTalk(background.earlier.slice(-3)),
     onTheScreen(background.shown),
     nothingLeft(background.full),
     `They typed: ${typed || "(nothing)"}`,
-    `Your notes: ${JSON.stringify({ observations, intent, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
+    `Your notes: ${JSON.stringify({ observations, intent, danger, sensitive, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
     `Results: ${JSON.stringify(results)}`,
   ];
   return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, onSpent, {
     // Astra itself says when something needs thought. Several results at once do too.
     effort: answer.think || Object.keys(results).length > 1 ? "medium" : "low",
+    // In danger nobody should wait long: after this, plain words written beforehand are spoken.
+    patience: danger ? 20_000 : undefined,
   });
 }
 
@@ -241,7 +253,7 @@ async function ask<T extends z.ZodType>(
   shape: T,
   onText: (json: string) => void,
   onSpent: (spent: Spent) => void,
-  { video = false, effort, most = MOST_TOKENS }: { video?: boolean; effort: Effort; most?: number },
+  { video = false, effort, most = MOST_TOKENS, patience = 180_000 }: { video?: boolean; effort: Effort; most?: number; patience?: number },
 ): Promise<z.infer<T>> {
   const { $schema: _, ...schema } = z.toJSONSchema(shape);
   const response = await openai(
@@ -257,7 +269,7 @@ async function ask<T extends z.ZodType>(
       ...(video ? { tools: [{ type: "video_read", execution: "server" }] } : {}),
       text: { format: { type: "json_schema", name, strict: true, schema } },
     },
-    { signal: AbortSignal.timeout(180_000) },
+    { signal: AbortSignal.timeout(patience) },
   );
   let json = "";
   let finished = false;

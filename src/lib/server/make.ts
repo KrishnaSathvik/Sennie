@@ -150,6 +150,7 @@ async function heardIn(turn: Turn, userId: string): Promise<Heard | null> {
       .select("media_id, kind, turn_id, turns!inner(conversation_id), media_assets!inner(path, kind, seconds, analysis_runs(artifacts))")
       .eq("user_id", userId)
       .eq("turns.conversation_id", turn.conversationId)
+      .eq("excluded", false) // Left out means left out: not listened to again either.
       .in("kind", (Object.keys(FAMILY_OF) as ActivityKind[]).filter((kind) => FAMILY_OF[kind] === "music"))
       .neq("media_assets.kind", "image")
       .order("created_at", { ascending: false })

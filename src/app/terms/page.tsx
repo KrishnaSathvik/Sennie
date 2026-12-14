@@ -18,7 +18,7 @@ export default function TermsPage() {
       <p>Lilt is an AI you can talk to, play something for, or show what you are making. Its replies and its voice are made by AI.</p>
 
       <h2>What Lilt is not</h2>
-      <p>Lilt is not therapy, and it does not give medical advice. It is not a crisis service and nobody is watching your talks. If you are in danger, call your local emergency number. In the US and Canada you can call or text 988 at any time. Elsewhere, findahelpline.com lists free lines.</p>
+      <p>Lilt is not therapy, and it does not give medical advice. It is not a crisis service and nobody is watching your talks. If you are in danger, call your local emergency number. In the US and Canada you can call or text 988 at any time. Elsewhere, <a href="https://findahelpline.com">findahelpline.com</a> lists free lines. Help numbers in Lilt were checked on December 13, 2026, and can change.</p>
 
       <h2>It can be wrong</h2>
       <p>Lilt can mishear, misread and make mistakes. Measurements marked “estimated” are estimates. Check anything that matters, and look at the sources when there are some.</p>

@@ -2,6 +2,7 @@
 //   GATE_USD=2 node scripts/gate.mjs
 // Then point OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL at http://127.0.0.1:4030/v1. Each call is counted before it
 // is sent, at the most it could cost, and refused once the limit could be passed. Nothing typed, said or secret is logged.
+// To see what happens when making something breaks off halfway: /break cuts every such answer short, /mend stops that.
 // Set GATE_FILE to keep the count in a file, so that stopping and starting again does not give a fresh limit.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -28,12 +29,17 @@ const kindOf = (path) =>
 const count = { astra: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
 let spent = FILE && existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")).spent : 0;
 let held = 0;
+let breaking = false;
 const dollars = (amount) => `$${amount.toFixed(3)}`;
 
 const keep = () => FILE && writeFileSync(FILE, JSON.stringify({ limit: LIMIT, spent: spent + held }));
 
 createServer(async (request, response) => {
   if (request.url === "/spent") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ limit: LIMIT, spent, held, ...count }));
+  if (request.url === "/break" || request.url === "/mend") {
+    breaking = request.url === "/break";
+    return response.writeHead(200).end();
+  }
   const chunks = [];
   for await (const chunk of request) chunks.push(chunk);
   let body = Buffer.concat(chunks);
@@ -48,10 +54,12 @@ createServer(async (request, response) => {
 
   let most = 0;
   let extra = 0;
+  let cut = false;
   if (kind === "astra") {
     const asked = JSON.parse(body);
     asked.max_output_tokens = Math.min(asked.max_output_tokens ?? MOST_OUTPUT, MOST_OUTPUT);
     body = Buffer.from(JSON.stringify(asked));
+    cut = breaking && asked.text?.format?.name === "make";
     extra = asked.tools?.some((tool) => tool.type === "code_interpreter") ? CONTAINER : 0;
     most = extra + MOST_INPUT_USD[asked.tools?.length ? "video" : "other"] + (asked.max_output_tokens * PRICE.output) / 1e6;
   } else if (kind === "voice") most = JSON.parse(body).input.length * 20e-6;
@@ -75,8 +83,11 @@ createServer(async (request, response) => {
     const parts = [];
     for await (const chunk of answer.body ?? []) {
       if (kind === "astra" || kind === "picture") parts.push(Buffer.from(chunk));
-      response.write(chunk);
+      // The rest is still read after a cut, so that what it cost is known.
+      if (!cut || parts.length < 12) response.write(chunk);
+      else if (!response.destroyed) response.destroy();
     }
+    if (cut) console.log("broke off on purpose");
     response.end();
     if (!answer.ok) cost = 0;
     else if (kind === "astra" || kind === "picture") {

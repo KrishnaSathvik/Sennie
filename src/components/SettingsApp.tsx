@@ -131,7 +131,7 @@ export function SettingsApp() {
 
           <section>
             <h2>Patterns</h2>
-            <Switch name="Measure my recordings" note="Counts and measures what you share, so Patterns has something to show." on={me.insightsEnabled} disabled={!account} onChange={(on) => void change({ insightsEnabled: on })} />
+            <Switch name="Measure my recordings" note="Only when you practise speaking, singing or playing, or ask for it. Never an ordinary talk." on={me.insightsEnabled} disabled={!account} onChange={(on) => void change({ insightsEnabled: on })} />
           </section>
 
           <section>

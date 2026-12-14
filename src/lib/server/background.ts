@@ -3,6 +3,7 @@ import { db, must } from "@/lib/server/db";
 import type { Background } from "@/lib/server/astra";
 import { nameOf, type ActivityKind } from "@/lib/activities";
 import type { Creation } from "@/lib/blocks";
+import { countryOf, helpInWords } from "@/lib/help";
 import { claimFor, listed, onScreen } from "@/lib/server/creations";
 import { heardPart, notThere } from "@/lib/reply-stream";
 
@@ -23,9 +24,11 @@ export async function gatherBackground(
   const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" }).format(new Date());
   const mine = (table: string, fields: string) => db().from(table).select(fields).eq("user_id", userId);
   const [talk, made] = earlier ? [earlier, shownHere] : await Promise.all([recent(userId, conversationId), onScreen(userId, conversationId, memoryOn)]);
-  const here = earlier ? null : new Set(must(await db().from("turns").select("id").eq("user_id", userId).eq("conversation_id", conversationId).limit(500)).map((row) => row.id as string));
+  const said = earlier ? null : must(await db().from("turns").select("id, crisis").eq("user_id", userId).eq("conversation_id", conversationId).limit(500));
+  const here = said && new Set(said.map((row) => row.id as string));
+  const always = { when, help: helpInWords(countryOf(zone)), afterDanger: said?.some((row) => row.crisis) ?? false };
   const shown = listed(made, here);
-  if (!memoryOn) return { when, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, shown, made };
+  if (!memoryOn) return { ...always, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, shown, made };
 
   const words = wordsIn(typed, 4);
   const [memories, goals, projects, targets, labels, topics, sessions, matches] = await Promise.all([
@@ -38,12 +41,14 @@ export async function gatherBackground(
     mine("activities", "kind, label, title, created_at, turns!inner(conversation_id, observations(description))")
       .eq("excluded", false)
       .eq("turns.crisis", false)
+      .eq("turns.sensitive", false)
       .neq("turns.conversation_id", conversationId)
       .order("created_at", { ascending: false })
       .limit(8),
     words.length > 0
       ? mine("turns", "created_at, request_text, transcript, reply")
           .eq("crisis", false) // Never brought up again by Lilt.
+          .eq("sensitive", false)
           .neq("conversation_id", conversationId)
           .textSearch("search", words.join(" | "), { config: "simple" })
           .order("created_at", { ascending: false })
@@ -55,7 +60,7 @@ export async function gatherBackground(
   type Session = { kind: ActivityKind; label: string | null; title: string; created_at: string; turns: { observations: { description: string }[] } };
   type Match = { created_at: string; request_text: string; transcript: string; reply: string };
   return {
-    when,
+    ...always,
     memories: contents(memories),
     goals: contents(goals),
     names: [...new Set([...names(projects), ...names(targets), ...(must(labels) as unknown as { label: string }[]).map((row) => row.label), ...names(topics)])].slice(0, 60),
@@ -94,19 +99,22 @@ async function recent(userId: string, conversationId: string): Promise<Backgroun
 /** Their own earlier talks about something, for when they ask about it out loud. */
 export async function recall(userId: string, conversationId: string, about: string): Promise<object[] | string> {
   const words = wordsIn(about, 3);
-  if (words.length === 0) return "Nothing was found.";
+  // A painful talk could come up by a word it shares with another, so those are never searched.
+  const none = "Nothing was found. Talks about something painful or private are never searched. They can open those themselves under earlier talks.";
+  if (words.length === 0) return none;
   const rows = must(
     await db()
       .from("turns")
       .select("created_at, request_text, transcript, reply, observations(description)")
       .eq("user_id", userId)
       .eq("crisis", false)
+      .eq("sensitive", false)
       .neq("conversation_id", conversationId)
       .textSearch("search", words.join(" | "), { config: "simple" })
       .order("created_at", { ascending: false })
       .limit(5),
   );
-  if (rows.length === 0) return "Nothing was found.";
+  if (rows.length === 0) return none;
   return rows.map((row) => ({
     date: row.created_at.slice(0, 10),
     they_said: `${row.request_text} ${row.transcript}`.trim().slice(0, 1200),

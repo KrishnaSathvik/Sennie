@@ -25,7 +25,7 @@ async function guest() {
 }
 
 /** One saved turn with one recording and one activity, finished measuring. */
-function seed(who, day, { kind = "personal_conversation", seconds = 60, target, project, language, measured = {}, quality = "valid", reference, topics = [], conversation = uuid(), media = "audio", excluded = false, run = "done" } = {}) {
+function seed(who, day, { kind = "personal_conversation", seconds = 60, target, project, language, measured = {}, quality = "valid", reference, topics = [], conversation = uuid(), media = "audio", excluded = false, run = "done", measure = run !== null } = {}) {
   const [turn, asset, activity] = [uuid(), uuid(), uuid()];
   const targetId = target && `(select id from practice_targets where user_id='${who.id}' and kind=${q(kind)} and lower(name)=lower(${q(target)}))`;
   const projectId = project && `(select id from projects where user_id='${who.id}' and lower(name)=lower(${q(project)}))`;
@@ -37,8 +37,8 @@ function seed(who, day, { kind = "personal_conversation", seconds = 60, target, 
     insert into media_assets (id, user_id, turn_id, kind, path, type, seconds, status) values ('${asset}', '${who.id}', '${turn}', '${media}', '${who.id}/${asset}', 'audio/mp4', ${seconds}, 'ready');
     ${target ? `insert into practice_targets (user_id, kind, name) values ('${who.id}', ${q(kind)}, ${q(target)}) on conflict do nothing;` : ""}
     ${project ? `insert into projects (user_id, name) values ('${who.id}', ${q(project)}) on conflict do nothing;` : ""}
-    insert into activities (id, user_id, turn_id, media_id, kind, title, language, target_id, project_id, excluded)
-      values ('${activity}', '${who.id}', '${turn}', '${asset}', ${q(kind)}, 'A title', ${q(language)}, ${targetId ?? "null"}, ${projectId ?? "null"}, ${excluded});
+    insert into activities (id, user_id, turn_id, media_id, kind, title, language, target_id, project_id, excluded, measure)
+      values ('${activity}', '${who.id}', '${turn}', '${asset}', ${q(kind)}, 'A title', ${q(language)}, ${targetId ?? "null"}, ${projectId ?? "null"}, ${excluded}, ${measure});
     ${run ? `insert into analysis_runs (user_id, turn_id, media_id, status, artifacts) values ('${who.id}', '${turn}', '${asset}', '${run}', '{"peaks":[0.5]}');` : ""}
     ${Object.entries(measured).map(([metric, value]) => `insert into measurements (user_id, activity_id, media_id, metric, value, unit, start_ms, end_ms, method, method_version, quality, reference_id)
       values ('${who.id}', '${activity}', '${asset}', '${metric}', ${value}, 'x', 0, ${seconds * 1000}, 'm', '1', '${quality}', ${q(reference)});`).join("")}
@@ -151,7 +151,7 @@ test("measuring again queues once, even when asked five times at once", async ()
   await a.call("analysis", "POST", { turnId: s.first.turn });
   assert.equal(jobs(s.first.media), 1);
   // A recording saved while insights were off has no run yet.
-  const fresh = seed(a, today, { run: null });
+  const fresh = seed(a, today, { run: null, measure: true });
   await Promise.all([a.call("analysis", "POST", { turnId: fresh.turn }), a.call("analysis", "POST", { turnId: fresh.turn })]);
   assert.equal(jobs(fresh.media), 1);
   assert.equal((await a.call("analysis", "POST", { turnId: s.paint.turn })).body.queued, false);

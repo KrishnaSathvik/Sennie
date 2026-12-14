@@ -1,6 +1,7 @@
 "use client";
 
 import { squash } from "@/lib/client/media-file";
+import { BREATH, readingTime, spokenPart } from "@/lib/pacing";
 
 /** One audio context for the mic, Lilt's voice and the shape. Phones only allow it after a tap. */
 let context: AudioContext | null = null;
@@ -154,24 +155,36 @@ export class Speaker {
   /** Seconds on the clock the caption times are written in. */
   now = () => this.audio.currentTime;
 
-  play(data: ArrayBuffer, onStart?: (sound: AudioBuffer, at: number) => void): Promise<void> {
-    const decoded = this.audio.decodeAudioData(data);
-    decoded.catch(() => {}); // Surfaces through the queue below.
+  /**
+   * Plays one piece after the ones before it, with the same breath between them. A piece without sound, or one that
+   * cannot be played, is shown long enough to read. It never stops the pieces after it.
+   */
+  play(data: ArrayBuffer | null, text: string, onStart?: (sound: AudioBuffer | null, at: number) => void): Promise<void> {
+    const decoded = data ? this.audio.decodeAudioData(data).catch((error) => (console.error("voice", String(error)), null)) : Promise.resolve(null);
     this.queue = this.queue.then(async () => {
       const buffer = await decoded;
       if (this.stopped) return;
-      onStart?.(buffer, this.audio.currentTime);
+      if (!buffer) {
+        if (!text) return;
+        onStart?.(null, this.audio.currentTime);
+        return this.rest(readingTime(text));
+      }
+      const { from, to } = spokenPart(buffer.getChannelData(0), buffer.sampleRate);
+      onStart?.(buffer, this.audio.currentTime - from);
       await new Promise<void>((resolve) => {
         const source = this.audio.createBufferSource();
         source.buffer = buffer;
         source.connect(this.analyser);
         source.onended = () => resolve();
         this.current = source;
-        source.start();
+        source.start(0, from, to - from);
       });
+      if (!this.stopped) await this.rest(BREATH);
     });
     return this.queue;
   }
+
+  private rest = (seconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, seconds * 1000));
 
   stop() {
     this.stopped = true;
@@ -180,8 +193,9 @@ export class Speaker {
   }
 }
 
-/** When each word begins, in seconds: its share of the letters, laid over only the parts of the sound that are not silent. */
-export function wordTimes(words: string[], sound: AudioBuffer): number[] {
+/** When each word begins, in seconds: its share of the letters, laid over only the parts of the sound that are not silent. Without sound they all show at once. */
+export function wordTimes(words: string[], sound: AudioBuffer | null): number[] {
+  if (!sound) return words.map(() => 0);
   const samples = sound.getChannelData(0);
   const size = Math.round(sound.sampleRate / 50);
   const voiced: number[] = [];

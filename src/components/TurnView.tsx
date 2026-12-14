@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useState } from "react";
 import { Clip } from "@/components/Clip";
+import { Help } from "@/components/Help";
 import { DownIcon, EditIcon } from "@/components/icons";
 import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
 import { nameOf } from "@/lib/activities";
@@ -75,7 +76,7 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
         </div>
         {shown === "heard" ? <Heard notes={turn.heard} /> : null}
         {shown === "sources" ? <Sources items={turn.sources} fixed={hidden} onChange={(sources) => onChange({ ...turn, sources })} /> : null}
-        {turn.crisis ? <Help /> : null}
+        {turn.danger ? <Help danger={turn.danger} country={turn.country} /> : null}
       </div>
       {correcting ? (
         <CorrectSheet
@@ -220,29 +221,5 @@ export function Sources({ items, fixed, onChange }: { items: Source[]; fixed?: b
       </ul>
       {problem ? <p className="problem small" role="alert">That did not save. Try again.</p> : null}
     </>
-  );
-}
-
-
-function Help() {
-  return (
-    <div className="help">
-      <b>Talk to a person now</b>
-      <div>
-        <a className="btn" href="tel:988">
-          Call 988
-        </a>
-        <a className="btn quiet" href="sms:988">
-          Text 988
-        </a>
-      </div>
-      <small>
-        US and Canada, any time. Elsewhere, find a line at{" "}
-        <a href="https://findahelpline.com" target="_blank" rel="noreferrer">
-          findahelpline.com
-        </a>
-        . Hurt or threatened by someone? In the US, call <a href="tel:18007997233">1-800-799-7233</a>. In danger now? Call your local emergency number.
-      </small>
-    </div>
   );
 }

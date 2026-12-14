@@ -5,7 +5,7 @@ import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/crea
 import type { Media, Source, Turn, Written } from "@/lib/types";
 
 /** Everything needed to show a turn, in one query. */
-export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, written, making,
+export const TURN_FIELDS = `id, conversation_id, created_at, request_text, transcript, reply, delivery, crisis, danger, country, written, making,
   media_assets!media_assets_turn_id_fkey(id, kind, type, seconds, peaks, created_at),
   observations(media_id, description, start_ms, end_ms, uncertainty, created_at),
   activities(id, kind, label, title, media_id, start_ms, end_ms, excluded, projects(name), practice_targets(name)),
@@ -22,6 +22,8 @@ type Row = {
   reply: string;
   delivery: string;
   crisis: boolean;
+  danger: Turn["danger"];
+  country: string | null;
   written: Written | null;
   making: string | null;
   creations: CreationRow[];
@@ -55,6 +57,8 @@ export function toTurn(value: unknown): Turn {
     reply: row.reply,
     written: row.written,
     crisis: row.crisis,
+    danger: row.danger,
+    country: row.country,
     media: [...row.media_assets]
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map(({ id, kind, type, seconds, peaks }) => ({ id, kind, type, seconds, peaks })),

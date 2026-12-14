@@ -1,8 +1,9 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
 Needs the app on 3001, local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
-  python3 tests/ui/run.py PICTURE_FOLDER [flow|beside|made|tried|screens|drawn|clean]
-"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all seven.
+  python3 tests/ui/run.py PICTURE_FOLDER [flow|care|beside|made|tried|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all eight.
+"care" has its own guest: help numbers while Lilt talks and when it cannot, and sound that is missing or broken.
 "tried" goes on from "made". "beside" and "made" each have their own guest and need the worker on 4020.
 """
 import json, os, pathlib, re, subprocess, sys, urllib.request
@@ -32,7 +33,7 @@ def make(name, *args):
 def watch(page):
     # The ones left out are failures made on purpose below.
     page.on("pageerror", lambda e: problems.append(f"{page.url} {e}"))
-    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)|make Error: make 502|leak=1|The document is sandboxed", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)|make Error: make 502|voice EncodingError|leak=1|The document is sandboxed", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
 
 
 def step(name):
@@ -44,7 +45,7 @@ def flow(p):
     big = make("big.wav", "-f", "lavfi", "-i", "anoisesrc=d=100:a=0.3", "-ar", "48000", "-ac", "2")
     photo = make("plant.png", "-f", "lavfi", "-i", "testsrc=d=1:s=640x480", "-frames:v", "1")
     browser = p.chromium.launch(args=FAKE)
-    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone", "camera"])
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone", "camera"], timezone_id="America/Chicago")
     page = context.new_page(); watch(page)
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     turns = page.locator("article.turn")
@@ -149,7 +150,7 @@ def flow(p):
     button("Stop typing").click(); page.reload(); quiet(6); step("cancel gives the words back and saves nothing")
 
     page.evaluate("localStorage.removeItem('lilt-save-offered')")  # Nothing may cover the help numbers, not even this.
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("crisis"); page.keyboard.press("Enter"); quiet(7)
+    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("crisis"); page.keyboard.press("Enter"); expect(page.locator(".help-now").get_by_role("link", name="Call 988")).to_be_visible(timeout=20_000); quiet(7)
     expect(page.get_by_role("link", name="Call 988")).to_be_visible(); page.wait_for_timeout(1500)
     expect(page.get_by_role("heading", name="Keep this talk")).to_have_count(0); page.evaluate("localStorage.setItem('lilt-save-offered', 'yes')"); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
 
@@ -181,6 +182,78 @@ def flow(p):
     expect(page.get_by_text("The quiet part")).to_be_visible();
     IDS.write_text(json.dumps({"talk": talk, "recording": piano_turn["id"]}))
     context.storage_state(path=STATE); browser.close()
+
+
+# Every sound the page starts: when, and for how long. And every caption it shows.
+WATCH = """
+  window.sounds = []; window.captions = [];
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (when, from, length) { if (length) sounds.push({ at: this.context.currentTime, length }); return start.apply(this, arguments) };
+  new MutationObserver(() => { const text = document.querySelector('.caption')?.textContent.trim(); if (text && captions.at(-1) !== text) captions.push(text) }).observe(document, { childList: true, subtree: true, characterData: true });
+  localStorage.setItem('lilt-save-offered', 'yes');
+"""
+
+
+def care(p):
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"], timezone_id="Europe/London")
+    context.add_init_script("if (self === top) {" + WATCH + "}")
+    page = context.new_page(); watch(page)
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    turns = page.locator("article.turn")
+    quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), page.wait_for_timeout(400))
+    link = lambda where, name: page.locator(where).get_by_role("link", name=name, exact=True)
+    def write(words):
+        page.evaluate("sounds.length = captions.length = 0")
+        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+    def pictures(name):
+        for theme, width, height in (("light", 320, 568), ("dark", 390, 844), ("light", 1440, 900), ("light", 390, 844)):
+            page.set_viewport_size({"width": width, "height": height}); page.emulate_media(color_scheme=theme); page.wait_for_timeout(150)
+            page.screenshot(path=OUT / f"care-{name}-{theme}-{width}.png")
+            found = {key: value for key, value in page.evaluate(CHECK).items() if value}
+            if found: print("look", name, theme, width, found)
+    page.route("**/voice/wait-*", lambda route: route.fulfill(status=404, body=""))  # "Give me a second" is not part of a reply.
+    page.goto(APP + "/talk"); expect(page.get_by_text("Talk, play something, or show me")).to_be_visible(timeout=60_000)
+
+    # In danger: the numbers are there while it speaks, and fit the danger and the country.
+    write("crisis, locked in")
+    expect(link(".help-now", "Emergency 999")).to_be_visible(timeout=30_000); expect(link(".help-now", "Call 0808 2000 247")).to_be_visible()
+    assert turns.count() == 0, "the numbers only came at the end"; pictures("speaking"); quiet(1)
+    expect(link(".turn", "Emergency 999")).to_be_visible(); expect(page.get_by_text("988")).to_have_count(0); pictures("after"); step("the right numbers while it speaks, and after")
+
+    # One sentence after another, whole, with the same breath between them.
+    heard = page.evaluate("({ sounds, captions })"); gaps = [round(b["at"] - a["at"] - a["length"], 2) for a, b in zip(heard["sounds"], heard["sounds"][1:])]
+    reply = [c for c in calls() if c["service"] == "speech"][-len(heard["sounds"]):]
+    flat = lambda text: " ".join(text.split())
+    assert flat(" ".join(c["words"] for c in reply)) == flat(heard["captions"][-1]), (reply, heard["captions"])
+    assert gaps and min(gaps) >= 0.35 and max(gaps) < 1.2, gaps; step(f"{len(heard['sounds'])} sentences in order, {gaps} seconds apart")
+
+    # A sentence whose sound never came, and one whose sound is broken: shown to read, and the rest is still spoken.
+    write("no voice"); quiet(2); heard = page.evaluate("({ sounds, captions })")
+    assert len(heard["sounds"]) == 2 and flat(heard["captions"][-1]) == "This one I can say. This one is unsayable. And this one I can say again.", heard
+    whole = []
+    def spoil(route):
+        if route.request.method != "POST": return route.continue_()
+        lines = [json.loads(line) for line in route.fetch(timeout=60_000).text().splitlines() if line]
+        voices = [line for line in lines if line["type"] == "voice"]; assert len(voices) > 1; voices[0]["audio"] = "bm90IHNvdW5k"; whole.append((len(voices), flat(" ".join(line["text"] for line in voices))))
+        route.fulfill(status=200, content_type="application/x-ndjson", body="".join(json.dumps(line) + "\n" for line in lines))
+    page.route("**/api/turns", spoil); write("crisis"); quiet(3); page.unroute("**/api/turns"); heard = page.evaluate("({ sounds, captions })")
+    assert (len(heard["sounds"]) + 1, flat(heard["captions"][-1])) == whole[0], (heard, whole); step("a missing or broken piece is shown to read, and the rest is spoken")
+
+    # When Lilt cannot answer, a way to reach someone is there without any server.
+    def stuck(name, words, title, status):
+        if status: page.route("**/api/turns", lambda route: route.fulfill(status=status, json={"error": "limit" if status == 429 else "failed"}) if route.request.method == "POST" else route.continue_())
+        else: context.set_offline(True)
+        write(words); expect(page.get_by_text(title)).to_be_visible(timeout=60_000)
+        expect(link(".help-line" if fresh else ".help-now", "999" if fresh else "Emergency 999")).to_be_visible(); pictures(name)
+        page.unroute("**/api/turns"); button(re.compile("^(Discard|Close)$")).click(); context.set_offline(False)
+    fresh = False; stuck("limit-in-danger", "still here", "That’s enough for today", 429)
+    page.goto(APP + "/talk"); expect(page.get_by_text("Talk, play something, or show me")).to_be_visible(timeout=30_000); fresh = True
+    stuck("limit", "hello", "That’s enough for today", 429); stuck("failed", "hello", "That did not go through", 500); stuck("offline", "hello", "No connection", None)
+    step("a way to reach someone when the limit is used up, the server fails or there is no connection")
+    page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
+      await fetch('/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + access_token } }) }""")
+    browser.close()
 
 
 def beside(p):
@@ -467,6 +540,7 @@ def clean(p):
 
 with sync_playwright() as p:
     if PART in ("all", "flow"): flow(p)
+    if PART in ("all", "care"): care(p)
     if PART in ("all", "beside"): beside(p)
     if PART in ("all", "made"): made(p)
     if PART in ("all", "made", "tried"): tried(p)

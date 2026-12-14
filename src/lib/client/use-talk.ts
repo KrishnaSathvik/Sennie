@@ -5,6 +5,7 @@ import { LIMITS, type Draft } from "@/lib/client/media-file";
 import { announceChange, api, ensureAccount, write } from "@/lib/client/session";
 import { Delivery } from "@/lib/client/upload";
 import { record, Speaker, wakeAudio, wordTimes, type Recording } from "@/lib/client/voice";
+import type { Danger } from "@/lib/help";
 import type { Turn, TurnEvent, TurnRequest, VoiceId } from "@/lib/types";
 
 export type TalkState = "idle" | "permission" | "denied" | "listening" | "thinking" | "replying" | "limit" | "offline" | "failed" | "slow";
@@ -61,6 +62,7 @@ export function useTalk(options: Options) {
   const [stage, setStage] = useState<Stage>({ name: "listening" });
   const [notes, setNotes] = useState<string[]>([]);
   const [words, setWords] = useState<Word[]>([]);
+  const [help, setHelp] = useState<{ danger: Danger; country: string | null } | null>(null);
   const [micNote, setMicNote] = useState<string | null>(null);
   const level = useRef<() => number>(() => 0);
   const clock = useRef<() => number>(() => 0);
@@ -106,6 +108,7 @@ export function useTalk(options: Options) {
     setStage(message.deliveries.every((item) => item.done) ? waiting : { name: "uploading", share: 0 });
     setNotes([]);
     setWords([]);
+    setHelp(null);
     saying.current = { turn: message.id, words: [] };
     const said = saying.current.words;
     setState("thinking");
@@ -188,7 +191,7 @@ export function useTalk(options: Options) {
 
       nudge = window.setTimeout(async () => {
         const line = await fetch(`/voice/wait-${latest.current.voice}.mp3`);
-        if (line.ok && !spoke && current()) void voice.play(await line.arrayBuffer());
+        if (line.ok && !spoke && current()) void voice.play(await line.arrayBuffer(), "");
       }, SECOND_WIND);
 
       let playing: Promise<void> = Promise.resolve();
@@ -202,15 +205,19 @@ export function useTalk(options: Options) {
             setNotes(event.notes);
             setStage({ name: message.media.every((item) => item.kind === "audio") ? "heard" : "noticed" });
           }
+        } else if (event.type === "help") {
+          patience(replyPatience(seconds));
+          window.clearTimeout(nudge); // Nothing light-hearted now.
+          if (current()) setHelp({ danger: event.danger, country: event.country });
         } else if (event.type === "voice") {
           spoke = true;
           window.clearTimeout(timer);
           window.clearTimeout(nudge);
-          const bytes = Uint8Array.from(atob(event.audio), (char) => char.charCodeAt(0));
+          const bytes = event.audio === null ? null : Uint8Array.from(atob(event.audio), (char) => char.charCodeAt(0)).buffer;
           const piece = event.text.split(/\s+/).filter(Boolean).map((text) => ({ text, at: Infinity }));
           said.push(...piece);
           if (current()) setWords((list) => [...list, ...piece]);
-          playing = voice.play(bytes.buffer, (sound, at) => {
+          playing = voice.play(bytes, event.text, (sound, at) => {
             if (!current()) return;
             const times = wordTimes(piece.map((word) => word.text), sound);
             piece.forEach((word, index) => (word.at = at + times[index]));
@@ -218,10 +225,9 @@ export function useTalk(options: Options) {
             clock.current = voice.now;
             setState("replying");
           });
-          playing.catch(() => {});
         } else if (event.type === "voice-end") {
           // Stays on the reply until the turn is saved, so the screen never empties in between.
-          playing.catch(() => {}).then(() => current() && (level.current = () => 0));
+          void playing.then(() => current() && (level.current = () => 0));
         } else if (event.type === "saved") {
           finish(event.turn);
         } else if (event.type === "cancelled") {
@@ -377,7 +383,7 @@ export function useTalk(options: Options) {
     [quiet],
   );
 
-  return { state, stage, notes, words, micNote, level, clock, tap, listen, submit, cancel, reset };
+  return { state, stage, notes, help, words, micNote, level, clock, tap, listen, submit, cancel, reset };
 }
 
 /** The saved turn, waiting while the server still works on it. Null when it never got there. */

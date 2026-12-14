@@ -17,12 +17,13 @@ type Run = {
   media_id: string;
   users: { insights_enabled: boolean };
   media_assets: { path: string; seconds: number };
-  turns: { transcript: string; media_assets: { kind: string }[] };
+  turns: { transcript: string; crisis: boolean; sensitive: boolean; media_assets: { kind: string }[] };
 };
 
 type Activity = {
   id: string;
   kind: ActivityKind;
+  measure: boolean;
   language: string | null;
   start_ms: number | null;
   end_ms: number | null;
@@ -33,12 +34,12 @@ type Activity = {
 /** null when the turn was deleted. */
 async function readRun(id: string): Promise<Run | null> {
   const fields = `id, user_id, media_id, users!inner(insights_enabled), media_assets!inner(path, seconds),
-    turns!inner(transcript, media_assets!media_assets_turn_id_fkey(kind))`;
+    turns!inner(transcript, crisis, sensitive, media_assets!media_assets_turn_id_fkey(kind))`;
   return must(await db.from("analysis_runs").select(fields).eq("id", id).maybeSingle()) as unknown as Run | null;
 }
 
 async function readActivities(mediaId: string): Promise<Activity[]> {
-  const fields = "id, kind, language, start_ms, end_ms, target_id, practice_targets(reference_media_id)";
+  const fields = "id, kind, measure, language, start_ms, end_ms, target_id, practice_targets(reference_media_id)";
   return must(await db.from("activities").select(fields).eq("media_id", mediaId).order("created_at").order("id")) as unknown as Activity[];
 }
 
@@ -62,6 +63,7 @@ async function measure(run: Run, activities: Activity[]): Promise<Analysis> {
   const alone = run.turns.media_assets.filter(({ kind }) => kind !== "image").length === 1;
   const segments = activities.map((activity, index) => ({
     kind: activity.kind,
+    measure: activity.measure,
     startMs: activity.start_ms,
     endMs: activity.end_ms,
     language: activity.language,
@@ -105,6 +107,8 @@ async function work(id: string, reads: number): Promise<void> {
     if (!run.users.insights_enabled) return void (await mark(id, { status: "failed", problem: "insights-off" }));
     await mark(id, { status: "running", attempts: reads });
     const activities = await readActivities(run.media_id);
+    // The app never asks for these. This holds even if something else does, and before the recording is opened.
+    if (run.turns.crisis || run.turns.sensitive || !activities.some((activity) => activity.measure)) return void (await mark(id, { status: "failed", problem: "not-wanted", artifacts: {} }));
     const changed = async () => !isDeepStrictEqual(await readActivities(run.media_id), activities);
     const result = await measure(run, activities);
     if (await changed()) continue;

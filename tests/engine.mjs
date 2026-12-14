@@ -85,6 +85,7 @@ test("image, and text alone", async () => {
   const typed = await turn(a, { text: "hello there" });
   assert.equal(typed.turn.request, "hello there");
   assert.equal(typed.kinds, "understanding voice voice voice-end saved");
+  assert.equal((await turn(a, { text: "piano" })).turn.transcript, "", "typed words are not also what was said");
 });
 test("what it knows reaches the next talk", async () => {
   await turn(a, { text: "Clair again" });
@@ -186,6 +187,91 @@ test("a crisis talk is never brought up again", async () => {
   assert.doesNotMatch((await astraCalls()).at(-1).text, /crisis about/);
   await turn(a, { text: "remember when lighthouse" });
   assert.doesNotMatch((await astraCalls()).at(-1).text, /crisis about/);
+});
+test("the right numbers come before the first word, for the danger and the country", async () => {
+  sql(`update daily_usage set turns = 0, micro_usd = 0 where user_id = '${a.id}'`); // One guest does all of this, which is more than a day allows.
+  const about = async (text, zone) => {
+    const { kinds, events, turn: said } = await turn(a, { text, zone });
+    assert.match(kinds, /^understanding help voice /, text);
+    const { danger, country } = events.find((event) => event.type === "help");
+    assert.deepEqual([said.danger, said.country], [danger, country]);
+    return [danger, country];
+  };
+  assert.deepEqual(await about("crisis", "America/Chicago"), ["self", "US"]);
+  assert.deepEqual(await about("crisis, locked in", "Europe/London"), ["abuse", "GB"]);
+  assert.deepEqual(await about("crisis, chest", "Asia/Kolkata"), ["medical", "IN"]);
+  assert.deepEqual(await about("crisis in japan", "America/Chicago"), ["self", "JP"], "what they said wins");
+  assert.deepEqual(await about("crisis", "Asia/Tokyo"), ["self", null]);
+  await turn(a, { text: "hello", zone: "Europe/London" });
+  const { text } = (await astraCalls()).at(-1);
+  assert.match(text, /Help where they are[^\n]*999[^\n]*116 123/);
+  assert.doesNotMatch(text, /988/);
+});
+test("a voice that fails never takes the words with it", async () => {
+  const { kinds, events, turn: said } = await turn(a, { text: "no voice" });
+  assert.equal(kinds, "understanding voice voice voice voice-end saved");
+  const spoken = events.filter((event) => event.type === "voice");
+  assert.deepEqual(spoken.map((event) => event.audio === null), [false, true, false]);
+  assert.equal(spoken.map((event) => event.text).join(" "), said.reply);
+});
+test("in danger there is an answer even when Astra cannot write one", async () => {
+  const { kinds, turn: said } = await turn(a, { text: "crisis, no reply" });
+  assert.match(kinds, /^understanding help voice /);
+  assert.match(said.reply, /reach a person now/);
+  assert.equal(said.danger, "self");
+  const started = Date.now();
+  const late = await turn(a, { text: "crisis, no end" });
+  assert.match(late.turn.reply, /reach a person now/);
+  assert.ok(Date.now() - started < 45_000, "waited too long for an answer that never came");
+});
+test("something painful stays in its talk, and only what they asked to be remembered is", async () => {
+  const c = await guest();
+  try {
+    const media = await upload(c, "a.m4a", "audio", "audio/mp4", 4);
+    const { turn: said } = await turn(c, { text: "hard news with a list", media: [media.id] });
+    assert.equal(said.crisis, false);
+    assert.equal((await c.call(`turns/${said.id}/make`, { method: "POST", json: {} })).status, 200, "it can still help in that talk");
+    for (const table of ["analysis_runs", "turn_topics"]) assert.equal(sql(`select count(*) from ${table} where turn_id = '${said.id}'`), "0", table);
+    assert.equal(sql(`select string_agg(content, '|') from memories where user_id = '${c.id}'`), "They are allergic to penicillin");
+    for (const table of ["goals", "projects"]) assert.equal(sql(`select count(*) from ${table} where user_id = '${c.id}'`), "0", table);
+    assert.deepEqual(said.activities.map((item) => [item.title, item.label, item.excluded]), [["A talk", null, true]]);
+    assert.equal(await c.json("opener"), null);
+    await turn(c, { text: "hello again about the list and the scan news" });
+    assert.doesNotMatch((await astraCalls()).at(-1).text, /hard news|went quiet|scan\b(?! news)|Before Thursday/);
+    await turn(c, { text: "remember when carry" });
+    assert.match((await astraCalls()).at(-1).text, /never searched/);
+    const view = await c.json("patterns?period=week&zone=America/Chicago");
+    assert.deepEqual([view.overview.recordings, view.practice], [0, null]);
+    // Not later, and not by calling it something else.
+    assert.equal((await c.json("analysis", { method: "POST", json: { turnId: said.id } })).queued, false);
+    await c.call(`activities/${said.activities[0].id}`, { method: "PATCH", json: { kind: "singing", excluded: false } });
+    assert.equal(sql(`select count(*) from analysis_runs where user_id = '${c.id}'`), "0");
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
+test("what follows danger in the same talk is not measured or counted either", async () => {
+  const conversation = crypto.randomUUID();
+  await turn(a, { text: "crisis", conversation });
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const { turn: after } = await turn(a, { text: "piano goal", media: [media.id], conversation });
+  assert.deepEqual(after.activities.map((item) => item.excluded), [true]);
+  for (const table of ["analysis_runs", "turn_topics"]) assert.equal(sql(`select count(*) from ${table} where turn_id = '${after.id}'`), "0", table);
+  assert.equal(await a.json("opener"), null);
+});
+test("an ordinary talk is not measured until they say it was practice", async () => {
+  const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  const { turn: said } = await turn(a, { media: [media.id] });
+  const runs = () => sql(`select count(*) from analysis_runs where turn_id = '${said.id}'`);
+  assert.equal(said.activities[0].kind, "personal_conversation");
+  assert.equal(runs(), "0");
+  assert.equal((await a.json("analysis", { method: "POST", json: { turnId: said.id } })).queued, false);
+  const change = (json) => a.call(`activities/${said.activities[0].id}`, { method: "PATCH", json });
+  await change({ kind: "speaking_practice" });
+  assert.equal(runs(), "1");
+  await change({ kind: "personal_conversation" });
+  assert.equal(runs(), "0");
+  assert.equal(sql(`select count(*) from measurements where media_id = '${media.id}'`), "0");
 });
 test("a later message knows what was noticed before", async () => {
   const conversation = crypto.randomUUID();
@@ -322,6 +408,18 @@ test("limits hold when requests arrive together", async () => {
   assert.equal(results.filter((result) => result.status === 429).length, 4);
   sql(`update daily_usage set turns = 0, micro_usd = 1990000 where user_id='${b.id}'`);
   assert.equal((await turn(b, { text: "hello" })).status, 429, "money limit");
+  // Everyone together: $100 a day. Someone else has used nearly all of it, so even a new person has to wait.
+  const c = await guest();
+  const others = Number(sql(`select coalesce(sum(micro_usd), 0) from daily_usage where day = (now() at time zone 'utc')::date and user_id <> '${b.id}'`));
+  const all = (amount) => sql(`update daily_usage set micro_usd = ${amount - others} where user_id='${b.id}'`);
+  try {
+    all(99_950_000);
+    assert.equal((await turn(c, { text: "hello" })).status, 429, "the whole app's limit");
+    all(99_000_000);
+    assert.equal((await turn(c, { text: "hello" })).status, 200, "just under it");
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
 });
 test("feedback, memory edits, export, cleanup", async () => {
   await a.call(`turns/${piano.turn.id}/feedback`, { method: "POST", json: { helpful: false, note: "too short" } });
@@ -379,7 +477,8 @@ test("deleting an account leaves nothing", async () => {
 });
 
 let failed = 0;
-for (const [name, work] of tests) {
+const only = process.argv[2]; // Part of a name, to run only those.
+for (const [name, work] of tests.filter(([name]) => !only || name.includes(only))) {
   try {
     await work();
     console.log("ok  ", name);
@@ -390,5 +489,5 @@ for (const [name, work] of tests) {
 }
 await Promise.all([a, b].map((who) => who.call("me", { method: "DELETE" }).catch(() => {})));
 rmSync(folder, { recursive: true, force: true });
-console.log(failed ? `${failed} failed` : `all ${tests.length} passed`);
+console.log(failed ? `${failed} failed` : `all ${only ? "chosen" : tests.length} passed`);
 process.exitCode = failed ? 1 : 0;

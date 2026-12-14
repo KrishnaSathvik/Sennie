@@ -30,8 +30,9 @@ export default function PrivacyPage() {
         <li>Your recordings, videos and photos, in private storage. Nobody can open them with a plain web address.</li>
         <li>What you said and typed, what Lilt answered, and what it noticed.</li>
         <li>What Lilt made for you, how you left it, such as your answers in a quiz, and how your recorded tries went.</li>
-        <li>Measurements of your recordings, such as length or pace, unless you turn that off.</li>
+        <li>Measurements such as pace or tempo, when you practise something or ask for them, unless you turn that off. Ordinary talks are not measured. Talks about danger, health or other painful things are never measured, remembered or counted in Patterns.</li>
         <li>Short notes about you, unless you turn memory off.</li>
+        <li>If it sounds like you may be in danger: what kind, and the country your phone’s clock or your words point to, so the right help numbers show. Nobody is told.</li>
         <li>Your email, if you add one, and the choices you make in Settings.</li>
         <li>How much each reply cost us, and a daily count for each account and network address. The address itself is scrambled, not stored as it is.</li>
       </ul>

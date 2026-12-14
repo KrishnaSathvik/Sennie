@@ -17,6 +17,8 @@ export type Segment = {
   language?: string | null;
   /** Notes of the recording they chose as the version to match. */
   reference?: Note[] | null;
+  /** False for a part nobody wants numbers about. It still says whose words and music are whose. */
+  measure?: boolean;
 };
 
 export type Analysis = { artifacts: Artifacts; measurements: Measurement[][] };
@@ -45,7 +47,7 @@ export async function analyze(file: string, segments: Segment[], transcript: str
     const [from, to] = spans[index];
     const found: Measurement[] = [];
     measurements.push(found);
-    if (to <= from) continue;
+    if (to <= from || segment.measure === false) continue;
     const add = (metric: string, value: number, quality: Quality, span?: Span) => {
       const { label, unit, method, kinds } = METRICS[metric];
       if (!kinds.includes(segment.kind) || !Number.isFinite(value)) return;

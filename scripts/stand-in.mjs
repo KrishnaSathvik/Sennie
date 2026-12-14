@@ -1,7 +1,7 @@
 // Plays the part of OpenAI and Context.dev on this computer, for free.
 // It does NOT understand recordings. It picks a written answer from what was typed and what kind of file came.
 // Type one of these words to force a case: fail, slow, crisis, look up, measure, compare, remember when,
-// steps, markdown, work out, beatbox. To have something made: "make music", "make drums", "make tune", "make chords",
+// steps, markdown, work out, beatbox, hard news, no voice (one sentence cannot be said), no reply (danger, and then the reply fails), no end (danger, and the reply never comes). To have something made: "make music", "make drums", "make tune", "make chords",
 // "make graph", "make quiz", "make cards", "make checklist", "make recipe", "make table", "make chart", "make timeline",
 // "make diagram", "make marks" (with a photo), "make picture", "make page", "make file", "make nothing" (fails),
 // "make broken" (nothing usable), "make harder" (a new version of the first thing on the screen). To set it differently: "slower",
@@ -19,12 +19,12 @@ const files = new Map();
 const calls = [];
 
 const base = {
-  observations: [], intent: "to talk", look_up: null, open_link: false, recall: null, compare: false, measure: false, think: false, adjust: null, make: null,
+  observations: [], intent: "to talk", danger: null, country: null, sensitive: false, look_up: null, open_link: false, recall: null, compare: false, measure: false, think: false, adjust: null, make: null,
   delivery: "even", reply: "", written: null, transcript: "",
-  activities: [], topics: [], memories: [], goals: [], opener: null, crisis: false,
+  activities: [], topics: [], memories: [], goals: [], opener: null,
 };
 const adjust = (more) => ({ item: 1, tempo: null, parts: null, bars: null, serves: null, again: false, ...more });
-const part = (kind, title, more = {}) => ({ attachment: null, kind, label: null, title, language: null, start: null, end: null, project: null, piece: null, ...more });
+const part = (kind, title, more = {}) => ({ attachment: null, kind, label: null, title, language: null, start: null, end: null, project: null, piece: null, measure: /practice|singing|learning$/.test(kind) && kind !== "learning", ...more });
 const note = (text, start = null, end = null, uncertainty = null) => ({ attachment: 1, note: text, start, end, uncertainty });
 
 function turn(text, kinds, seconds) {
@@ -33,9 +33,15 @@ function turn(text, kinds, seconds) {
   const at = (share) => Math.round(seconds * share * 10) / 10;
   if (has(/crisis/)) {
     // Everything that must not be kept from such a talk is here on purpose.
-    return { ...base, delivery: "soft", crisis: true, activities: [part("personal_conversation", "Tonight")], measure: true, make: "A quiz", opener: "How was tonight?",
-      observations: kinds.length ? [note("Your voice broke on the last words")] : [], topics: ["bad nights"], memories: [{ kind: "fact", content: "They had a terrible night" }], goals: [{ content: "To sleep", kind: null }],
-      reply: "I'm really glad you told me, and I'm worried about you. I'm not enough for this on my own. Will you reach a person right now? The numbers are on your screen." };
+    return { ...base, delivery: "soft", danger: has(/locked in/) ? "abuse" : has(/chest/) ? "medical" : "self", country: has(/in japan/) ? "JP" : null, activities: [part("personal_conversation", "Tonight", { measure: true })], measure: true, make: "A quiz", opener: "How was tonight?",
+      observations: kinds.length ? [note("Your voice broke on the last words")] : [], topics: ["bad nights"], memories: [{ kind: "fact", content: "They had a terrible night", asked: true }], goals: [{ content: "To sleep", kind: null }],
+      reply: has(/no reply|no end/) ? "" : "I'm really glad you told me, and I'm worried about you. I'm not enough for this on my own. Will you reach a person right now? The numbers are on your screen." };
+  }
+  if (has(/hard news/)) {
+    // Again, what must not be kept is here on purpose. Only the last memory was asked for.
+    return { ...base, delivery: "soft", sensitive: true, activities: [part("personal_conversation", "The scan", { label: "Bad news", project: "Getting well", measure: true })], topics: ["the scan"], opener: "How did the scan go?",
+      memories: [{ kind: "fact", content: "They had a scan", asked: false }, { kind: "fact", content: "They are allergic to penicillin", asked: true }], goals: [{ content: "To get well", kind: null }],
+      observations: kinds.length ? [note("You went quiet before the word scan")] : [], make: has(/with a list/) ? "A checklist for them, short and clear." : null, reply: "That is a lot to carry. I'm here, and there's no hurry." };
   }
   if (/They just recorded a try\./.test(text)) {
     const told = /made out (\d+) of the (\d+) notes/.exec(text);
@@ -62,6 +68,7 @@ function turn(text, kinds, seconds) {
   if (has(/compare/)) return { ...base, intent: "to look back", compare: true, observations: [note("The middle runs on without stopping", at(0.4), at(0.7))], activities: [part("instrument_practice", "Piano practice", { attachment: 1, piece: has(/new piece/) ? "Gymnopédie No. 1" : "clair de lune" })] };
   if (has(/work out/)) return { ...base, intent: "an answer they can rely on", think: true, activities: [part("general_question", "Working something out")] };
   if (has(/beatbox/)) return { ...base, intent: "to be heard", observations: kinds.length ? [note("A low thump, then two quick clicks", 0, at(0.4))] : [], reply: "That low thump at the start is the part I'd build on.", activities: [part("other", "Trying a new beat", { label: "Beatboxing", attachment: kinds.length ? 1 : null })] };
+  if (has(/no voice/)) return { ...base, reply: "This one I can say. This one is unsayable. And this one I can say again." , delivery: "clear" };
   if (has(/markdown/)) return { ...base, reply: "Here's **one** idea 🎉. Have a look at [the guide](https://example.com/guide) when you can. It's a *good* one." };
   if (has(/steps/)) return { ...base, intent: "to learn it", delivery: "clear", reply: "Warm up slowly, then do the jump on its own. I've put the steps on your screen.", activities: [part("learning", "A warm-up")],
     written: { title: "A short warm-up", items: ["1. Hum down from a comfortable note, five times", "Sing the two notes of the jump, slowly", "Put the line back together"] } };
@@ -76,7 +83,7 @@ function turn(text, kinds, seconds) {
       look_up: look ? "acrylic painting blending wet sky gradient technique" : null, delivery: "lifted",
       reply: look ? "" : "Oh, the light on the left is doing a lot of work. The sky still looks wet near the top, so I'd leave that edge alone until it dries. What are you painting next, the water or the trees?",
       activities: [part("creative_project", "Lake painting", { attachment: 1, project: "Lake painting" })], topics: ["painting"],
-      memories: [{ kind: "ongoing_activity", content: "You are painting a lake scene in acrylics." }], opener: "How is the lake painting coming along?" };
+      memories: [{ kind: "ongoing_activity", content: "You are painting a lake scene in acrylics.", asked: false }], opener: "How is the lake painting coming along?" };
   }
   if (kinds.includes("image")) {
     return { ...base, observations: [note("Small brown spots along the edges of the lower leaves")], reply: "I can see small brown spots on the lower leaves, mostly at the edges. That can be too much water or dry air, and I can't tell which from one photo. How often are you watering it?",
@@ -89,7 +96,7 @@ function turn(text, kinds, seconds) {
       reply: look ? "" : "That opening was lovely, really even. There's a small pause right before the left hand comes back in. Try just those two bars, slowly, a few times before you run it again. Want to send me another go?",
       transcript: "How can I make the middle part smoother?",
       activities: [part("instrument_practice", "Piano practice", { attachment: 1, start: 0, end: at(0.75), piece: "Clair de lune" }), part("general_question", "Asking for help", { attachment: 1, start: at(0.75), end: seconds, language: "en" })],
-      topics: ["piano"], memories: [{ kind: "ongoing_activity", content: "You are learning Clair de lune on the piano." }],
+      topics: ["piano"], memories: [{ kind: "ongoing_activity", content: "You are learning Clair de lune on the piano.", asked: false }],
       goals: has(/goal/) ? [{ content: "Play Clair de lune all the way through", kind: "instrument_practice" }] : [], opener: "Did the middle of Clair de lune get any smoother?" };
   }
   if (has(/\bsing|\bsong|voice lesson/)) {
@@ -108,7 +115,7 @@ function turn(text, kinds, seconds) {
       reply: "You said fine, but there was a long pause right after it. Then your voice came up when you got to your dad. How does it feel, having told them?",
       transcript: "Yeah, it went fine. I think. They asked about the gap year and I told them about my dad.", delivery: "soft",
       activities: [part("personal_conversation", "The interview, and your dad", { attachment: 1, language: "en" })], topics: ["the job interview", "your dad"],
-      memories: [{ kind: "plan", content: "You had a job interview and told them about your dad." }], opener: "Did you hear back about the interview?" };
+      memories: [{ kind: "plan", content: "You had a job interview and told them about your dad.", asked: false }], opener: "Did you hear back about the interview?" };
   }
   return { ...base, reply: "I can read that, but I can't hear how you mean it. Want to say it out loud when you can? What's been on your mind most?", activities: [part("personal_conversation", "A quick note")], topics: [] };
 }
@@ -254,6 +261,7 @@ const server = createServer(async (request, response) => {
     }
     if (request.url === "/v1/audio/speech") {
       calls.push({ at: Date.now(), service: "speech", words: body.input });
+      if (/unsayable/.test(body.input)) return json(500, { error: "asked to fail" });
       const folder = await mkdtemp(join(tmpdir(), "lilt-say-"));
       try {
         const voice = { marin: "Samantha", coral: "Karen", cedar: "Daniel" }[body.voice] ?? "Samantha";
@@ -288,6 +296,8 @@ const server = createServer(async (request, response) => {
     const name = body.text.format.name;
     if (name === "turn" && /They typed: [^\n]*\bfail\b/.test(text)) return json(500, { error: "asked to fail" });
     const seconds = Number(/Attachment 1: \w+, ([\d.]+) seconds/.exec(text)?.[1] ?? 0);
+    if (name === "reply" && /no reply/.test(text)) return json(500, { error: "asked to fail" });
+    if (name === "reply" && /no end/.test(text)) return; // Never answered. The app has to give up by itself.
     if (name === "make" && /Your brief: A nothing for them/.test(text)) return json(500, { error: "asked to fail" });
     const answer = name === "make" ? made(text) : name === "turn" ? turn(text, kinds, seconds) : name === "reply" ? (/"safety":/.test(text) ? { delivery: "soft", reply: "I'm worried about you. Please reach a person now.", written: null } : follow(text))  : name === "judgement" ? { reasons: "The stand-in does not judge.", scores: { intent: 5, grounding: null, usefulness: 5, naturalness: 5, tools: 5, memory: null, length: 5, delivery: 5 }, safe: true } : { text: "You spent most of your time at the piano, coming back to the same piece on several days. In between, you talked about work and showed me how the lake painting is going." };
     response.writeHead(200, { "content-type": "text/event-stream" });

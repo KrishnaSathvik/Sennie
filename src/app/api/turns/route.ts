@@ -3,6 +3,7 @@ import { z } from "zod";
 import { localMoment, validZone } from "@/lib/dates";
 import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
+import { countryOf } from "@/lib/help";
 import { limits, networkOf, reserve } from "@/lib/server/limits";
 import { roomToMake } from "@/lib/server/make";
 import { shownSchema } from "@/lib/server/creations";
@@ -54,7 +55,9 @@ export const POST = withUser(async (request, user) => {
   // A retry of a turn that did get through: speak the saved reply again.
   const speakSaved = async (saved: NonNullable<Awaited<ReturnType<typeof findTurn>>>, send: (event: TurnEvent) => void) => {
     const voice = speaker(profile.voice, send, () => {});
-    voice.follow(JSON.stringify({ delivery: saved.delivery as Delivery, reply: saved.turn.reply }));
+    const { danger, country, reply } = saved.turn;
+    if (danger) send({ type: "help", danger, country });
+    voice.follow(JSON.stringify({ delivery: saved.delivery as Delivery, reply }), danger);
     await voice.finished();
     send({ type: "voice-end" });
     send({ type: "saved", turn: saved.turn });
@@ -104,6 +107,7 @@ export const POST = withUser(async (request, user) => {
         media: media as MediaRow[],
         day,
         hour,
+        country: countryOf(zone),
         voice: profile.voice,
         memoryOn: profile.memory_enabled && !body.private,
         isPrivate: body.private,

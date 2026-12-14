@@ -25,7 +25,7 @@ function check(body: unknown): Body | null {
   if (!isPlainPath(path) || (kind !== "audio" && kind !== "video") || typeof transcript !== "string") return null;
   if (!Array.isArray(segments) || segments.length > MOST_SEGMENTS) return null;
   if (!segments.every((item) => item && isActivityKind(item.kind) && isTime(item.startMs) && isTime(item.endMs))) return null;
-  return { path, transcript, segments: segments.map(({ kind, startMs, endMs }) => ({ kind, startMs, endMs })) };
+  return { path, transcript, segments: segments.map(({ kind, startMs, endMs, measure }) => ({ kind, startMs, endMs, measure: measure !== false })) };
 }
 
 type Listening = { path: string; sung: boolean; reference: Note[] };

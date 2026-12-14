@@ -40,12 +40,12 @@ export const toGoal = (row: GoalRow): Goal => ({
   createdAt: row.created_at,
 });
 
-const HISTORY_FIELDS = `id, conversation_id, created_at, local_day,
+const HISTORY_FIELDS = `id, conversation_id, created_at, local_day, crisis, sensitive,
   turn_topics(name),
   media_assets!media_assets_turn_id_fkey(id, kind, seconds),
   moments(${MOMENT_FIELDS}),
   research_runs(research_sources(id, url, title, publisher, excerpt, saved)),
-  activities(id, kind, label, title, language, media_id, start_ms, end_ms, excluded, projects(id, name),
+  activities(id, kind, label, title, language, media_id, start_ms, end_ms, excluded, measure, projects(id, name),
     practice_targets(id, name, reference_media_id),
     measurements(metric, value, unit, start_ms, end_ms, method, quality, reference_id))`;
 
@@ -59,6 +59,8 @@ type HistoryRow = {
   conversation_id: string;
   created_at: string;
   local_day: string;
+  crisis: boolean;
+  sensitive: boolean;
   turn_topics: { name: string }[];
   media_assets: HistoryTurn["media"];
   moments: MomentRow[];
@@ -73,6 +75,7 @@ type HistoryRow = {
     start_ms: number | null;
     end_ms: number | null;
     excluded: boolean;
+    measure: boolean;
     projects: { id: string; name: string } | null;
     practice_targets: { id: string; name: string; reference_media_id: string | null } | null;
     measurements: MeasurementRow[];
@@ -101,14 +104,15 @@ function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
         mediaId: item.media_id,
         startMs: item.start_ms,
         endMs: item.end_ms,
-        excluded: item.excluded,
+        // Danger is never counted. Something painful only when they themselves put it back in.
+        excluded: item.excluded || row.crisis,
         project: item.projects,
         target: item.practice_targets && {
           id: item.practice_targets.id,
           name: item.practice_targets.name,
           referenceMediaId: item.practice_targets.reference_media_id,
         },
-        measurements: !insights
+        measurements: !insights || !item.measure || row.crisis || row.sensitive
           ? []
           : item.measurements.map((found) => ({
               metric: found.metric,
@@ -175,7 +179,7 @@ async function readReflection(userId: string, view: PatternsView): Promise<Patte
 async function readPractice(userId: string, zone: string, { starts, ends }: Range, insights: boolean): Promise<PatternsView["practice"]> {
   type Row = CreationRow & { turns: { conversation_id: string } };
   const rows = await readAll<Row>((from, to) =>
-    db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).order("created_at").order("id").range(from, to),
+    db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).eq("turns.sensitive", false).order("created_at").order("id").range(from, to),
   );
   const day = (at: string) => localMoment(zone, new Date(at)).day;
   const records = rows.map((row) => {
@@ -224,9 +228,12 @@ export async function readSection(userId: string, kind: ActivityKind, label: str
  * changing the status is what claims it, so two requests at once queue it only once.
  */
 export async function requeue(userId: string, media: { id: string; turnId: string }[]): Promise<boolean> {
-  // Someone in danger is never measured, also not later.
-  const heavy = new Set(must(await db().from("turns").select("id").eq("user_id", userId).eq("crisis", true).in("id", media.map((item) => item.turnId))).map((row) => row.id as string));
-  media = media.filter((item) => !heavy.has(item.turnId));
+  // Danger and painful things are never measured, also not later, and nor is anything that was not practice.
+  const wanted = must(
+    await db().from("activities").select("media_id, turns!inner(crisis, sensitive)").eq("user_id", userId).eq("measure", true).eq("turns.crisis", false).eq("turns.sensitive", false).in("media_id", media.map((item) => item.id)),
+  );
+  const may = new Set(wanted.map((row) => row.media_id as string));
+  media = media.filter((item) => may.has(item.id));
   if (media.length === 0 || !(await insightsOn(userId))) return false;
   const added = must(
     await db()

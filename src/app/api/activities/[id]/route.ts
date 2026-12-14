@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ACTIVITY_KINDS, isActivityKind, type ActivityKind } from "@/lib/activities";
+import { ACTIVITY_KINDS, FAMILY_OF, isActivityKind, type ActivityKind } from "@/lib/activities";
 import { validZone } from "@/lib/dates";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { badRequest, idForName, notFound, readSection, requeue } from "@/lib/server/patterns";
@@ -35,7 +35,7 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
 
   const { data: old, error } = await db()
     .from("activities")
-    .select("kind, turn_id, media_assets(id, kind), practice_targets(name)")
+    .select("kind, measure, turn_id, media_assets(id, kind), practice_targets(name), turns!inner(crisis, sensitive)")
     .eq("id", id)
     .eq("user_id", user.id)
     .maybeSingle();
@@ -47,7 +47,12 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
 
   const change: Record<string, unknown> = {};
   if (excluded !== undefined) change.excluded = excluded;
-  if (kind) change.kind = kind;
+  if (kind) {
+    change.kind = kind;
+    // Saying that it was practice asks for the numbers. Saying that it was something else takes them away.
+    const { crisis, sensitive } = old.turns as unknown as { crisis: boolean; sensitive: boolean };
+    change.measure = !crisis && !sensitive && ["music", "speaking"].includes(FAMILY_OF[kind]);
+  }
   // The old name belonged to what it was taken for before.
   if (label !== undefined || kind) change.label = label ?? null;
   if (project !== undefined) change.project_id = project && (await idForName("projects", { user_id: user.id }, project));
@@ -60,6 +65,11 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
   if (corrected || label !== undefined) change.corrected = true;
 
   must(await db().from("activities").update(change).eq("id", id).eq("user_id", user.id).select("id"));
+  if (old.measure && change.measure === false) {
+    must(await db().from("measurements").delete().eq("activity_id", id).eq("user_id", user.id).select("activity_id"));
+    const left = media && must(await db().from("activities").select("id").eq("media_id", media.id).eq("measure", true).limit(1));
+    if (left && left.length === 0) must(await db().from("analysis_runs").delete().eq("media_id", media.id).eq("user_id", user.id).select("id"));
+  }
   if ((corrected || excluded === false) && media && media.kind !== "image") await requeue(user.id, [{ id: media.id, turnId: old.turn_id }]);
 
   const activity = (await findTurn(old.turn_id, user.id))?.turn.activities.find((item) => item.id === id);

@@ -70,7 +70,7 @@ async function drain() {
   while (await step(1));
 }
 
-type Part = { kind: ActivityKind; target?: string; start?: number; end?: number; language?: string };
+type Part = { kind: ActivityKind; measure?: boolean; target?: string; start?: number; end?: number; language?: string };
 
 /** One saved turn with one recording, made the way the app makes it, which also queues it. */
 async function record(file: string, parts: Part[], { transcript = "", video = false, peaks = [] as number[] } = {}) {
@@ -86,7 +86,7 @@ async function record(file: string, parts: Part[], { transcript = "", video = fa
       p: {
         turn: { id: turn, conversation_id: crypto.randomUUID(), user_id: user, local_day: "2026-01-01", local_hour: 9, seconds: 6, request_text: "", transcript, reply: "ok", delivery: "even", crisis: false },
         media: [media],
-        activities: parts.map(({ kind, target, start, end, language }) => ({ media_id: media, kind, title: "t", language: language ?? null, start_ms: start ?? null, end_ms: end ?? null, project: null, target: target ?? null })),
+        activities: parts.map(({ kind, target, start, end, language, measure = true }) => ({ media_id: media, kind, measure, title: "t", language: language ?? null, start_ms: start ?? null, end_ms: end ?? null, project: null, target: target ?? null })),
         observations: [], topics: [], memories: [], goals: [], research: [],
       },
     }),
@@ -121,6 +121,23 @@ test("measures a recording, and doing it twice changes nothing", async () => {
   await again(media);
   await drain();
   assert.deepEqual(strip(await numbers(media)), first);
+});
+
+test("leaves alone what nobody wanted numbers about, even when a job asks", async () => {
+  const mixed = await record(song, [{ kind: "singing", start: 0, end: 3000 }, { kind: "personal_conversation", start: 3000, end: 6000, measure: false }]);
+  await drain();
+  const parts = must(await db.from("activities").select("id, kind").eq("media_id", mixed.media))!;
+  const talk = parts.find((part) => part.kind === "personal_conversation")!.id;
+  assert.ok((await numbers(mixed.media)).length > 0);
+  assert.equal((await numbers(mixed.media)).filter((row) => row.activity_id === talk).length, 0);
+  assert.equal((await runOf(mixed.media))!.artifacts.speech, undefined);
+
+  // Marked afterwards, as if something had gone round the app.
+  const later = await record(song, [{ kind: "singing" }]);
+  must(await db.from("turns").update({ sensitive: true }).eq("id", later.turn));
+  downloads = 0;
+  await drain();
+  assert.deepEqual([(await runOf(later.media))!.problem, downloads, (await numbers(later.media)).length], ["not-wanted", 0, 0]);
 });
 
 test("keeps peaks it was given, and drops numbers that no longer apply", async () => {
