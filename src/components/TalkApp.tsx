@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Camera } from "@/components/Camera";
-import { Help, HelpLine } from "@/components/Help";
+import { Help, HelpLink } from "@/components/Help";
 import { AddSheet, Preview, TypeBar } from "@/components/Composer";
 import { LockIcon, MicIcon, PlusIcon, StopIcon, TypeIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
@@ -17,7 +18,7 @@ import { usePlayer } from "@/lib/client/player";
 import { auth, consent, read } from "@/lib/client/session";
 import { TableContext, useMaking, withChange, withMade, type Table } from "@/lib/client/use-made";
 import { useTalk, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
-import { clock, dayLabel, sentenceDay } from "@/lib/client/when";
+import { clock, dayLabel } from "@/lib/client/when";
 import { heardPart, notThere } from "@/lib/reply-stream";
 import type { Me, Turn, TurnRequest, VoiceId } from "@/lib/types";
 
@@ -211,7 +212,8 @@ export function TalkApp() {
   const empty = turns.length === 0;
   const preparing = media.length > 0 && !busy && !problem;
   const writing = typing && !busy && !preparing;
-  const danger = talk.help ?? (problem ? turns.findLast((turn) => turn.danger) : undefined);
+  // Only what they said last. Once a talk has moved on from danger, something else going wrong does not bring it back.
+  const danger = talk.help ?? (problem ? turns.at(-1) : undefined);
   const inDanger = danger?.danger && (state === "thinking" || state === "replying" || problem) ? { danger: danger.danger, country: danger.country } : null;
   const mode: RingMode = busy ? state : problem ? "problem" : empty ? "idle" : "chat";
   const resting = state === "thinking" || state === "limit";
@@ -324,7 +326,7 @@ export function TalkApp() {
               <>
                 <b>{problem[0]}</b>
                 <span>{problem[1]}</span>
-                {state !== "denied" && !inDanger ? <HelpLine /> : null}
+                {state !== "denied" && !inDanger ? <HelpLink className="help-link" /> : null}
               </>
             ) : state === "replying" ? (
               <span>Tap to jump in</span>
@@ -437,29 +439,30 @@ function newest(turns: Turn[]) {
   return [...found.values()].reverse();
 }
 
-/** Something to pick up from last time, or what Lilt is for. */
+/** What Lilt is for. The same for everyone: someone else may be looking at the screen, so nothing from before shows here. */
 function Opener({ hidden }: { hidden: boolean }) {
-  const [line, setLine] = useState<{ text: string; at: string } | null | undefined>(undefined);
-  useEffect(() => {
-    let active = true;
-    read<{ text: string; at: string }>("opener").then((found) => active && setLine(found), () => active && setLine(null));
-    return () => {
-      active = false;
-    };
-  }, []);
-  if (line === undefined) return null;
   if (hidden) {
     return (
       <div className="opener">
-        <p className="say">Nothing from this one is kept.</p>
-        <p>No history, memory or patterns, and recordings are deleted after the reply. OpenAI still hears it to answer you.</p>
+        <p className="say">Same Lilt. A private conversation.</p>
+        <p>Talk, play, share or explore without adding this conversation to your personal history.</p>
+        <ul className="fine">
+          <li>Not saved to conversation history</li>
+          <li>No new personal memories</li>
+          <li>Not included in Patterns</li>
+          <li>Recordings deleted from Lilt after processing</li>
+        </ul>
+        <p className="fine">
+          If a reply fails, its recording may stay for about a day so you can retry. AI providers still process what you share. <Link href="/privacy">Privacy policy</Link>
+        </p>
       </div>
     );
   }
   return (
     <div className="opener">
-      <p className="say">{line ? line.text : "Talk, play something, or show me what you’re up to."}</p>
-      <p>{line ? `From your talk ${sentenceDay(line.at)}.` : "Lilt is an AI you talk to out loud."}</p>
+      <p className="say">Whatever you’re up to, bring it here.</p>
+      <p>Talk about your day, play something, share what you’re creating, or explore whatever you’re curious about.</p>
+      <p className="fine">Lilt is an AI for talking, music, video, photos, learning, research and making things together.</p>
     </div>
   );
 }

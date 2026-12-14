@@ -39,7 +39,7 @@ export default function PrivacyPage() {
       <p>When you play something back, your browser gets a link that stops working after five minutes.</p>
 
       <h2>Private talks</h2>
-      <p>In a private talk we keep no history, notes, patterns or measurements, and your recording is deleted after the reply. It still goes to OpenAI to be understood, and we still count that a reply was made. If a reply fails, the recording waits so you can try again, and is removed within about a day if you don’t.</p>
+      <p>In a private talk we keep no history, notes, patterns or measurements, and your recording is deleted after the reply. It still goes to OpenAI to be understood, and we still count that a reply was made. If a reply fails, the recording waits so you can try again. It is deleted when the retry works or when you tap Discard, and otherwise within about a day.</p>
 
       <h2>Your choices</h2>
       <p>

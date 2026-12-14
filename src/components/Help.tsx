@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { createPortal } from "react-dom";
+import { Sheet } from "@/components/Sheet";
 import { countryOf, ELSEWHERE, helpFor, type Danger, type Line } from "@/lib/help";
 
 const dial = (number: string) => number.replace(/[^\d+]/g, "");
@@ -21,12 +23,12 @@ const Reach = ({ line }: { line: Line }) => (
   </>
 );
 
-/** Who to reach, for this danger in this country. It needs no server, no voice and no connection. */
-export function Help({ danger, country }: { danger: Danger; country: string | null }) {
+/** Who to reach, for this danger in this country. Null when they asked for it themselves. It needs no server, no voice and no connection. */
+export function Help({ danger, country }: { danger: Danger | null; country: string | null }) {
   const { emergency, line, other, known } = helpFor(danger, country);
   return (
     <div className="help" role="region" aria-label="Help">
-      <b>{danger === "medical" ? "Get medical help now" : "Talk to a person now"}</b>
+      {danger ? <b>{danger === "medical" ? "Get medical help now" : "Talk to a person now"}</b> : null}
       <div>
         {danger !== "medical" && line ? <Reach line={line} /> : null}
         {emergency ? (
@@ -74,27 +76,25 @@ export function Help({ danger, country }: { danger: Danger; country: string | nu
   );
 }
 
-/** One line for when Lilt cannot answer. It is always there, because then nobody can tell whether it is needed. */
-export function HelpLine() {
-  const [country, setCountry] = useState<string | null>(null);
-  useEffect(() => setCountry(countryOf(Intl.DateTimeFormat().resolvedOptions().timeZone)), []);
-  const { emergency, line } = helpFor("self", country);
+/** A quiet way to the numbers for when Lilt cannot answer, so cannot tell either. They show only when asked for, and need no server. */
+export function HelpLink({ className }: { className?: string }) {
+  const [open, setOpen] = useState(false);
   return (
-    <small className="help-line">
-      In danger?{" "}
-      {emergency && line?.call ? (
-        <>
-          Call <a href={`tel:${emergency}`}>{emergency}</a>. To talk, <a href={`tel:${dial(line.call)}`}>{line.call}</a>.
-        </>
-      ) : (
-        <>
-          Call your emergency number, or{" "}
-          <a href={ELSEWHERE} target="_blank" rel="noreferrer">
-            find a line
-          </a>
-          .
-        </>
-      )}
-    </small>
+    <>
+      <button className={className} type="button" onClick={() => setOpen(true)}>
+        Need urgent help?
+      </button>
+      {open
+        ? createPortal(
+            <Sheet title="Reach a person" onClose={() => setOpen(false)}>
+              <Help danger={null} country={countryOf(Intl.DateTimeFormat().resolvedOptions().timeZone)} />
+              <button className="btn quiet" type="button" onClick={() => setOpen(false)}>
+                Close
+              </button>
+            </Sheet>,
+            document.body, // The link can sit in a status line, which would read the whole sheet out.
+          )
+        : null}
+    </>
   );
 }

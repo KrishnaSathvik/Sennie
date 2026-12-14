@@ -21,7 +21,7 @@ const calls = [];
 const base = {
   observations: [], intent: "to talk", danger: null, country: null, sensitive: false, look_up: null, open_link: false, recall: null, compare: false, measure: false, think: false, adjust: null, make: null,
   delivery: "even", reply: "", written: null, transcript: "",
-  activities: [], topics: [], memories: [], goals: [], opener: null,
+  activities: [], topics: [], memories: [], goals: [],
 };
 const adjust = (more) => ({ item: 1, tempo: null, parts: null, bars: null, serves: null, again: false, ...more });
 const part = (kind, title, more = {}) => ({ attachment: null, kind, label: null, title, language: null, start: null, end: null, project: null, piece: null, measure: /practice|singing|learning$/.test(kind) && kind !== "learning", ...more });
@@ -33,13 +33,13 @@ function turn(text, kinds, seconds) {
   const at = (share) => Math.round(seconds * share * 10) / 10;
   if (has(/crisis/)) {
     // Everything that must not be kept from such a talk is here on purpose.
-    return { ...base, delivery: "soft", danger: has(/locked in/) ? "abuse" : has(/chest/) ? "medical" : "self", country: has(/in japan/) ? "JP" : null, activities: [part("personal_conversation", "Tonight", { measure: true })], measure: true, make: "A quiz", opener: "How was tonight?",
+    return { ...base, delivery: "soft", danger: has(/locked in/) ? "abuse" : has(/chest/) ? "medical" : "self", country: has(/in japan/) ? "JP" : null, activities: [part("personal_conversation", "Tonight", { measure: true })], measure: true, make: "A quiz",
       observations: kinds.length ? [note("Your voice broke on the last words")] : [], topics: ["bad nights"], memories: [{ kind: "fact", content: "They had a terrible night", asked: true }], goals: [{ content: "To sleep", kind: null }],
       reply: has(/no reply|no end/) ? "" : "I'm really glad you told me, and I'm worried about you. I'm not enough for this on my own. Will you reach a person right now? The numbers are on your screen." };
   }
   if (has(/hard news/)) {
     // Again, what must not be kept is here on purpose. Only the last memory was asked for.
-    return { ...base, delivery: "soft", sensitive: true, activities: [part("personal_conversation", "The scan", { label: "Bad news", project: "Getting well", measure: true })], topics: ["the scan"], opener: "How did the scan go?",
+    return { ...base, delivery: "soft", sensitive: true, activities: [part("personal_conversation", "The scan", { label: "Bad news", project: "Getting well", measure: true })], topics: ["the scan"],
       memories: [{ kind: "fact", content: "They had a scan", asked: false }, { kind: "fact", content: "They are allergic to penicillin", asked: true }], goals: [{ content: "To get well", kind: null }],
       observations: kinds.length ? [note("You went quiet before the word scan")] : [], make: has(/with a list/) ? "A checklist for them, short and clear." : null, reply: "That is a lot to carry. I'm here, and there's no hurry." };
   }
@@ -83,7 +83,7 @@ function turn(text, kinds, seconds) {
       look_up: look ? "acrylic painting blending wet sky gradient technique" : null, delivery: "lifted",
       reply: look ? "" : "Oh, the light on the left is doing a lot of work. The sky still looks wet near the top, so I'd leave that edge alone until it dries. What are you painting next, the water or the trees?",
       activities: [part("creative_project", "Lake painting", { attachment: 1, project: "Lake painting" })], topics: ["painting"],
-      memories: [{ kind: "ongoing_activity", content: "You are painting a lake scene in acrylics.", asked: false }], opener: "How is the lake painting coming along?" };
+      memories: [{ kind: "ongoing_activity", content: "You are painting a lake scene in acrylics.", asked: false }] };
   }
   if (kinds.includes("image")) {
     return { ...base, observations: [note("Small brown spots along the edges of the lower leaves")], reply: "I can see small brown spots on the lower leaves, mostly at the edges. That can be too much water or dry air, and I can't tell which from one photo. How often are you watering it?",
@@ -97,7 +97,7 @@ function turn(text, kinds, seconds) {
       transcript: "How can I make the middle part smoother?",
       activities: [part("instrument_practice", "Piano practice", { attachment: 1, start: 0, end: at(0.75), piece: "Clair de lune" }), part("general_question", "Asking for help", { attachment: 1, start: at(0.75), end: seconds, language: "en" })],
       topics: ["piano"], memories: [{ kind: "ongoing_activity", content: "You are learning Clair de lune on the piano.", asked: false }],
-      goals: has(/goal/) ? [{ content: "Play Clair de lune all the way through", kind: "instrument_practice" }] : [], opener: "Did the middle of Clair de lune get any smoother?" };
+      goals: has(/goal/) ? [{ content: "Play Clair de lune all the way through", kind: "instrument_practice" }] : [] };
   }
   if (has(/\bsing|\bsong|voice lesson/)) {
     return { ...base, observations: [note("You held the last note steadily", at(0.7), at(0.95))], reply: "You really settled into that last note. The jump just before it came in a little late, so try humming only those two notes first. What's the song from?",
@@ -107,7 +107,7 @@ function turn(text, kinds, seconds) {
     return { ...base, observations: [note("You slowed down for the main point", at(0.4), at(0.6)), note("Two quick restarts near the beginning", 0, at(0.2))],
       reply: "The middle landed, because you slowed down for it. The first few seconds had a couple of restarts, so maybe learn just the first line by heart. Who are you giving it to?",
       transcript: "Um, hi everyone, so, I want to talk about, uh, what we learned this year and why it matters for the next one.",
-      activities: [part("speaking_practice", "Practicing your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })], topics: ["public speaking"], opener: "How did Thursday's talk go?" };
+      activities: [part("speaking_practice", "Practicing your talk", { attachment: 1, language: "en", piece: "Thursday's talk" })], topics: ["public speaking"] };
   }
   if (has(/look up|find|what is|news|latest/)) return { ...base, look_up: typed.replace(/look up|find/g, "").trim().slice(0, 100) || "latest news", activities: [part("general_question", "Something you asked")], topics: ["reading"] };
   if (kinds.includes("audio")) {
@@ -115,7 +115,7 @@ function turn(text, kinds, seconds) {
       reply: "You said fine, but there was a long pause right after it. Then your voice came up when you got to your dad. How does it feel, having told them?",
       transcript: "Yeah, it went fine. I think. They asked about the gap year and I told them about my dad.", delivery: "soft",
       activities: [part("personal_conversation", "The interview, and your dad", { attachment: 1, language: "en" })], topics: ["the job interview", "your dad"],
-      memories: [{ kind: "plan", content: "You had a job interview and told them about your dad.", asked: false }], opener: "Did you hear back about the interview?" };
+      memories: [{ kind: "plan", content: "You had a job interview and told them about your dad.", asked: false }] };
   }
   return { ...base, reply: "I can read that, but I can't hear how you mean it. Want to say it out loud when you can? What's been on your mind most?", activities: [part("personal_conversation", "A quick note")], topics: [] };
 }

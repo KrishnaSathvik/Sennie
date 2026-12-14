@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { HelpLink } from "@/components/Help";
 import { MiniRing } from "@/components/Ring";
 import { Confirm, Sheet, Switch } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
@@ -159,7 +160,7 @@ export function SettingsApp() {
 
           <section>
             <h2>Privacy</h2>
-            <p className="lead">Lilt is an AI, and so is its voice. Your recordings go to OpenAI to be understood, and are kept so you can play them back. Private talks are not kept.</p>
+            <p className="lead">Lilt is an AI, and so is its voice. Your recordings go to OpenAI to be understood, and are kept so you can play them back. Lilt does not keep private talks.</p>
             <div className="acts" style={{ gap: 20 }}>
               <Link className="link" href="/privacy">
                 Privacy
@@ -167,6 +168,7 @@ export function SettingsApp() {
               <Link className="link" href="/terms">
                 Terms
               </Link>
+              <HelpLink className="link" />
             </div>
             {account ? (
               <div className="acts">

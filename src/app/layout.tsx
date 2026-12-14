@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Hedvig_Letters_Serif, Instrument_Sans } from "next/font/google";
+import { THEME_FIRST } from "@/lib/client/theme";
 import "./globals.css";
 
 const display = Hedvig_Letters_Serif({ subsets: ["latin"], weight: "400", variable: "--font-display", display: "swap" });
@@ -16,13 +17,17 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#fbf8f3" },
-    { media: "(prefers-color-scheme: dark)", color: "#1b1916" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${display.variable} ${body.variable}`}>
+    // The first script may set data-theme before React arrives.
+    <html lang="en" className={`${display.variable} ${body.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_FIRST }} />
+      </head>
       <body>{children}</body>
     </html>
   );

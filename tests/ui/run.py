@@ -52,7 +52,7 @@ def flow(p):
     quiet = lambda count: (expect(turns).to_have_count(count, timeout=40_000), page.wait_for_timeout(400))
 
     page.goto(APP + "/talk")
-    expect(page.get_by_text("Talk, play something, or show me")).to_be_visible()
+    expect(page.get_by_text("bring it here")).to_be_visible()
     button("Type", exact=True).click()
     page.get_by_label("Type to Lilt").fill("I finally called my sister")
     page.keyboard.press("Enter")
@@ -144,6 +144,13 @@ def flow(p):
     page.unroute("**/api/turns"); button("Try again").click(); quiet(6)
     assert len(inits) == 1, f"sent the clip {len(inits)} times"; step("a failed reply is asked again without sending the clip again")
 
+    # Letting go of a failed one deletes its clip from the server at once, not at the next sweep.
+    page.route("**/api/turns", lambda r: r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.continue_())
+    button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click()
+    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=30_000)
+    with page.expect_response(lambda r: "/api/media/" in r.url and r.request.method == "DELETE") as gone: button("Discard").click()
+    assert gone.value.status == 200, gone.value.status; page.unroute("**/api/turns"); quiet(6); step("discarding a failed recording deletes it")
+
     button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow one"); page.keyboard.press("Enter")
     expect(button("Cancel")).to_be_visible(); page.wait_for_timeout(1200); button("Cancel").click()
     expect(page.get_by_label("Type to Lilt")).to_have_value("slow one", timeout=10_000)
@@ -160,7 +167,7 @@ def flow(p):
     turns.last.get_by_role("button", name="More").click(); button("Delete this turn").click(); button("Delete it").click(); quiet(7); step("delete a turn")
 
     asked = len(calls())
-    button("Private").click(); expect(page.get_by_text("Nothing from this one is kept")).to_be_visible()
+    button("Private").click(); expect(page.get_by_text("Same Lilt. A private conversation.")).to_be_visible()
     for words in ("my secret plan", "and one more thing"):
         button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
         page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
@@ -213,7 +220,7 @@ def care(p):
             found = {key: value for key, value in page.evaluate(CHECK).items() if value}
             if found: print("look", name, theme, width, found)
     page.route("**/voice/wait-*", lambda route: route.fulfill(status=404, body=""))  # "Give me a second" is not part of a reply.
-    page.goto(APP + "/talk"); expect(page.get_by_text("Talk, play something, or show me")).to_be_visible(timeout=60_000)
+    page.goto(APP + "/talk"); expect(page.get_by_text("bring it here")).to_be_visible(timeout=60_000)
 
     # In danger: the numbers are there while it speaks, and fit the danger and the country.
     write("crisis, locked in")
@@ -245,10 +252,16 @@ def care(p):
         if status: page.route("**/api/turns", lambda route: route.fulfill(status=status, json={"error": "limit" if status == 429 else "failed"}) if route.request.method == "POST" else route.continue_())
         else: context.set_offline(True)
         write(words); expect(page.get_by_text(title)).to_be_visible(timeout=60_000)
-        expect(link(".help-line" if fresh else ".help-now", "999" if fresh else "Emergency 999")).to_be_visible(); pictures(name)
+        if fresh:
+            # No alarm for an ordinary failure: the numbers are one tap away and not before.
+            expect(page.locator('a[href^="tel:"]:visible')).to_have_count(0); expect(page.locator(".help-now")).to_have_count(0); pictures(name)
+            button("Need urgent help?").click(); expect(link(".sheet", "Emergency 999")).to_be_visible(); pictures(name + "-help"); page.locator(".sheet").get_by_role("button", name="Close").click()
+        else: expect(link(".help-now", "Emergency 999")).to_be_visible(); pictures(name)
         page.unroute("**/api/turns"); button(re.compile("^(Discard|Close)$")).click(); context.set_offline(False)
     fresh = False; stuck("limit-in-danger", "still here", "That’s enough for today", 429)
-    page.goto(APP + "/talk"); expect(page.get_by_text("Talk, play something, or show me")).to_be_visible(timeout=30_000); fresh = True
+    # Once the talk has moved on, something else going wrong does not bring the danger back.
+    write("hello"); quiet(4); fresh = True; stuck("failed-after-danger", "hello", "That did not go through", 500)
+    page.goto(APP + "/talk"); expect(page.get_by_text("bring it here")).to_be_visible(timeout=30_000); fresh = True
     stuck("limit", "hello", "That’s enough for today", 429); stuck("failed", "hello", "That did not go through", 500); stuck("offline", "hello", "No connection", None)
     step("a way to reach someone when the limit is used up, the server fails or there is no connection")
     page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));

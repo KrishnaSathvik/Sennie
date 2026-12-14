@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CloseIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon } from "@/components/icons";
+import { CloseIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
 import { Confirm } from "@/components/Sheet";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { announceChange, CHANGED, read, write } from "@/lib/client/session";
 import { dayLabel } from "@/lib/client/when";
 import type { ConversationSummary } from "@/lib/types";
@@ -34,6 +35,9 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
     <div className="app">
       <aside className={open ? "side on" : "side"} id="side" aria-label="Menu">
         <p className="name">Lilt</p>
+        <button className="shut" type="button" aria-label="Close menu" onClick={() => setOpen(false)}>
+          <SideIcon />
+        </button>
         <button className="go" type="button" onClick={fresh}>
           <NewIcon /> New talk
         </button>
@@ -41,6 +45,7 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
           <PatternsIcon /> Patterns
         </Link>
         <Earlier onOpen={() => setOpen(false)} onGone={fresh} />
+        <ThemeSwitch />
         <Link className="go last" href="/settings" aria-current={pathname === "/settings" ? "page" : undefined}>
           <SettingsIcon /> Settings
         </Link>
@@ -52,12 +57,8 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
             <MenuIcon /> Menu
           </button>
           {middle}
-          {talking ? (
-            <Link className="across" href="/patterns">
-              <PatternsIcon /> Patterns
-            </Link>
-          ) : (
-            <Link className="across" href="/talk">
+          {talking ? null : (
+            <Link href="/talk">
               <NewIcon /> New talk
             </Link>
           )}

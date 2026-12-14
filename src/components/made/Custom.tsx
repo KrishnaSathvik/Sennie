@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Creation, Custom } from "@/lib/blocks";
+import { currentTheme, type Theme } from "@/lib/client/theme";
 import { useKept } from "@/lib/client/use-made";
 
 const MOST_SAVED = 2000;
@@ -12,11 +13,11 @@ const [SHORTEST, TALLEST] = [160, 560];
  * Wraps a page Astra wrote. The rules come first, so the page cannot loosen them: no network, no outside files.
  * The frame has no origin of its own, so it cannot reach this app, its storage or anyone's session.
  */
-function sealed(html: string, saved: string): string {
+function sealed(html: string, saved: string, theme: Theme): string {
   const rules = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
   // As data, not as code: no < can end the script early.
   const start = JSON.stringify(saved).replace(/</g, "\\u003c");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rules}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:light dark}body{margin:0;padding:12px;font:17px/1.45 system-ui,sans-serif;color:light-dark(#1c1a14,#f6f0e6)}</style><script>window.lilt=Object.freeze({saved:${start},save:(text)=>parent.postMessage({lilt:"save",text:String(text)},"*"),done:()=>parent.postMessage({lilt:"done"},"*")});addEventListener("load",()=>{let was=0;const tell=()=>{const tall=Math.ceil(document.body.scrollHeight);if(Math.abs(tall-was)>2)parent.postMessage({lilt:"tall",tall:was=tall},"*")};new ResizeObserver(tell).observe(document.body);tell()})</script></head><body>${html}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rules}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${theme === "auto" ? "light dark" : theme}}body{margin:0;padding:12px;font:17px/1.45 system-ui,sans-serif;color:light-dark(#1c1a14,#f5f5f7)}</style><script>window.lilt=Object.freeze({saved:${start},save:(text)=>parent.postMessage({lilt:"save",text:String(text)},"*"),done:()=>parent.postMessage({lilt:"done"},"*")});addEventListener("load",()=>{let was=0;const tell=()=>{const tall=Math.ceil(document.body.scrollHeight);if(Math.abs(tall-was)>2)parent.postMessage({lilt:"tall",tall:was=tall},"*")};new ResizeObserver(tell).observe(document.body);tell()})</script></head><body>${html}</body></html>`;
 }
 
 /** Opens only on a tap, and closing it really ends it. */
@@ -27,7 +28,8 @@ export function CustomView({ item, block }: { item: Creation; block: Custom }) {
   const frame = useRef<HTMLIFrameElement>(null);
   // What was saved goes in once, at the start. Changing the page would throw away what they are doing.
   const [saved, setSaved] = useState("");
-  const page = useMemo(() => sealed(block.html, saved), [block.html, saved]);
+  const [theme, setTheme] = useState<Theme>("auto");
+  const page = useMemo(() => sealed(block.html, saved, theme), [block.html, saved, theme]);
 
   useEffect(() => {
     if (!open) return;
@@ -56,6 +58,7 @@ export function CustomView({ item, block }: { item: Creation; block: Custom }) {
           type="button"
           onClick={() => {
             setSaved(state.data ?? "");
+            setTheme(currentTheme());
             setOpen(true);
             keep({});
           }}

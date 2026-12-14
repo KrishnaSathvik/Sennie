@@ -105,8 +105,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       if (!must(await db().rpc("save_turn", { p: payload(job, answer, more.visits, background.afterDanger) }))) return null;
       kept = true;
-      const opener = shut ? null : text(answer.opener, 160);
-      if (opener || written || making) must(await db().from("turns").update({ opener, written, making }).eq("id", job.id).select("id"));
+      if (written || making) must(await db().from("turns").update({ written, making }).eq("id", job.id).select("id"));
       // The reply is safe by now. If one of these fails, only the extra is missing.
       if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
       if (measured) {

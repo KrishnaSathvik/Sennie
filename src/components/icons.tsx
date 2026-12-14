@@ -81,6 +81,37 @@ export const MenuIcon = () => (
   </Icon>
 );
 
+export const AutoIcon = () => (
+  <Icon size={20}>
+    <circle cx="10" cy="10" r="6.8" {...stroke} strokeWidth={1.6} />
+    <path d="M10 3.2a6.8 6.8 0 0 1 0 13.6Z" fill="currentColor" />
+  </Icon>
+);
+
+export const SunIcon = () => (
+  <Icon size={20}>
+    <g {...stroke} strokeWidth={1.6}>
+      <circle cx="10" cy="10" r="3.4" />
+      <path d="M10 2v1.6M10 16.4V18M2 10h1.6M16.4 10H18M4.3 4.3l1.2 1.2M14.5 14.5l1.2 1.2M4.3 15.7l1.2-1.2M14.5 5.5l1.2-1.2" />
+    </g>
+  </Icon>
+);
+
+export const MoonIcon = () => (
+  <Icon size={20}>
+    <path d="M16.6 11.8A7 7 0 0 1 8.2 3.4a7 7 0 1 0 8.4 8.4Z" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const SideIcon = () => (
+  <Icon size={20}>
+    <g {...stroke} strokeWidth={1.6}>
+      <rect x="2.5" y="3.5" width="15" height="13" rx="3" />
+      <path d="M7.5 3.5v13" />
+    </g>
+  </Icon>
+);
+
 export const NewIcon = () => (
   <Icon size={20}>
     <path d="M10 3.5H5.5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V10M8 12l.5-2.5 6.8-6.8 2 2-6.8 6.8Z" {...stroke} strokeWidth={1.6} />

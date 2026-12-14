@@ -112,9 +112,7 @@ test("memory off: nothing remembered is sent or added", async () => {
   await turn(a, { text: "piano" });
   assert.doesNotMatch((await astraCalls()).at(-1).text, /remember|Lately|Known names/);
   assert.equal(sql(`select count(*) from memories where user_id='${a.id}'`), before);
-  assert.equal(await a.json("opener"), null);
   await a.call("me", { method: "PATCH", json: { memoryEnabled: true } });
-  assert.match((await a.json("opener")).text, /Clair de lune/);
 });
 test("a retry while working pays once and gives the same reply", async () => {
   const before = (await astraCalls()).length;
@@ -157,6 +155,21 @@ test("private talk: replies, then nothing is left", async () => {
   assert.equal(sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`), before);
   assert.equal(sql(`select count(*) from storage.objects where name='${media.path}'`), "0");
 });
+test("a private talk that fails: the recording waits for a retry, and letting go of it deletes it", async () => {
+  const before = sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`);
+  const left = (media) => sql(`select (select count(*) from storage.objects where name='${media.path}'), (select count(*) from media_assets where id='${media.id}')`);
+  const [media, other] = [await upload(a, "a.m4a", "audio", "audio/mp4", 4), await upload(a, "a.m4a", "audio", "audio/mp4", 4)];
+  const failed = await turn(a, { text: "fail", media: [media.id], private: true });
+  assert.equal(failed.last.type, "error");
+  assert.equal(left(media), "1|1");
+  await a.call(`turns/${failed.json.id}/cancel`, { method: "POST" });
+  await a.call(`media/${media.id}`, { method: "DELETE" });
+  assert.equal(left(media), "0|0");
+  const second = await turn(a, { text: "fail", media: [other.id], private: true });
+  assert.equal((await turn(a, { ...second.json, text: "piano" })).last.type, "saved");
+  assert.equal(left(other), "0|0", "gone once the retry works");
+  assert.equal(sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`), before);
+});
 test("crisis is flagged and never searched", async () => {
   const result = await turn(a, { text: "crisis" });
   assert.equal(result.turn.crisis, true);
@@ -164,7 +177,6 @@ test("crisis is flagged and never searched", async () => {
   assert.equal(spoken.join(" "), result.turn.reply);
   assert.ok(spoken.every((part) => !/[.?!]\s/.test(part)), "one sentence at a time");
   assert.equal(result.turn.sources.length, 0);
-  assert.equal(await a.json("opener"), null);
   assert.deepEqual(result.turn.activities.map((item) => [item.kind, item.title]), [["personal_conversation", "A talk"]]);
   assert.equal(sql(`select count(*) from turn_topics where turn_id='${result.turn.id}'`), "0");
 });
@@ -235,7 +247,6 @@ test("something painful stays in its talk, and only what they asked to be rememb
     assert.equal(sql(`select string_agg(content, '|') from memories where user_id = '${c.id}'`), "They are allergic to penicillin");
     for (const table of ["goals", "projects"]) assert.equal(sql(`select count(*) from ${table} where user_id = '${c.id}'`), "0", table);
     assert.deepEqual(said.activities.map((item) => [item.title, item.label, item.excluded]), [["A talk", null, true]]);
-    assert.equal(await c.json("opener"), null);
     await turn(c, { text: "hello again about the list and the scan news" });
     assert.doesNotMatch((await astraCalls()).at(-1).text, /hard news|went quiet|scan\b(?! news)|Before Thursday/);
     await turn(c, { text: "remember when carry" });
@@ -257,7 +268,6 @@ test("what follows danger in the same talk is not measured or counted either", a
   const { turn: after } = await turn(a, { text: "piano goal", media: [media.id], conversation });
   assert.deepEqual(after.activities.map((item) => item.excluded), [true]);
   for (const table of ["analysis_runs", "turn_topics"]) assert.equal(sql(`select count(*) from ${table} where turn_id = '${after.id}'`), "0", table);
-  assert.equal(await a.json("opener"), null);
 });
 test("an ordinary talk is not measured until they say it was practice", async () => {
   const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
@@ -429,11 +439,18 @@ test("feedback, memory edits, export, cleanup", async () => {
   const all = await a.json("me/export");
   assert.ok(all.turns.length > 3 && all.media_assets[0].link && all.usage_ledger.length > 3);
   assert.ok(!JSON.stringify(all).includes(b.id));
-  const orphan = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
-  sql(`update media_assets set created_at = now() - interval '2 days' where id='${orphan.id}'`);
+  // Swept once a day, so whatever waits for a retry is gone within about a day.
+  const [orphan, fresh] = [await upload(a, "a.m4a", "audio", "audio/mp4", 4), await upload(a, "a.m4a", "audio", "audio/mp4", 4)];
+  sql(`update media_assets set created_at = now() - interval '3 hours' where id='${orphan.id}'`);
+  const lost = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
+  sql(`delete from media_assets where id='${lost.id}'; update storage.objects set created_at = now() - interval '3 hours' where name='${lost.path}'`);
+  const kept = sql(`select count(*) from storage.objects o where exists (select 1 from media_assets m where m.path = o.name and m.turn_id is not null) or exists (select 1 from creations c where c.path = o.name)`);
   assert.equal((await fetch(`${APP}/api/cleanup`)).status, 401);
   assert.ok((await (await fetch(`${APP}/api/cleanup`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json()).removed >= 1);
   assert.equal(sql(`select count(*) from storage.objects where name='${orphan.path}'`), "0");
+  assert.equal(sql(`select count(*) from storage.objects where name='${fresh.path}'`), "1", "one just sent can still be tried again");
+  assert.equal(sql(`select count(*) from storage.objects where name='${lost.path}'`), "0", "a file whose row is gone");
+  assert.equal(sql(`select count(*) from storage.objects o where exists (select 1 from media_assets m where m.path = o.name and m.turn_id is not null) or exists (select 1 from creations c where c.path = o.name)`), kept, "nothing that belongs to a talk");
 });
 test("a reflection is written once, only from enough history, and not with insights off", async () => {
   const c = await guest();

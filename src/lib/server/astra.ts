@@ -59,7 +59,6 @@ const answerSchema = z.object({
   topics: z.array(z.string()),
   memories: z.array(z.object({ kind: z.enum(["person", "ongoing_activity", "preference", "plan", "fact"]), content: z.string(), asked: z.boolean() })),
   goals: z.array(z.object({ content: z.string(), kind: z.enum(ACTIVITY_KINDS).nullable() })),
-  opener: z.string().nullable(),
 });
 const followUpSchema = z.object({ make: z.string().nullable(), delivery, reply: z.string(), written });
 const makeSchema = z.object({ asked: z.array(z.string()), items: z.array(z.object({ replaces: z.number().nullable(), block: blockSchema })) });

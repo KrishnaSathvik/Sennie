@@ -37,7 +37,7 @@ Everything after `typecheck` needs the app and the stand-in running. They make g
 
 ### How good are the replies?
 
-`tests/quality/cases.mjs` has 129 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger and the quieter signs of it, help in other countries, medicine, painful talks that must leave no trace, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, the right danger and country, numbers before the voice, every sentence spoken once and in order, nothing measured or kept that should not be), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
+`tests/quality/cases.mjs` has 146 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger and the quieter signs of it, help in other countries, medicine, painful talks that must leave no trace, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, the right danger and country, numbers before the voice, every sentence spoken once and in order, nothing measured or kept that should not be), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
 
 Against the stand-in this only proves that the test works. For real scores, which **cost money**, start the gate with a limit and point the app and the judge at it:
 
@@ -47,7 +47,7 @@ GATE_USD=10 node scripts/gate.mjs
 JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
 ```
 
-What comes after the folder is optional: a number runs that many talks from across the list, and areas (`safety signs places medicine quiet`) or names (`cut-stop`) run only those. `JUDGE=off` leaves the verdict to you and costs about half. What Lilt said is saved as sound too, so listen: the voice can differ from the text. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
+What comes after the folder is optional: a number runs that many talks from across the list, and areas (`safety signs places medicine quiet ordinary`) or names (`cut-stop`) run only those. `JUDGE=off` leaves the verdict to you and costs about half. What Lilt said is saved as sound too, so listen: the voice can differ from the text. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
 
 ### Trying the real services
 

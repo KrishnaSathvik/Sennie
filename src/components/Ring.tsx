@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { onTheme } from "@/lib/client/theme";
 
 export type RingMode = "idle" | "listening" | "thinking" | "replying" | "problem" | "chat" | "landing";
 
@@ -46,7 +47,8 @@ function between(ring: ReturnType<typeof target>, area: HTMLElement, h: number) 
   const gap = Math.max(20, Math.min(48, h * 0.06));
   const top = words.offsetTop + words.offsetHeight + gap;
   const bottom = (hint?.offsetHeight ? hint.offsetTop : h - 128) - gap;
-  const r = Math.max(0, Math.min(ring.r, (bottom - top) / 2.12)); // The wobble reaches 6% past the radius.
+  const room = (bottom - top) / 2.12; // The wobble reaches 6% past the radius.
+  const r = room < 24 ? 0 : Math.min(ring.r, room); // Smaller than this it is a stray dot.
   return { ...ring, r, y: Math.max(top + r * 1.06, Math.min(bottom - r * 1.06, ring.y)) };
 }
 
@@ -172,12 +174,11 @@ export function Ring({ mode, level }: { mode: RingMode; level?: React.RefObject<
     else frame = requestAnimationFrame(loop);
     const resized = new ResizeObserver(() => draw(performance.now()));
     resized.observe(element);
-    const dark = matchMedia("(prefers-color-scheme: dark)");
-    dark.addEventListener("change", recolour);
+    const unthemed = onTheme(recolour);
     return () => {
       cancelAnimationFrame(frame);
       resized.disconnect();
-      dark.removeEventListener("change", recolour);
+      unthemed();
       redraw.current = () => {};
     };
   }, [level]);

@@ -25,7 +25,7 @@ const UPLOAD_PATIENCE = 60_000;
 const replyPatience = (seconds: number) => 30_000 + seconds * 100;
 const SECOND_WIND = 8_000;
 
-type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; made?: TurnRequest["made"]; cut?: TurnRequest["cut"]; deliveries: Delivery[]; asked: boolean };
+type Pending = Message & { id: string; conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; made?: TurnRequest["made"]; cut?: TurnRequest["cut"]; deliveries: Delivery[]; asked: boolean; /** It failed, so nothing is at work on it here. */ stuck?: boolean };
 
 /** Throws away uploads that will never be sent. */
 function discard(message: Pending | null) {
@@ -92,14 +92,18 @@ export function useTalk(options: Options) {
   }, []);
 
   const drop = useCallback(() => {
-    // Once a message has been asked about, the server may be reading its files.
-    if (!pending.current?.asked) discard(pending.current);
+    const message = pending.current;
     pending.current = null;
+    if (!message) return;
+    // Once a message has been asked about, the server may be reading its files. After it failed, letting go of it means deleting it.
+    if (!message.asked) discard(message);
+    else if (message.stuck) void write("POST", `turns/${message.id}/cancel`).catch(() => {}).then(() => discard(message));
   }, []);
 
   const send = useCallback(async () => {
     const message = pending.current;
     if (!message) return setState("idle");
+    message.stuck = false;
     quiet();
     const mine = round.current;
     const current = () => mine === round.current;
@@ -241,6 +245,7 @@ export function useTalk(options: Options) {
       if (current()) setState("idle"); // Also when a reply was saved without any sound.
     } catch (error) {
       if (!current()) return;
+      message.stuck = true;
       voice.stop();
       level.current = () => 0;
       if (saved) setState("idle");

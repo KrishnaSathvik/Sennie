@@ -23,9 +23,3 @@ export function howLong(seconds: number): string {
 }
 
 export const dateLabel = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
-
-/** The day inside a sentence: "today", "on Tuesday", "on March 3" */
-export function sentenceDay(iso: string): string {
-  const day = dayLabel(iso);
-  return day === "Today" || day === "Yesterday" ? day.toLowerCase() : `on ${day}`;
-}
