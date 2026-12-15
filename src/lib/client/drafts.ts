@@ -80,7 +80,7 @@ export function noteSent(conversation: string, sent: Sent | null) {
 }
 
 /** The private conversation, for as long as this page stays open. Looking at another page does not end it. */
-export type PrivateTalk = { id: string; turns: Turn[]; cuts: Map<string, number>; /** The files it showed. */ urls: Map<string, string> };
+export type PrivateTalk = { id: string; turns: Turn[]; /** The files it showed. */ urls: Map<string, string> };
 let privateTalk: PrivateTalk | null = null;
 export const privateNow = () => privateTalk;
 export function keepPrivate(talk: PrivateTalk) {

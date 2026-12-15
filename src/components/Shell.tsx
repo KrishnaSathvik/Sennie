@@ -5,10 +5,10 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { CloseIcon, LockIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
 import { Confirm } from "@/components/Sheet";
-import { ThemeSwitch } from "@/components/ThemeSwitch";
 import { privateNow } from "@/lib/client/drafts";
 import { beforeLeaving, type Question } from "@/lib/client/leaving";
 import { announceChange, CHANGED, read, write } from "@/lib/client/session";
+import { onTheme, paintBar } from "@/lib/client/theme";
 import { dayLabel } from "@/lib/client/when";
 import type { ConversationSummary } from "@/lib/types";
 
@@ -24,6 +24,11 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
   // The menu has it too, so only a recording offers it up here.
   const offerNew = pathname.startsWith("/recordings");
 
+  // The browser's own bar follows the theme on every screen, also when it is changed in another tab.
+  useEffect(() => {
+    paintBar();
+    return onTheme(() => {});
+  }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
     window.addEventListener("keydown", onKey);
@@ -47,7 +52,7 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
   return (
     <div className="app">
       <aside className={open ? "side on" : "side"} id="side" aria-label="Menu">
-        <p className="name">Lilt</p>
+        <p className="name" aria-label="Sennie">sennie.</p>
         <button className="shut" type="button" aria-label="Close menu" onClick={() => setOpen(false)}>
           <SideIcon />
         </button>
@@ -63,7 +68,6 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
           </Link>
         ) : null}
         <Earlier onOpen={follow} onGone={fresh} />
-        <ThemeSwitch />
         <Link className="go last" href="/settings" onClick={follow} aria-current={pathname === "/settings" ? "page" : undefined}>
           <SettingsIcon /> Settings
         </Link>

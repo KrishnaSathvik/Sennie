@@ -77,9 +77,6 @@ h3 { font-size: 17px; font-weight: 500; }
 .side .last { margin-top: 8px; }
 .themes button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
 .themes svg { flex: none; width: 18px; height: 18px; }
-.side .themes { flex: none; display: flex; margin-top: 8px; background: var(--side-on); }
-.side .themes button { flex: 1; gap: 6px; padding: 0 4px; font-size: 15px; color: var(--soft); }
-.side .themes [aria-pressed="true"] { color: var(--ink); }
 .earlier { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 20px; }
 .earlier > h2 { font: 500 15px var(--body); letter-spacing: 0; color: var(--soft); padding: 0 12px 10px; }
 .earlier ul { flex: 1; overflow-y: auto; display: grid; align-content: start; gap: 2px; margin-top: 10px; overscroll-behavior: contain; }
@@ -143,60 +140,39 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .switch[aria-checked="true"] i { background: var(--ink); border-color: var(--ink); }
 .switch[aria-checked="true"] i::before { background: var(--bg); transform: translateX(20px); }
 
-/* Talk: one conversation, shown as a voice or as messages. Everything takes its own room, so nothing can cover anything else. */
+/* Talk: one conversation, shown as messages, or as a ring during a call. Everything takes its own room, so nothing can cover anything else. */
 .talk { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .ring-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
 .voice { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.voice .bar { flex: none; display: flex; align-items: center; min-height: 44px; padding: 0 12px; }
-.voice .bar button, .peekbar button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; min-width: 44px; padding: 0 12px; border-radius: 22px; font-size: 15px; font-weight: 500; color: var(--soft); }
-.voice .bar button:hover, .peekbar button:hover { background: var(--raise); color: var(--ink); }
-.voice .bar .aloud { margin-left: auto; padding: 0; }
 .peekbar { flex: none; display: flex; justify-content: center; }
+.peekbar button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; font-weight: 500; }
 .scene { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0 28px; }
-.spot { flex: 1; min-height: 0; width: 100%; }
-.live { flex: 1.3; min-height: 0; width: 100%; max-width: 620px; overflow: hidden; display: flex; flex-direction: column; text-align: center; }
-[data-ring-mode="rest"] .live { flex: 2.2; }
-.live .stage-name { color: var(--soft); }
+.spot { flex: 1.35; min-height: 0; width: 100%; }
+.live { flex: 1; min-height: 0; width: 100%; max-width: 620px; overflow: hidden; display: flex; flex-direction: column; }
 .rest { min-height: 0; overflow-y: auto; text-align: left; padding: 8px 4px; margin: 0 -4px; mask-image: linear-gradient(#0000, #000 10px, #000 calc(100% - 14px), #0000); outline-offset: -2px; }
 .rest .say { font-size: clamp(21px, 5.6vw, 27px); line-height: 1.28; text-wrap: pretty; overflow-wrap: anywhere; }
-.rest .say + .say { margin-top: 10px; }
+.live > .say { font-size: clamp(24px, 6.6vw, 32px); line-height: 1.22; text-align: center; animation: show 0.35s; }
+.rest .yours { color: var(--soft); margin-bottom: 12px; overflow-wrap: anywhere; }
 .next { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; padding: 4px 0; font-size: 15px; color: var(--soft); }
 .next button { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; min-width: 44px; max-width: 100%; padding: 0 14px; border-radius: 22px; font-weight: 500; }
-.next button:not(.listen) { background: var(--raise); color: var(--ink); text-align: left; }
-.next .listen:hover { color: var(--ink); }
+.next button { background: var(--raise); color: var(--ink); text-align: left; }
 .foot { flex: none; position: relative; z-index: 4; }
-.hint { text-align: center; padding: 4px 28px 10px; }
-.hint:empty { display: none; }
-.hint b { font-weight: 400; display: block; }
-.hint span { color: var(--soft); font-size: 15px; display: block; max-width: 26em; margin: 2px auto 0; }
-.tap { position: relative; width: 76px; height: 76px; border-radius: 50%; z-index: 5; background: var(--ink); color: var(--bg); display: grid; place-items: center; transition: opacity 0.3s, transform 0.15s; }
-.tap:active { transform: scale(0.95); }
-.tap[data-dim="true"] { opacity: 0.72; }
-.tap[aria-disabled="true"] { cursor: default; opacity: 0.45; }
+.hint { text-align: center; padding: 4px 28px 10px; font-size: 15px; color: var(--soft); }
 .opener { flex: none; padding: 1dvh 0 0; text-align: center; animation: show 0.35s; }
 .talk > .opener { margin: auto; padding: 24px 28px; }
 .opener .say { font-size: clamp(34px, 9.4vw, 52px); line-height: 1.06; max-width: 11em; margin-inline: auto; }
 .which { display: grid; max-width: 25em; margin: 14px auto 0; }
-.opener .ai { margin-top: 14px; font-size: 14px; color: var(--soft); }
 .which p { grid-area: 1 / 1; text-wrap: balance; transition: opacity 0.2s; }
 .which [data-off="true"] { visibility: hidden; opacity: 0; }
-.which button { display: inline; text-align: center; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; padding-block: 11px; margin-block: -11px; }
-.which button:hover { color: var(--ink); }
 .time { font-family: var(--display); font-size: 30px; font-variant-numeric: tabular-nums; }
 .notes li { font-family: var(--display); font-size: 23px; line-height: 1.25; margin-top: 10px; animation: rise 0.5s both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
-.caption { position: relative; font-family: var(--display); font-size: clamp(24px, 6.6vw, 32px); line-height: 1.22; letter-spacing: -0.01em; text-wrap: pretty; text-align: left; transition: transform 0.4s; overflow-wrap: anywhere; }
-.caption i { font-style: normal; color: color-mix(in srgb, var(--ink) 34%, transparent); transition: color 0.18s; }
-.caption i.on { color: var(--ink); }
-.top .views { position: absolute; left: 50%; transform: translateX(-50%); display: inline-flex; border-radius: 24px; }
-.top .views button { flex: none; width: 82px; min-height: 44px; padding: 0; border-radius: 20px; font-size: 15px; text-align: center; color: var(--soft); }
-.top .views [aria-pressed="true"] { color: var(--ink); }
 .top .kept { margin-left: auto; min-width: 44px; padding: 0 10px; gap: 5px; font-size: 15px; border-radius: 22px; color: var(--soft); }
 .top .kept[data-on="true"] { background: var(--ink); color: var(--bg); }
 .top .kept[data-on="true"]:hover { background: var(--ink); opacity: 0.88; }
 
 .thread { flex: 1; min-height: 0; position: relative; overflow-y: auto; overscroll-behavior: contain; padding: 8px 20px 28px; mask-image: linear-gradient(#0000, #000 20px, #000 calc(100% - 20px), #0000); }
-.thread[data-away="true"] { position: absolute; inset: 0; visibility: hidden; } /* Out of sight in Voice, and still exactly as it was left. */
+.thread[data-away="true"] { position: absolute; inset: 0; visibility: hidden; } /* Out of sight while they talk, and still exactly as it was left. */
 .thread[data-away="true"] * { visibility: hidden !important; }
 .thread > div { max-width: 640px; margin: 0 auto; }
 .day { color: var(--soft); font-size: 14px; text-align: center; margin: 12px 0 4px; }
@@ -257,7 +233,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .sources button { flex: none; min-height: 44px; padding: 0 12px; border-radius: 12px; background: var(--raise); font-weight: 500; font-size: 15px; }
 .sources button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 
-/* Things Lilt makes */
+/* Things Sennie makes */
 .made { margin-top: 24px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 20px; display: grid; gap: 18px; overflow-wrap: anywhere; scroll-margin: 96px 0 200px; }
 .made header { display: grid; gap: 4px; }
 .made h3 { font-family: var(--display); font-weight: 400; font-size: 24px; line-height: 1.2; letter-spacing: -0.015em; }
@@ -428,14 +404,13 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .help-link { min-height: 44px; padding: 0 12px; color: var(--soft); font-size: 15px; text-decoration: underline; text-underline-offset: 3px; }
 .sheet .help { margin-top: 0; padding: 0; background: none; border: 0; }
 
-/* The mic sits in the middle column, with at most one thing on each side. */
-.dock { height: 108px; padding-bottom: env(safe-area-inset-bottom); box-sizing: content-box; display: grid; grid-template-columns: 1fr 76px 1fr; column-gap: 18px; align-items: center; }
-.dock > div:first-child { justify-self: end; }
-.dock > div button { min-width: 92px; min-height: 48px; border-radius: 24px; background: var(--raise); font-weight: 500; font-size: 16px; padding: 0 18px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.dock > div svg { width: 20px; height: 20px; }
-.staged { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; max-width: 640px; margin: 0 auto; padding: 4px 16px; }
-.staged .btn { flex: none; border-radius: 25px; }
-.staged .wrote { flex: 0 1 auto; min-height: 44px; min-width: 44px; max-width: 14em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
+/* A call has two controls, and nothing to send. */
+.dock { display: flex; justify-content: center; gap: 44px; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+.dock button { display: grid; justify-items: center; gap: 6px; min-width: 68px; font-size: 15px; font-weight: 500; }
+.dock button:disabled { opacity: 0.45; }
+.dock i { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: var(--raise); transition: transform 0.15s; }
+.dock button:active:not(:disabled) i { transform: scale(0.95); }
+.dock [aria-pressed="true"] i, .dock .end i { background: var(--ink); color: var(--bg); }
 .added { display: flex; gap: 18px; min-width: 0; overflow-x: auto; padding: 14px 14px 4px 4px; }
 .added li { position: relative; flex: none; }
 .added .peek { position: relative; display: grid; place-items: center; height: 64px; min-width: 64px; border-radius: 14px; overflow: hidden; background: var(--raise); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -447,6 +422,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .look .frame { background: none; }
 .look .print { width: 100%; }
 .strip { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 12px; max-width: 640px; margin: 0 auto; padding: 0 20px; font-size: 15px; color: var(--soft); animation: show 0.2s; }
+.strip:has(> button svg) { flex-wrap: nowrap; } /* The small cross stays beside a long note. */
 .strip p { flex: 0 1 auto; padding: 6px 0; }
 .strip b { font-weight: 500; color: var(--ink); }
 .strip button { min-width: 44px; min-height: 44px; padding: 0 8px; display: inline-grid; place-items: center; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; color: var(--ink); }
@@ -746,7 +722,7 @@ td.soft { font-weight: 400; white-space: normal; }
 @media (min-width: 900px) {
   .top { justify-content: center; }
   .top .talks, .side .shut { display: none; } /* The side list is always there. */
-  .top:not(:has(.views)) { display: none; }
+  .top:not(:has(.kept)) { display: none; }
   .page { padding-top: 48px; }
   .page { padding-inline: 56px; }
   .page > div.settings { max-width: 860px; }
@@ -758,7 +734,7 @@ td.soft { font-weight: 400; white-space: normal; }
   .side { position: absolute; inset: 0 48px 0 0; width: auto; max-width: 360px; z-index: 22; background: light-dark(var(--sheet), var(--bg)); transform: translateX(-102%); visibility: hidden; transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0.3s; border-radius: 0 28px 28px 0; }
   .side.on { transform: none; visibility: visible; }
   .side .go:hover, .side li:hover, .side li:has([aria-current]), .side .go[aria-current] { background: var(--raise); }
-  .side input, .side .themes { background: var(--raise); }
+  .side input { background: var(--raise); }
 }
 @media (min-width: 600px) {
   .page { padding-inline: 40px; }
@@ -774,13 +750,10 @@ td.soft { font-weight: 400; white-space: normal; }
   .split > div:last-child > section:first-child { margin-top: 48px; }
 }
 @media (max-width: 559px) {
-  .top:has(.views) .talks { min-width: 44px; justify-content: center; }
-  .top:has(.views) .talks span { display: none; } /* The picture says it, and the choice beside it stays in the middle. */
+  .top:has(.kept) .talks { min-width: 44px; justify-content: center; }
+  .top:has(.kept) .talks span { display: none; } /* The picture says it, and the choice beside it stays in the middle. */
 }
 @media (max-width: 599px) {
-  .staged { flex-wrap: wrap; gap: 2px 10px; }
-  .staged .wrote { flex: 1 0 100%; max-width: none; order: -1; text-align: center; }
-  .staged .added { flex: 0 1 auto; max-width: calc(100% - 100px); }
   .year .rest { display: none; }
   .stats:has(> :nth-child(3):last-child) { column-gap: 14px; }
   .stats:has(> :nth-child(3):last-child) dd:not(.than) { font-size: 30px; }
@@ -789,57 +762,39 @@ td.soft { font-weight: 400; white-space: normal; }
   .seg { display: flex; }
   .seg button { flex: 1; padding: 0 8px; text-align: center; }
 }
-/* Too narrow for the files and Send side by side: the files get their own row, so none hides behind Send. */
-@media (max-width: 380px) {
-  .staged .added { flex: 1 0 100%; max-width: none; justify-content: safe center; }
-}
 @media (max-width: 350px) {
   .week .rest { display: none; }
   .top { padding: 0 6px; }
   .top > button, .top > a { padding: 0 8px; gap: 6px; font-size: 16px; }
-  .top .views button { width: 68px; }
   .top .kept { padding: 0 8px; font-size: 14px; }
   .seg button { font-size: 16px; padding: 0 2px; }
-  .dock { column-gap: 12px; }
-  .dock > div button { min-width: 84px; padding: 0 12px; }
 }
 @media (max-height: 620px) {
   .opener .say { font-size: 28px; max-width: 12em; }
   .which { margin-top: 6px; font-size: 16px; }
-  .opener .ai { margin-top: 6px; }
-  .dock { height: 92px; }
+  .dock { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .dock i { width: 56px; height: 56px; }
   /* Too low for everything at once: the ring gives way to words, never the other way round. */
-  .talk:has(.help-now) .spot, .talk:has(.staged) .next, .talk:has(.help-now) .next { display: none; }
-  .talk:has(.help-now) .voice .bar { display: none; }
+  .talk:has(.help-now) .spot, .talk:has(.help-now) .next { display: none; }
   .help-now { max-height: 52%; }
 }
 /* A phone on its side: the ring beside the words instead of above them, and everything lower. */
 @media (max-height: 520px) and (min-width: 480px) {
   .top { height: 52px; }
-  .voice .bar { position: absolute; inset-inline: 0; min-height: 0; z-index: 4; pointer-events: none; }
-  .voice .bar button { pointer-events: auto; }
-  .voice .bar button:first-child:not(.aloud) { font-size: 0; gap: 0; padding: 0; } /* Its picture stays. */
   .scene { flex-direction: row; gap: 20px; padding: 0 60px; }
-  .scene .spot { flex: 1; height: 100%; }
-  .scene .live, .scene .opener { flex: 1.8; max-height: 100%; align-self: center; text-align: left; }
-  .scene .live { align-self: stretch; }
+  .scene .spot { flex: 1.35; height: 100%; }
+  .scene .live { flex: 1.8; align-self: stretch; }
+  .scene .live > .say { margin-block: auto; text-align: left; }
   .scene .rest { margin-block: auto 0; }
   .scene .next { margin-bottom: auto; }
-  .scene .opener { order: 2; }
-  .scene .opener .say { margin: 0; text-align: left; }
-  .scene .which { margin-left: 0; }
   .next { justify-content: flex-start; }
   .hint { padding: 0 20px 2px; }
-  .hint b { display: inline; margin-right: 8px; }
-  .hint span { display: inline; }
-  .hint .time { font-size: 20px; margin-right: 8px; }
-  .dock { height: 64px; grid-template-columns: 1fr 56px 1fr; }
-  .tap { width: 56px; height: 56px; }
+  .dock button { display: flex; align-items: center; gap: 10px; }
+  .dock i { width: 48px; height: 48px; }
   .added .peek, .added .peek img, .added .peek video { height: 48px; min-width: 48px; }
   .added .peek img, .added .peek video { width: 48px; }
   .added, .typing .added { gap: 26px; padding-right: 22px; }
   .added .off { right: -22px; } /* Clear of the middle, so a tap to look never removes. */
-  .staged { padding-block: 0; }
   .typing { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
   .typing textarea { max-height: 72px; }
   .help-now { max-width: 760px; max-height: 56%; }

@@ -76,7 +76,7 @@ export function Help({ danger, country }: { danger: Danger | null; country: stri
   );
 }
 
-/** A quiet way to the numbers for when Lilt cannot answer, so cannot tell either. They show only when asked for, and need no server. */
+/** A quiet way to the numbers for when Sennie cannot answer, so cannot tell either. They show only when asked for, and need no server. */
 export function HelpLink({ className }: { className?: string }) {
   const [open, setOpen] = useState(false);
   return (

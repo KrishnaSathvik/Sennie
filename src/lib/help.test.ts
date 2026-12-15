@@ -18,7 +18,7 @@ test("the help fits the place and the danger", () => {
   for (const danger of DANGERS) assert.equal(helpFor(danger, "JP").known, false, "no number is made up for a place we did not check");
 });
 
-test("Lilt is given only numbers for where they are", () => {
+test("Sennie is given only numbers for where they are", () => {
   assert.match(helpInWords("GB"), /999[\s\S]*116 123/);
   assert.doesNotMatch(helpInWords("GB"), /988|911/);
   assert.doesNotMatch(helpInWords(null), /\d{3}/);

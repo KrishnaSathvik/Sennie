@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { onTheme } from "@/lib/client/theme";
 
-export type RingMode = "idle" | "listening" | "thinking" | "replying" | "problem" | "rest";
+export type RingMode = "listening" | "thinking" | "replying" | "rest";
 
 const N = 180;
 const ease = (from: number, to: number, share: number) => from + (to - from) * share;
@@ -25,17 +25,15 @@ function soften(levels: Float32Array, out: Float32Array) {
 }
 
 const MOOD: Record<RingMode, { size: number; wobble: number; braid: number; you: number; lilt: number }> = {
-  idle: { size: 1, wobble: 4.6, braid: 0, you: 0.28, lilt: 0.28 },
   listening: { size: 1, wobble: 2.2, braid: 0, you: 1, lilt: 0 },
   thinking: { size: 0.7, wobble: 0.6, braid: 1, you: 0, lilt: 0 },
   replying: { size: 0.94, wobble: 2.2, braid: 0, you: 0, lilt: 1 },
-  problem: { size: 0.85, wobble: 1, braid: 0, you: 0, lilt: 0 },
   rest: { size: 0.8, wobble: 4, braid: 0, you: 0.12, lilt: 0.12 },
 };
 
 /**
  * Where the ring is and how it moves. The page leaves a place for it, marked data-ring, so it can never cover words or
- * buttons at any size. Beside the messages that place is the microphone itself.
+ * buttons at any size.
  */
 function target(mode: RingMode, canvas: HTMLElement) {
   const { size, ...mood } = MOOD[mode];
@@ -43,14 +41,13 @@ function target(mode: RingMode, canvas: HTMLElement) {
   const spot = canvas.parentElement!.querySelector("[data-ring]");
   if (!spot) return { x: area.width / 2, y: area.height / 2, r: 0, ...mood };
   const box = spot.getBoundingClientRect();
-  const round = spot.getAttribute("data-ring") === "mic";
   const free = Math.min(box.width, box.height) / 2;
   const most = Math.min(Math.min(area.width, 620) * 0.26, area.height * 0.2) * size;
-  const r = round ? free + 8 : Math.min(most, free / 1.08); // At rest it reaches a little past its radius.
+  const r = Math.min(most, free / 1.55); // A loud voice reaches this far past its radius.
   return { x: box.left - area.left + box.width / 2, y: box.top - area.top + box.height / 2, r: r < 20 ? 0 : r, ...mood };
 }
 
-/** Two voices share the circle: orange is the person, blue is Lilt. Loudness enters at the top and travels down both sides. */
+/** Two voices share the circle: orange is the person, blue is Sennie. Loudness enters at the top and travels down both sides. */
 export function Ring({ mode, level }: { mode: RingMode; level?: React.RefObject<() => number> }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const now = useRef(mode);

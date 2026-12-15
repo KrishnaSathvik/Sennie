@@ -1,8 +1,8 @@
-// Starts Lilt on this computer.
+// Starts Sennie on this computer.
 //   npm run dev        the real thing on 3001: real Astra, voice, pictures, files and Context.dev. Costs money, through
 //                      scripts/gate.mjs, which refuses more than LILT_LOCAL_USD a day.
 //   npm run dev:test   for the automated tests on 3002: the free stand-in, and never a paid service.
-// They can run side by side. Neither ever turns into the other: when a real service fails, Lilt fails.
+// They can run side by side. Neither ever turns into the other: when a real service fails, Sennie fails.
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -70,7 +70,7 @@ if (testing) {
   const limit = settings.LILT_LOCAL_USD || "2";
   if (!(Number(limit) > 0)) throw new Error("LILT_LOCAL_USD must be an amount in dollars, such as 2.");
   for (const key of ["OPENAI_API_KEY", "CONTEXT_DEV_API_KEY"]) if (!settings[key]) throw new Error(`${key} is not set in .env.local.`);
-  if (!(await free(GATE_PORT))) throw new Error(`Port ${GATE_PORT} is taken. Lilt may already be running.`);
+  if (!(await free(GATE_PORT))) throw new Error(`Port ${GATE_PORT} is taken. Sennie may already be running.`);
   start("The gate", ["scripts/gate.mjs"], { GATE_USD: limit, GATE_DAILY: "1", GATE_PORT: String(GATE_PORT), GATE_FILE: `${ROOT}.lilt-spent.json` });
   await until(`http://127.0.0.1:${GATE_PORT}/spent`);
   console.log(`Real AI. At most $${limit} a day: set LILT_LOCAL_USD in .env.development.local to change it.`);

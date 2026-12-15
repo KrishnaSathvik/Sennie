@@ -10,7 +10,7 @@ import { ToneView } from "@/components/made/Tone";
 import type { Creation } from "@/lib/blocks";
 import { TableContext, type Making } from "@/lib/client/use-made";
 
-/** One thing Lilt made. An older version folds away, so the one to use is easy to find. */
+/** One thing Sennie made. An older version folds away, so the one to use is easy to find. */
 export function Made({ item }: { item: Creation }) {
   const { versions } = useContext(TableContext);
   const [opened, setOpened] = useState(false);
@@ -64,10 +64,10 @@ function View({ item }: { item: Creation }) {
 /** Where it came from, when that could be mistaken. */
 function Note({ item: { block } }: { item: Creation }) {
   const text =
-    block.type === "music" ? (block.from_recording ? "Worked out from your recording. Some notes may be off." : "Written by Lilt.")
-    : block.type === "chart" ? `${block.from ? `From: ${block.from}.` : ""}${block.checked ? "" : " Lilt could not match every number to what it was given, so check them."}`.trim()
+    block.type === "music" ? (block.from_recording ? "Worked out from your recording. Some notes may be off." : "Written by Sennie.")
+    : block.type === "chart" ? `${block.from ? `From: ${block.from}.` : ""}${block.checked ? "" : " Sennie could not match every number to what it was given, so check them."}`.trim()
     : block.type === "picture" ? "Drawn by AI. It is not a photo of anything real."
-    : block.type === "marks" ? "Where Lilt thinks things are. It can be a little off."
+    : block.type === "marks" ? "Where Sennie thinks things are. It can be a little off."
     : null;
   return text ? <p className="soft small">{text}</p> : null;
 }
@@ -84,7 +84,7 @@ export function Waiting({ state, onMake }: { state?: Making; onMake: () => void 
   }
   return (
     <div className="made waiting">
-      <p role="status">{state === "limit" ? "Today’s limit is reached, so this was not made. You can make it tomorrow." : state === "failed" ? "Lilt could not make this, so there is nothing here yet." : "This was not made yet."}</p>
+      <p role="status">{state === "limit" ? "Today’s limit is reached, so this was not made. You can make it tomorrow." : state === "failed" ? "Sennie could not make this, so there is nothing here yet." : "This was not made yet."}</p>
       {state === "limit" ? null : (
         <button className="link" type="button" onClick={onMake}>
           {state === "failed" ? "Try again" : "Make it now"}

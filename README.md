@@ -1,12 +1,14 @@
-# Lilt
+# Sennie
 
-Lilt is an AI companion for the things you do, make and love.
+**See. Listen. Create. Together.**
 
-Play a melody, practice speaking, show something you're working on, explore a new idea or simply talk about your day. Lilt listens, watches and answers out loud, with conversation, feedback or something interactive you can use.
+Sennie is an AI companion for the things you do, make and love.
 
-Not everything is easy to explain through a text box. Sometimes it's easier to show someone, play a few notes or just speak. Lilt is built around that idea.
+Play a melody, practice speaking, show something you're working on, explore a new idea or simply talk about your day. Sennie listens, watches and answers out loud, with conversation, feedback or something interactive you can use.
 
-![The Voice view: Lilt's ring, with the microphone, Add and Type below](screenshots/voice.png)
+Not everything is easy to explain through a text box. Sometimes it's easier to show someone, play a few notes or just speak. Sennie is built around that idea.
+
+![A conversation with Sennie about walking the dog in the rain](screenshots/chat.png)
 
 ## Who it is for
 
@@ -15,24 +17,25 @@ Not everything is easy to explain through a text box. Sometimes it's easier to s
 - People who paint, knit, cook or build things and want another pair of eyes.
 - Anyone who would rather say something out loud than type it.
 
-Lilt is not therapy, a doctor or a crisis service. If it sounds like you may be in danger, it shows help numbers for where you are and points you to a person.
+Sennie is not therapy, a doctor or a crisis service. If it sounds like you may be in danger, it shows help numbers for where you are and points you to a person.
 
-## Voice and Chat
+## One conversation, typed or spoken
 
-Every conversation can be seen two ways, and you can switch at any moment without losing your place.
+Everything happens on one screen. The message box has three ways in:
 
-- **Voice** is for talking. The screen is a single ring that listens, thinks and speaks. Tap once to talk and again to send. Lilt answers out loud, and you can cut in while it is speaking. The last reply stays on screen, so a missed word is easy to catch.
-- **Chat** is for reading and typing. The whole conversation is there as text, with your recordings, photos and everything Lilt made in between. Replies are silent unless you turn the voice on.
+- **Type**, and add photos, short videos or audio with **+**.
+- **Record** with the microphone. You can listen to the recording before you send it.
+- **Talk** live with the voice button. You just speak, Sennie speaks back, and you can cut in at any moment. There is nothing to send. The only controls are **Mute** and **End**.
 
-Both views are the same conversation. Lilt remembers which one you used last and whether it should speak in each.
+It is all the same conversation. A call begins with what was said before it, and afterwards both sides are there as text. **Listen** reads any written reply aloud.
 
-![The same conversation in the Chat view](screenshots/chat.png)
+![A live call with Sennie: the ring, what is being said, and Mute and End below](screenshots/voice.png)
 
 ## What you can do with it
 
-**Talk or type.** Send a voice message or a typed one, in either view. Recordings, photos and short videos can go in the same message.
+**Talk or type.** Send a voice message or a typed one. Recordings, photos and short videos can go in the same message.
 
-**Play or sing.** Lilt gets the recording itself, not a transcript of it, so it can respond to a pause before the chorus or a note that rings on. It can write a short exercise you can play back, slow down, repeat by bars, read as sheet music and download as MIDI or WAV. Record your own try and Lilt listens to that too.
+**Play or sing.** Sennie gets the recording itself, not a transcript of it, so it can respond to a pause before the chorus or a note that rings on. It can write a short exercise you can play back, slow down, repeat by bars, read as sheet music and download as MIDI or WAV. Record your own try and Sennie listens to that too.
 
 ![A short two-handed piano piece with playback controls and sheet music](screenshots/music.png)
 
@@ -40,9 +43,9 @@ Both views are the same conversation. Lilt remembers which one you used last and
 
 **Show a photo or a short video.** Ask what is wrong with a plant, share a painting, or ask how your knitting looks so far.
 
-![Lilt responding to a photo of a lake painting](screenshots/photo.png)
+![Sennie responding to a photo of a lake painting](screenshots/photo.png)
 
-**Look something up.** When a question needs current information, Lilt searches the web and shows what it read.
+**Look something up.** When a question needs current information, Sennie searches the web and shows what it read.
 
 **Get something you can use.** When it helps, a reply comes with a quiz, flash cards, a calculator with sliders, a chart, a diagram, a timeline, a table, a checklist, a recipe, chord shapes, a tuner, marks on your photo, a drawn picture, a file or a small interactive page.
 
@@ -50,21 +53,21 @@ Both views are the same conversation. Lilt remembers which one you used last and
 
 **Begin without an account.** Your voice, memory and measuring choices are there from the start. Add an email later if you want your conversations on another device.
 
-**Keep a long conversation going.** Lilt keeps the last few messages in view and, in a long conversation, picks a few earlier ones that still matter: how it began, what you asked of it, a correction, or whatever matches what you are saying now. It doesn't resend the whole conversation each time.
+**Keep a long conversation going.** Sennie keeps the last few messages in view and, in a long conversation, picks a few earlier ones that still matter: how it began, what you asked of it, a correction, or whatever matches what you are saying now. It doesn't resend the whole conversation each time.
 
-**Pick up where you left off.** With memory on, Lilt keeps short notes about what you tell it across conversations, and you can read, correct or delete each one.
+**Pick up where you left off.** With memory on, Sennie keeps short notes about what you tell it across conversations, and you can read, correct or delete each one.
 
 **See your patterns.** The Patterns page shows what you have spent time on and how measured things, such as tempo or speaking pace, have changed. It has no mood scores, no streaks and no verdicts. A trend only appears after enough recordings of the same kind.
 
-![Lilt on a phone, in the Voice view and the dark theme](screenshots/phone-voice.png)
+![Talking with Sennie on a phone, in the dark theme](screenshots/phone-voice.png)
 
-<sub>About the screenshots: they come from the running app. The replies, the piece and the quiz were written by GPT-6.3 Astra in test conversations and loaded back into a local account for the pictures. The voice messages were made with a speech synthesizer. Nobody's personal activity is shown. The painting is <i>Lake George</i> by John Frederick Kensett, public domain, The Met.</sub>
+<sub>About the screenshots: they come from the running app. The calls are real calls with GPT-Live. The other replies, the piece and the quiz were written by GPT-6.3 Astra in test conversations and loaded back into a local account for the pictures. What was said to it was made with a speech synthesizer. Nobody's personal activity is shown. The painting is <i>Lake George</i> by John Frederick Kensett, public domain, The Met.</sub>
 
 ## Privacy controls
 
 Four things are kept apart, in the app and in the privacy policy:
 
-- **Conversation context** is what Lilt uses to follow the conversation you're having: the last few messages and a few relevant earlier ones from the same conversation. It works whether memory is on or off.
+- **Conversation context** is what Sennie uses to follow the conversation you're having: the last few messages and a few relevant earlier ones from the same conversation. It works whether memory is on or off.
 - **Memory** is useful details remembered across conversations. You can see, edit and delete each note, or turn memory off.
 - **Patterns** are your activities and measurements, such as tempo or speaking pace, gathered over time while measuring is on.
 - **Private conversations** are temporary. They live only in the open page.
@@ -80,7 +83,7 @@ Four things are kept apart, in the app and in the privacy policy:
 
 A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.
 
-Lilt has no ads and no analytics trackers.
+Sennie has no ads and no analytics trackers.
 
 ## How GPT-6.3 Astra is used
 
@@ -91,19 +94,20 @@ Astra does the understanding, the deciding and the writing:
 - **It creates.** A second request turns a short brief into music, a quiz, a calculator or another block. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
 - **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is fixed in code.
 
-Other models have narrower jobs. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads Astra's words aloud and adds none of its own. `gpt-image-2.6-flare` draws pictures. Numbers such as tempo and pitch come from signal processing, never from a language model.
+Other models have narrower jobs. In a live call, GPT-Live (`gpt-live-1.1`) does the listening and talking, so that it feels immediate. It answers small talk by itself and hands everything that matters to Astra: facts, making something, looking back, and anything that sounds like danger. `gpt-5.6-luna` reads along during a call and only looks for danger. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads a written reply aloud when you ask, and adds no words of its own. `gpt-image-2.6-flare` draws pictures. Numbers such as tempo and pitch come from signal processing, never from a language model.
 
 ## How it works
 
 ```mermaid
 flowchart TB
     subgraph phone["Browser"]
-        ui["Voice and Chat, Patterns, Settings<br/>Next.js and React"]
+        ui["Conversation, Patterns, Settings<br/>Next.js and React"]
         blocks["Interactive blocks<br/>music, quizzes, charts, graphs"]
     end
 
     subgraph app["Next.js server"]
         turn["One message<br/>limits, safety rules"]
+        call["One live call<br/>watches, saves, hangs up"]
         context["Conversation context<br/>recent and relevant earlier messages"]
         make["Making things<br/>validates every block"]
         patterns["Memory and Patterns<br/>only when turned on"]
@@ -111,7 +115,8 @@ flowchart TB
 
     subgraph openai["OpenAI"]
         astra["GPT-6.3 Astra<br/>understands, decides, writes"]
-        voice["Realtime API<br/>reads the reply aloud"]
+        live["GPT-Live<br/>listens and talks in a call"]
+        voice["Realtime API<br/>reads a reply on request"]
     end
 
     web["Context.dev<br/>web search and pages"]
@@ -133,9 +138,12 @@ flowchart TB
     context --> turn
     turn <--> astra
     turn -- "only when needed" --> web
-    turn -- "reply text" --> voice
+    ui <-- "sound, both ways" --> live
+    live <-- "words and questions" --> call
+    call -- "what matters" --> turn
+    turn -- "a reply to read" --> voice
     voice -- "speech" --> turn
-    turn -- "streams words and speech" --> ui
+    turn -- "streams words, and speech on request" --> ui
     turn -- "saves normal conversations only" --> db
     turn -- "brief" --> make
     make <--> astra
@@ -153,9 +161,17 @@ What happens to one message:
 1. The browser uploads the recording or photo straight to private storage, then sends the message.
 2. The server checks the daily limits and sets aside the most the message could cost, so a limit cannot be passed halfway.
 3. Astra receives the original media, the recent messages, a few relevant earlier messages of the same conversation and, when memory is on, relevant notes and earlier conversations. It answers, or first asks for a search, an earlier conversation or a measurement.
-4. Each finished sentence goes to the Realtime API. What the voice says it spoke is compared with the text. A sentence that does not match is tried once more, and then shown as text without sound.
-5. The browser plays speech while the rest is still on its way. If something should be made, a separate request makes it while you keep talking.
+4. The words appear as they are written. If you tap **Listen**, each sentence goes to the Realtime API, and what the voice says it spoke is compared with the text before it is played.
+5. If something should be made, a separate request makes it while you keep talking.
 6. A normal conversation is saved. If numbers would serve what you were doing, the recording is queued for the worker. A private one is not saved, and its media is deleted.
+
+What happens in a live call:
+
+1. The browser sends its side of a WebRTC connection to the server. The server opens the call with your recent messages, a few relevant earlier ones and, when memory is on, relevant notes. From then on the sound goes directly between the browser and OpenAI. API keys stay on the server.
+2. The server has its own line into the call. It reads the words, sends what matters to Astra, and gives the answer back to the voice to say.
+3. A small model checks each thing you say for danger. If there is any, help numbers appear at once and Astra's careful answer is read word for word. OpenAI may end a call by itself when someone talks about suicide. Then the numbers stay, the answer is finished in writing, and the Realtime API reads it out.
+4. Each exchange is saved as text, unless the conversation is private. The sound is not kept.
+5. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes move from one server request to the next without a break.
 
 Why each part exists:
 
@@ -163,7 +179,8 @@ Why each part exists:
 |---|---|
 | Next.js 15, React 19, TypeScript | One codebase for the interface and the API. API keys stay on the server |
 | GPT-6.3 Astra | Understands sound, pictures, video and text together, and writes structured answers |
-| OpenAI Realtime API | Speech that can begin before the whole reply is written |
+| GPT-Live | Talking without sending anything, and being able to interrupt |
+| OpenAI Realtime API | Reading a written reply aloud, checked against the text |
 | Context.dev | Web search and reading a page whose address you typed |
 | Supabase | Guest and email sign-in, the database, private files and the job queue. Browsers cannot read tables directly |
 | Media worker | Measuring takes longer than a web request should. FFmpeg decodes, Silero finds speech, Basic Pitch finds notes |
@@ -200,7 +217,7 @@ Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 | `npm run dev` | 3001 | The real services, through a local gate that stops at `LILT_LOCAL_USD` | **Costs money** |
 | `npm run dev:test` | 3002 | A local stand-in with prepared answers | Free |
 
-The two never switch to each other. If a real service fails, Lilt says so and does not show a prepared answer. A production build refuses to ask the AI at all if either service address is set to anything but the real one.
+The two never switch to each other. If a real service fails, Sennie says so and does not show a prepared answer. A production build refuses to ask the AI at all if either service address is set to anything but the real one.
 
 ## Tests
 
@@ -216,8 +233,9 @@ node --env-file=.env.development.local tests/patterns-api.mjs    # with the work
 npm run test:worker                                              # with the worker stopped
 node --env-file=.env.development.local tests/engine.mjs          # with the worker running
 node --env-file=.env.development.local tests/making.mjs          # with the worker running
+node --env-file=.env.development.local tests/live.mjs            # live calls, about five minutes
 node --env-file=.env.development.local tests/measure.mjs         # with the worker running
-python3 tests/ui/run.py /tmp/lilt-pictures                       # needs Playwright for Python, and the worker
+python3 tests/ui/run.py /tmp/sennie-pictures                       # needs Playwright for Python, and the worker
 python3 tests/ui/account.py
 ```
 
@@ -226,37 +244,39 @@ python3 tests/ui/account.py
 1. **Supabase.** Create a project, then run `npx supabase link --project-ref YOUR_REF` and `npx supabase db push`. Turn on anonymous sign-ins and set a rate limit for them. Check that the `clips` bucket is private and takes files of 50 MB. To send sign-in codes to people outside your team, connect an email provider and use `supabase/templates/code.html`.
 2. **Worker.** Build `Dockerfile.worker` and run it anywhere that keeps a container on, with at least 2 GB of memory and port 4020 reachable over HTTPS. It needs `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `WORKER_SECRET`.
 3. **App.** Import the repository into Vercel, use Node 22 or newer, and add the settings in `.env.example`. Do not set `OPENAI_BASE_URL` or `CONTEXT_DEV_BASE_URL`. `vercel.json` schedules the daily cleanup.
-4. **Spending.** The defaults allow $0.50 a person and $10 for everyone each day. Change them with the `LILT_` settings, and set a budget in your OpenAI account as well.
+4. **Spending.** The defaults allow $0.50 a person and $10 for everyone each day. Change them with the `LILT_` settings (the name Sennie had while it was being built), and set a budget in your OpenAI account as well.
 
 `supabase/rollback` has scripts that undo the newest migrations.
 
-## Where Lilt is now
+## Where Sennie is now
 
-Lilt is an early version, and not everything has had the same amount of testing.
+Sennie is an early version, and not everything has had the same amount of testing.
 
 **Working, and tried with the real models in a small number of test talks:** voice and text conversation, audio, photo and short video understanding, web research, music exercises, quizzes, checklists, calculators, memory and private conversations.
 
 **Working, but less proven:**
 
-- The Voice and Chat views and the long-conversation context are new and have so far been tested with the free stand-in, not yet with the real models.
-- The current voice is new. It has been checked on short samples, mostly in English.
+- Live calls are new. They work with the real models, but that has been tried in only a few short calls with a synthesized voice, not yet with many people, accents or noisy rooms.
+- The long-conversation context has so far been tested with the free stand-in, not yet with the real models.
+- The voice that reads written replies aloud has been checked on short samples, mostly in English.
 - Chords, some drawn blocks and small interactive pages have mostly been tested with prepared answers.
-- Note detection misses notes, above all in chords and under speech. Lilt shows what it could make out and gives no score.
+- Note detection misses notes, above all in chords and under speech. Sennie shows what it could make out and gives no score.
 - Measurements marked "estimated" are estimates.
 
 **Known limits:**
 
 - Recordings can be five minutes long and videos one minute.
-- A spoken answer usually starts after three to six seconds.
 - It has been tested in desktop and phone-sized browsers, not yet on real phones.
 - Picking earlier messages in a long conversation works by matching words, so it can miss something said in other words.
-- A file you added but had not sent is lost if the page reloads. Lilt says so, and you add it again.
-- It answers one message at a time. It is not a live call.
+- A file you added but had not sent is lost if the page reloads. Sennie says so, and you add it again.
+- A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.05. The default daily limit of $0.50 a person is used up in well under ten minutes.
+- In a call, only what is handed to Astra can become a memory, an activity or something on screen. Small talk is kept as text only. The saved text of those answers is what Astra wrote, and the voice may say it in slightly different words.
+- Music belongs in a recording, not in a call. Sound in a call is cleaned up for speech.
 - It can mishear, misread and be wrong. Check anything that matters.
 
 ## The GPT-6.3 Astra Challenge
 
-Lilt is being prepared for the [GPT-6.3 Astra Challenge](https://www.producthunt.com/contests/gpt-6-3-astra-challenge) on Product Hunt. It explores what becomes possible when one model can hear how something was played, see what someone made, and answer with something they can use.
+Sennie is being prepared for the [GPT-6.3 Astra Challenge](https://www.producthunt.com/contests/gpt-6-3-astra-challenge) on Product Hunt. It explores what becomes possible when one model can hear how something was played, see what someone made, and answer with something they can use.
 
 ## Credits
 

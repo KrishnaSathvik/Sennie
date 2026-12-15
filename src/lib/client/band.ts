@@ -5,7 +5,7 @@ import { barsIn, beatsIn } from "@/lib/score";
 import { silence, takeFloor } from "@/lib/client/one-sound";
 import { wakeAudio } from "@/lib/client/voice";
 
-/** Plays what Lilt wrote. The piano is recorded, the rest is made from simple waves. Nothing here asks a server for anything but the piano. */
+/** Plays what Sennie wrote. The piano is recorded, the rest is made from simple waves. Nothing here asks a server for anything but the piano. */
 
 const PIANO: [number, string][] = [
   [21, "A0"], [36, "C2"], [42, "Fs2"], [48, "C3"], [54, "Fs3"], [60, "C4"], [66, "Fs4"], [72, "C5"], [78, "Fs5"], [84, "C6"], [90, "Fs6"], [96, "C7"],
@@ -320,4 +320,4 @@ export function saveFile(data: Blob, name: string): void {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
-export const fileName = (title: string, ending: string) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "lilt"}.${ending}`;
+export const fileName = (title: string, ending: string) => `${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "sennie"}.${ending}`;

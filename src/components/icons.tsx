@@ -173,12 +173,6 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
-export const TypeIcon = () => (
-  <Icon size={20}>
-    <path d="M4 6V4.5h12V6M10 4.5v11M7.5 15.5h5" {...stroke} strokeWidth={1.8} />
-  </Icon>
-);
-
 export const EditIcon = () => (
   <Icon size={14}>
     <path d="m3 11 .5-2.5L9.6 2.4l2 2-6.1 6.1Z" {...stroke} strokeWidth={1.5} />
@@ -197,14 +191,22 @@ export const SpeakIcon = () => (
   </Icon>
 );
 
-export const MuteIcon = () => (
+export const VoiceIcon = () => (
   <Icon size={20}>
-    <path d="M3.5 8v4h2.8l3.7 3V5L6.3 8ZM13.2 8l4 4M17.2 8l-4 4" {...stroke} strokeWidth={1.7} />
+    <path d="M3 8.5v3M6.5 5.5v9M10 3v14M13.5 6v8M17 8.5v3" {...stroke} strokeWidth={1.9} />
   </Icon>
 );
 
-export const ChatIcon = () => (
-  <Icon size={20}>
-    <path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H9.5L6 17v-3H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5Z" {...stroke} strokeWidth={1.7} />
+export const MutedIcon = () => (
+  <Icon size={28}>
+    <g {...stroke}>
+      <path d="M18 11V7.500a4 4 0 0 0-7.600-1.700M10 10.500v2a4 4 0 0 0 5.800 3.600M5.500 13.500a8.500 8.500 0 0 0 13.600 6.800M22.500 13.500a8.500 8.500 0 0 1-1.200 4.300M14 22v3M5 4l18 20" />
+    </g>
+  </Icon>
+);
+
+export const EndIcon = () => (
+  <Icon size={28}>
+    <path d="m8 8 12 12M20 8 8 20" {...stroke} strokeWidth={2.4} />
   </Icon>
 );

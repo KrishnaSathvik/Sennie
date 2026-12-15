@@ -175,7 +175,7 @@ async function readReflection(userId: string, view: PatternsView): Promise<Patte
   return data && data.fingerprint === fingerprint(view) ? { text: data.reflection, turnIds: data.turn_ids } : null;
 }
 
-/** What Lilt made for them, in this period. */
+/** What Sennie made for them, in this period. */
 async function readPractice(userId: string, zone: string, { starts, ends }: Range, insights: boolean): Promise<PatternsView["practice"]> {
   type Row = CreationRow & { turns: { conversation_id: string } };
   const rows = await readAll<Row>((from, to) =>

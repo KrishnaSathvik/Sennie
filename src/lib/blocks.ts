@@ -3,7 +3,7 @@ import { formula, readable } from "./formula.ts";
 import { barsIn, STRINGS } from "./score.ts";
 
 /**
- * What Lilt can put on the screen. Astra fills these in; it never sends markup or code that the app itself runs.
+ * What Sennie can put on the screen. Astra fills these in; it never sends markup or code that the app itself runs.
  * The shapes are what Astra is held to. `clean` then checks what a shape cannot, and is the only way in.
  */
 
@@ -342,7 +342,7 @@ function fit(draft: Draft, given: Given): Block {
     }
     case "file": {
       const name = draft.name.trim().toLowerCase().replace(/[^a-z0-9.]+/g, "-").slice(-60);
-      must(name.split(".").length === 2 && Object.hasOwn(FILE_TYPES, name.split(".")[1]) && !name.startsWith("."), "a kind of file Lilt cannot make");
+      must(name.split(".").length === 2 && Object.hasOwn(FILE_TYPES, name.split(".")[1]) && !name.startsWith("."), "a kind of file Sennie cannot make");
       return { ...draft, title, name, task: text(draft.task, 6000, 8) };
     }
   }

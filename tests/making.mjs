@@ -1,4 +1,4 @@
-// Everything Lilt can put on the screen, from asking for it to deleting it. Runs against the local app, Supabase,
+// Everything Sennie can put on the screen, from asking for it to deleting it. Runs against the local app, Supabase,
 // the stand-in (4010) and the worker (4020). Makes guests and deletes them. Nothing costs money.
 // node --env-file=.env.development.local tests/making.mjs
 import assert from "node:assert/strict";

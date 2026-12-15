@@ -1,4 +1,4 @@
-// Stands between Lilt and the paid services, for trying the real ones with a hard limit on money.
+// Stands between Sennie and the paid services, for trying the real ones with a hard limit on money.
 //   GATE_USD=2 node scripts/gate.mjs
 // Then point OPENAI_BASE_URL and CONTEXT_DEV_BASE_URL at http://127.0.0.1:4030/v1. Each call is counted before it
 // is sent, at the most it could cost, and refused once the limit could be passed. Nothing typed, said or secret is logged.
@@ -25,10 +25,10 @@ const FILE = process.env.GATE_FILE;
 const LIVE = { openai: "https://api.openai.com/v1/", context: "https://api.context.dev/v1/" };
 
 const kindOf = (path) =>
-  ({ responses: "astra", "web/search": "web", "web/scrape": "web", "images/generations": "picture" })[path] ??
+  ({ responses: "astra", "web/search": "web", "web/scrape": "web", "images/generations": "picture", "live/sessions": "live" })[path] ??
   (/^(files(\/[\w-]+)?|containers\/[\w-]+\/files\/[\w-]+\/content)$/.test(path) ? "file" : null);
 
-const count = { astra: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
+const count = { astra: 0, live: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
 const today = () => (process.env.GATE_DAILY ? new Date().toLocaleDateString("en-CA") : null);
 let day = today();
 const saved = FILE && existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null;
@@ -70,6 +70,7 @@ const server = createServer(async (request, response) => {
     most = extra + MOST_INPUT_USD[asked.tools?.length ? "video" : "other"] + (asked.max_output_tokens * PRICE.output) / 1e6;
   } else if (kind === "web") most = WEB;
   else if (kind === "picture") most = PICTURE;
+  else if (kind === "live") most = LIVE_AHEAD * LIVE_SECOND;
   if (spent + held + most > LIMIT) return refuse(`${dollars(spent)} of ${dollars(LIMIT)} is spent, and this could cost ${dollars(most)}`);
 
   held += most;
@@ -87,7 +88,7 @@ const server = createServer(async (request, response) => {
     response.writeHead(answer.status, { "content-type": answer.headers.get("content-type") ?? "application/json" });
     const parts = [];
     for await (const chunk of answer.body ?? []) {
-      if (kind === "astra" || kind === "picture") parts.push(Buffer.from(chunk));
+      if (kind === "astra" || kind === "picture" || kind === "live") parts.push(Buffer.from(chunk));
       // The rest is still read after a cut, so that what it cost is known.
       if (!cut || parts.length < 12) response.write(chunk);
       else if (!response.destroyed) response.destroy();
@@ -95,6 +96,10 @@ const server = createServer(async (request, response) => {
     if (cut) console.log("broke off on purpose");
     response.end();
     if (!answer.ok) cost = 0;
+    else if (kind === "live") {
+      cost = 0; // From here on the call counts itself.
+      follow(JSON.parse(Buffer.concat(parts).toString()).session.id, request.headers.authorization);
+    }
     else if (kind === "astra" || kind === "picture") {
       const usage = /"usage":\s*\{[^]*?"input_tokens":\s*(\d+)[^]*?"output_tokens":\s*(\d+)/.exec(Buffer.concat(parts).toString());
       if (usage) cost = (usage[1] * PRICE.input + usage[2] * PRICE.output) / 1e6 + extra;
@@ -111,12 +116,95 @@ const server = createServer(async (request, response) => {
   }
 });
 
+// A live call costs money for as long as it is open, with or without anyone looking after it. So the gate counts the
+// seconds itself, ends the call when the money is used up, and ends one that has had no line from the app for a while.
+const LIVE_SECOND = 0.05 / 60;
+const LIVE_AHEAD = 30;
+const ALONE = 25_000;
+const talks = new Map();
+const callUrl = (id) => `${LIVE.openai.replace(/^http/, "ws")}live/sessions/${id}/attach`;
+function follow(id, authorization) {
+  const talk = { began: Date.now(), reported: 15, lines: 0, alone: Date.now(), ahead: LIVE_AHEAD * LIVE_SECOND, paid: 0 };
+  held += talk.ahead;
+  talks.set(id, talk);
+  const hangUp = (why) => {
+    if (talk.ending) return;
+    talk.ending = Date.now();
+    console.log(`live call ended by the gate: ${why}`);
+    const line = new WebSocket(callUrl(id), { headers: { authorization } });
+    line.addEventListener("open", () => line.send(JSON.stringify({ type: "session.close", event_id: "gate" })));
+    line.addEventListener("message", ({ data }) => heard(id, String(data)) && line.close());
+    line.addEventListener("error", () => {});
+  };
+  talk.clock = setInterval(() => {
+    const seconds = Math.max(talk.reported, (Date.now() - talk.began) / 1000);
+    spent += seconds * LIVE_SECOND - talk.paid;
+    talk.paid = seconds * LIVE_SECOND;
+    keep();
+    if (spent + held > LIMIT) hangUp("the money is used up");
+    if (talk.lines === 0 && Date.now() - talk.alone > ALONE) hangUp("nobody looks after it");
+    if (talk.ending && Date.now() - talk.ending > 10_000) closed(id, "without a last word");
+  }, 1000);
+}
+function closed(id, how) {
+  const talk = talks.get(id);
+  if (!talk) return;
+  clearInterval(talk.clock);
+  talks.delete(id);
+  held -= talk.ahead;
+  const cost = Math.max(talk.reported * LIVE_SECOND, how ? talk.paid : 0);
+  spent += cost - talk.paid;
+  keep();
+  console.log(`live ${Math.round(cost / LIVE_SECOND)} s${how ? ` ${how}` : ""}, ${dollars(cost)}, ${dollars(spent)} in all`);
+}
+/** True when that was the end of the call. */
+function heard(id, text) {
+  if (!/"session\.(usage\.updated|closed)"/.test(text.slice(0, 300))) return false;
+  const event = JSON.parse(text);
+  const talk = talks.get(id);
+  if (talk && event.usage?.seconds) talk.reported = Math.max(15, event.usage.seconds);
+  if (event.type !== "session.closed") return false;
+  closed(id);
+  return true;
+}
+/** The app's own line into a call, passed on as it is. */
+function attach(id, request, socket, head) {
+  lines.handleUpgrade(request, socket, head, (near) => {
+    const talk = talks.get(id);
+    talk.lines++;
+    const far = new WebSocket(callUrl(id), { headers: { authorization: request.headers.authorization } });
+    const early = [];
+    let over = false;
+    near.on("message", (data) => (far.readyState === WebSocket.OPEN ? far.send(String(data)) : early.push(String(data))));
+    far.addEventListener("open", () => early.forEach((text) => far.send(text)));
+    far.addEventListener("message", ({ data }) => {
+      const text = String(data);
+      heard(id, text);
+      if (near.readyState === near.OPEN) near.send(text);
+    });
+    const close = () => {
+      if (over) return;
+      over = true;
+      talk.lines--;
+      talk.alone = Date.now();
+      near.close();
+      far.close();
+    };
+    near.on("close", close);
+    near.on("error", close);
+    far.addEventListener("close", close);
+    far.addEventListener("error", close);
+  });
+}
+
 // The voice is an open line instead of a request. Every piece it is asked to say is counted here like any other call.
 const VOICE = { input: 10, output: 20 }; // Dollars for a million tokens. Words cost less than sound, so this is the most.
 const VOICE_MODEL = "gpt-realtime-2.1-mini";
 const lines = new WebSocketServer({ noServer: true });
 server.on("upgrade", (request, socket, head) => {
   const { pathname, searchParams } = new URL(request.url, "http://gate");
+  const call = /^\/v1\/live\/sessions\/([\w-]+)\/attach$/.exec(pathname)?.[1];
+  if (call && talks.has(call)) return attach(call, request, socket, head);
   if (pathname !== "/v1/realtime" || searchParams.get("model") !== VOICE_MODEL) return count.refused++, socket.end("HTTP/1.1 402 Payment Required\r\n\r\n");
   lines.handleUpgrade(request, socket, head, (near) => {
     const far = new WebSocket(`${LIVE.openai.replace(/^http/, "ws")}realtime?model=${VOICE_MODEL}`, { headers: { authorization: request.headers.authorization } });

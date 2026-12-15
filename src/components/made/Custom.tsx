@@ -72,7 +72,7 @@ export function CustomView({ item, block }: { item: Creation; block: Custom }) {
         >
           Open it
         </button>
-        <p className="soft small">Lilt wrote this as a small program. It runs sealed off from your conversations and from the internet.</p>
+        <p className="soft small">Sennie wrote this as a small program. It runs sealed off from your conversations and from the internet.</p>
       </>
     );
   }

@@ -8,7 +8,7 @@ type Props = { params: Promise<{ kind: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { kind } = await params;
-  return { title: isActivityKind(kind) ? `${ACTIVITY_LABELS[kind]}, Lilt` : "Lilt" };
+  return { title: isActivityKind(kind) ? `${ACTIVITY_LABELS[kind]}, Sennie` : "Sennie" };
 }
 
 export default async function KindPage({ params }: Props) {

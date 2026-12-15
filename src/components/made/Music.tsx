@@ -18,7 +18,7 @@ const paint = (block: Music, part: number) => (block.tracks[part].hand === "left
 
 export function MusicView({ item, block }: { item: Creation; block: Music }) {
   const [state, keep] = useKept(item);
-  const { versions, onTry, sends } = useContext(TableContext);
+  const { versions, onTry } = useContext(TableContext);
   const micTaken = useMicOpen();
   const { stop: stopClip } = usePlayer();
   const bars = barsIn(block);
@@ -140,7 +140,7 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
           </p>
           <div className="acts">
             <button className="btn" type="button" disabled={trying !== "recording"} onClick={() => void endTry(true)}>
-              {sends ? "Done, send it" : "Done"}
+              Done
             </button>
             <button className="btn quiet" type="button" onClick={() => void endTry(false)}>
               Discard

@@ -7,7 +7,7 @@ import { saidAs } from "@/lib/spoken-check";
 import type { VoiceId } from "@/lib/types";
 
 // Only this file knows which voice service is used. The model could hold a conversation of its own. Here it only reads
-// aloud: every piece goes to it without any history, and what it says it said must be what Lilt wrote, or it is not played.
+// aloud: every piece goes to it without any history, and what it says it said must be what Sennie wrote, or it is not played.
 const VOICE_MODEL = "gpt-realtime-2.1-mini";
 const RATE = 24_000;
 

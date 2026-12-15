@@ -8,8 +8,10 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   reactStrictMode: true,
   devIndicators: false,
+  // While developing, what was built once stays built. Otherwise a quiet minute makes the next tap wait for it again.
+  onDemandEntries: { maxInactiveAge: 60 * 60 * 1000, pagesBufferLength: 60 },
   allowedDevOrigins: ["127.0.0.1"],
-  // A page Lilt wrote runs in a sealed frame. This also stops that frame from going anywhere else.
+  // A page Sennie wrote runs in a sealed frame. This also stops that frame from going anywhere else.
   headers: async () => [{ source: "/:path*", headers: [{ key: "Content-Security-Policy", value: "frame-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'" }, ...ai] }],
 };
 

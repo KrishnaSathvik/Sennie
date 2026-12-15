@@ -34,7 +34,7 @@ test("a painting: what they said they were making stays, with the part they are 
   assert.ok(ids(picked).includes("m0") && ids(picked).includes("m8"));
 });
 
-test("what they asked of Lilt is kept, even when nothing in it matches now", () => {
+test("what they asked of Sennie is kept, even when nothing in it matches now", () => {
   const older = talk("Let's work on my cover letter", 40, { 5: "please always keep answers short, I read on my phone", 18: "actually my name is Sam, not Samuel" });
   const picked = pickOlder(older, "here is the second paragraph");
   assert.ok(ids(picked).includes("m5") && ids(picked).includes("m18"), JSON.stringify(ids(picked)));
@@ -45,7 +45,7 @@ test("a correction is kept: the newest of them first", () => {
   assert.ok(["m3", "m25"].every((id) => ids(pickOlder(older, "and the third day?")).includes(id)));
 });
 
-test("something Lilt made long ago, by its name", () => {
+test("something Sennie made long ago, by its name", () => {
   const older = talk("Make me a practice plan for scales", 40, { 9: "the quiz on the bass clef was good, make it harder" });
   assert.ok(ids(pickOlder(older, "can we do the bass clef quiz again")).includes("m9"));
 });

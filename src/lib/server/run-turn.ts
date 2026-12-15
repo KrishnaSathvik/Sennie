@@ -37,7 +37,12 @@ export type Job = {
   /** The piece this recording is a try at. */
   practice: (Creation & { block: Music }) | null;
   means: Means;
+  /** The live call this was said in. The call pays for it, and `typed` is what it heard them say. */
+  call?: string;
 };
+
+/** What they wrote. In a call nobody writes. */
+const wrote = (job: Job) => (job.call ? "" : job.typed);
 
 type Send = (event: TurnEvent) => void;
 type Stage = Extract<TurnEvent, { type: "stage" }>["stage"];
@@ -89,7 +94,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
     if (!voice.spoken()) throw new Error("Astra wrote no reply");
     answer = { ...answer, reply: speakable(answer.reply) }; // Kept as it was spoken.
     // Astra sometimes copies what was typed. Without a recording nothing was said, and it would show twice.
-    if (!job.media.some((item) => item.kind !== "image" && !item.again)) answer.transcript = "";
+    if (!job.media.some((item) => item.kind !== "image" && !item.again)) answer.transcript = job.call ? job.typed : "";
     const shut = answer.danger !== null || answer.sensitive || background.afterDanger;
     // Two different counts of the same notes would only confuse.
     const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers.filter((item) => !attempt?.match || item.label !== METRICS.note_count.label)]);
@@ -107,7 +112,8 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       const row = payload(job, answer, more.visits, background.afterDanger);
-      if (!must(await db().rpc("save_turn", { p: { ...row, memories: await worthKeeping(job.userId, row.memories) } }))) return null;
+      const p = { ...row, memories: await worthKeeping(job.userId, row.memories) };
+      if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call, p }) : db().rpc("save_turn", { p })))) return null;
       kept = true;
       const looked = job.media.filter((item) => item.again).map((item) => item.id);
       if (written || making || looked.length > 0) must(await db().from("turns").update({ written, making, looked }).eq("id", job.id).select("id"));
@@ -121,17 +127,17 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
     };
     const [turn] = await Promise.all([save(), voice.finished().then(() => send({ type: "voice-end" }))]);
     if (!turn) await dropMedia(job);
-    await settle(job.id, means.purse, kept);
+    if (!job.call) await settle(job.id, means.purse, kept);
     if (job.isPrivate) await dropMedia(job);
     send(turn ? { type: "saved", turn } : { type: "cancelled" });
   } catch (error) {
     // The recording stays, so trying again does not mean saying it again. Unsent uploads are swept after a day.
     await voice.finished(); // What is being said is being paid for.
-    await settle(job.id, means.purse, kept);
+    if (!job.call) await settle(job.id, means.purse, kept);
     throw error;
   } finally {
     voice.close();
-    await writeDown(job.userId, job.id, means.purse);
+    if (!job.call) await writeDown(job.userId, job.id, means.purse);
   }
 }
 
@@ -240,7 +246,7 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
       local_day: job.day,
       local_hour: job.hour,
       seconds: now.reduce((sum, item) => sum + item.seconds, 0),
-      request_text: job.typed,
+      request_text: wrote(job),
       transcript: answer.transcript,
       reply: answer.reply,
       delivery: answer.delivery,
@@ -266,7 +272,7 @@ function privateTurn(job: Job, answer: Answer, visits: Visit[], written: Written
     id: job.id,
     conversationId: job.conversationId,
     createdAt: new Date().toISOString(),
-    request: job.typed,
+    request: wrote(job),
     transcript: answer.transcript,
     reply: answer.reply,
     written,

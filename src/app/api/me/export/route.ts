@@ -9,7 +9,7 @@ const TABLES = [
 const ORDER: Record<string, string> = { insight_snapshots: "created_at", feedback: "created_at", daily_usage: "day", turn_topics: "name" };
 const DAY = 24 * 60 * 60;
 
-/** Everything Lilt holds about this person. Recordings are links that work for a day. */
+/** Everything Sennie holds about this person. Recordings are links that work for a day. */
 export const GET = withUser(async (_request, user) => {
   const all: Record<string, object[]> = {
     profile: [{ email: user.email ?? null, ...must(await db().from("users").select("*").eq("id", user.id)).at(0) }],
@@ -31,6 +31,6 @@ export const GET = withUser(async (_request, user) => {
     part.forEach((item, index) => (item.link = links[index].signedUrl ?? undefined));
   }
   return new Response(JSON.stringify({ exportedAt: new Date().toISOString(), ...all }, null, 2), {
-    headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="lilt-export.json"', "cache-control": "no-store" },
+    headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="sennie-export.json"', "cache-control": "no-store" },
   });
 });

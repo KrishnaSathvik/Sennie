@@ -11,7 +11,7 @@ import { pickOlder, RECENT, type Older } from "@/lib/context";
 /** Words to search with, safe to put in a query. */
 const wordsIn = (text: string, shortest: number) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= shortest).slice(0, 8);
 
-/** What Lilt knows before it listens. Text only, newest first, and short. */
+/** What Sennie knows before it listens. Text only, newest first, and short. */
 export async function gatherBackground(
   userId: string,
   conversationId: string,
@@ -56,7 +56,7 @@ export async function gatherBackground(
     words.length > 0
       ? mine("turns", "created_at, request_text, transcript, reply, activities(excluded)")
           .eq("let_be", false)
-          .eq("crisis", false) // Never brought up again by Lilt.
+          .eq("crisis", false) // Never brought up again by Sennie.
           .eq("sensitive", false)
           .neq("conversation_id", conversationId)
           .textSearch("search", words.join(" | "), { config: "simple" })

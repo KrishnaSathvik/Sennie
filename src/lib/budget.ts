@@ -54,6 +54,15 @@ const VOICE_OUT = 20;
 export const voiceMost = (words: string) => Math.min(4096, Math.ceil(new TextEncoder().encode(words).length * 2.5) + 300);
 export const voiceCost = (words: string) => voiceMost(words) * VOICE_OUT + Math.ceil((1200 + words.length) * 0.6);
 
+// Live voice: $0.05 for each minute the line is open, whoever is talking. Opening one costs 15 seconds at least.
+export const LIVE_SECOND = 50_000 / 60;
+export const LIVE_LEAST = 15;
+/** What is held back when a call begins, and then kept in hand while it goes on. */
+export const LIVE_AHEAD = 45;
+// The small model that only watches the words of a call for danger: $0.20 for a million tokens in and $1.20 out.
+export const WATCH_MOST = 400;
+export const watchCost = (input: number, output: number) => input * 0.25 + output * 1.2; // As if all of it went to the cache.
+
 /** One picture, one file made by code, one visit to the web. */
 export const PICTURE_MOST = 60_000;
 export const FILE_MOST = { tokens: 5000, container: 30_000 };

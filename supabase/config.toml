@@ -35,7 +35,7 @@ file_size_limit = "50MiB"
 [auth]
 enabled = true
 site_url = "http://localhost:3001"
-additional_redirect_urls = ["http://localhost:3000", "https://heylilt.com"]
+additional_redirect_urls = ["http://localhost:3000", "https://sennie.app"]
 jwt_expiry = 3600
 enable_signup = true
 enable_anonymous_sign_ins = true
@@ -53,13 +53,13 @@ otp_length = 6
 otp_expiry = 900
 
 [auth.email.template.magic_link]
-subject = "Your Lilt code"
+subject = "Your Sennie code"
 content_path = "./supabase/templates/code.html"
 
 [auth.email.template.confirmation]
-subject = "Your Lilt code"
+subject = "Your Sennie code"
 content_path = "./supabase/templates/code.html"
 
 [auth.email.template.email_change]
-subject = "Your Lilt code"
+subject = "Your Sennie code"
 content_path = "./supabase/templates/code.html"

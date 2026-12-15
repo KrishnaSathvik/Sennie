@@ -4,7 +4,7 @@ import { squash } from "@/lib/client/media-file";
 import { holdQuiet, takeFloor } from "@/lib/client/one-sound";
 import { BREATH, readingTime, spokenPart } from "@/lib/pacing";
 
-/** One audio context for the mic, Lilt's voice and the shape. Phones only allow it after a tap. */
+/** One audio context for the mic, Sennie's voice and the shape. Phones only allow it after a tap. */
 let context: AudioContext | null = null;
 
 export async function wakeAudio(): Promise<AudioContext> {
@@ -19,7 +19,7 @@ function loudness(analyser: AnalyserNode): number {
   return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
 }
 
-function meter(analyser: AnalyserNode): () => number {
+export function meter(analyser: AnalyserNode): () => number {
   let level = 0;
   return () => {
     // The square root keeps a quiet voice visible. Rise fast, fall slowly.
@@ -38,7 +38,7 @@ const FILM = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm
 
 /** Original sound is for music: the browser is asked to change nothing. */
 export const soundWanted = (original: boolean): MediaTrackConstraints =>
-  // No levelling or noise removal either way: a quiet voice and the room are part of what Lilt hears.
+  // No levelling or noise removal either way: a quiet voice and the room are part of what Sennie hears.
   ({ echoCancellation: !original, autoGainControl: false, noiseSuppression: false });
 
 /** What the browser did with the request, when it was not what was asked for. */
@@ -149,7 +149,7 @@ function softTone(audio: AudioContext): Promise<void> {
   return new Promise((resolve) => (tone.onended = () => resolve()));
 }
 
-/** Plays Lilt's voice in the order the pieces arrive. */
+/** Plays Sennie's voice in the order the pieces arrive. */
 export class Speaker {
   private analyser: AnalyserNode;
   private queue: Promise<void> = Promise.resolve();
@@ -209,24 +209,4 @@ export class Speaker {
     this.analyser.disconnect();
     this.onStop?.();
   };
-}
-
-/** When each word begins, in seconds: its share of the letters, laid over only the parts of the sound that are not silent. Without sound they all show at once. */
-export function wordTimes(words: string[], sound: AudioBuffer | null): number[] {
-  if (!sound) return words.map(() => 0);
-  const samples = sound.getChannelData(0);
-  const size = Math.round(sound.sampleRate / 50);
-  const voiced: number[] = [];
-  for (let at = 0; at < samples.length; at += size) {
-    let top = 0;
-    for (let i = at; i < Math.min(at + size, samples.length); i++) top = Math.max(top, Math.abs(samples[i]));
-    if (top > 0.02) voiced.push(at / sound.sampleRate);
-  }
-  const letters = words.reduce((sum, word) => sum + word.length, 0);
-  let before = 0;
-  return words.map((word) => {
-    const share = before / letters;
-    before += word.length;
-    return voiced.length > 0 ? voiced[Math.floor(share * voiced.length)] : share * sound.duration;
-  });
 }

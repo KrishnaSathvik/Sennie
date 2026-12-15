@@ -1,6 +1,6 @@
 /**
- * These decide what can be measured and how it is counted, not what Lilt understands. What someone did can be anything:
- * its own name goes in an activity's label. Lilt works both out. Nobody picks a mode, but anyone can correct it.
+ * These decide what can be measured and how it is counted, not what Sennie understands. What someone did can be anything:
+ * its own name goes in an activity's label. Sennie works both out. Nobody picks a mode, but anyone can correct it.
  */
 export const ACTIVITY_KINDS = [
   "personal_conversation",

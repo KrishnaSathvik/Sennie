@@ -81,7 +81,7 @@ function Nothing() {
   return (
     <div className="nothing">
       <h1>Nothing here yet.</h1>
-      <p className="lead">Once you’ve talked, practiced or made something with Lilt, this page shows what you did, when, and how it changed. Private conversations never count.</p>
+      <p className="lead">Once you’ve talked, practiced or made something with Sennie, this page shows what you did, when, and how it changed. Private conversations never count.</p>
       <Link className="btn" href="/talk">
         Start a conversation
       </Link>
@@ -139,7 +139,7 @@ function View({ view }: { view: PatternsView }) {
   return (
     <>
       <h1>{view.headline}</h1>
-      {overview.conversations > 0 ? <Overview overview={overview} period={period} /> : <p className="lead">Talk to Lilt, or show it something, and it turns up here.</p>}
+      {overview.conversations > 0 ? <Overview overview={overview} period={period} /> : <p className="lead">Talk to Sennie, or show it something, and it turns up here.</p>}
       <TimeChart view={view} today={localMoment(zone()).day} only={only} onOnly={setOnly} />
       {view.reflection ? (
         <section className="back">
@@ -182,13 +182,13 @@ function View({ view }: { view: PatternsView }) {
   );
 }
 
-/** What Lilt made and what became of it. Opening something is not finishing it, so they are told apart. */
+/** What Sennie made and what became of it. Opening something is not finishing it, so they are told apart. */
 function Practice({ practice: { made, used, finished, items } }: { practice: NonNullable<PatternsView["practice"]> }) {
-  const parts = [made > 0 && `Lilt made ${plural(made, "thing")} for you`, used > 0 && `you used ${used}`, finished > 0 && `you finished ${finished}`].filter((part) => part !== false);
+  const parts = [made > 0 && `Sennie made ${plural(made, "thing")} for you`, used > 0 && `you used ${used}`, finished > 0 && `you finished ${finished}`].filter((part) => part !== false);
   const line = parts.join(", ");
   return (
     <section>
-      <h2>Made with Lilt</h2>
+      <h2>Made with Sennie</h2>
       <p className="lead">{line.charAt(0).toUpperCase() + line.slice(1)}.</p>
       <ul className="rows practice">
         {items.map((item, index) => {
@@ -217,7 +217,7 @@ const THAN: Record<Period, string> = { week: "the 7 days before", month: "this p
 function Overview({ overview, period }: { overview: PatternsView["overview"]; period: Period }) {
   const { before, days, seconds } = overview;
   const tiles: { label: string; value: string; by: keyof Totals; text: (value: number) => string }[] = [
-    { label: period === "week" ? `of ${days.length} days with Lilt` : overview.activeDays === 1 ? "day with Lilt" : "days with Lilt", value: String(overview.activeDays), by: "activeDays", text: String },
+    { label: period === "week" ? `of ${days.length} days with Sennie` : overview.activeDays === 1 ? "day with Sennie" : "days with Sennie", value: String(overview.activeDays), by: "activeDays", text: String },
     ...(seconds > 0 ? [{ label: "recorded", value: duration(seconds), by: "seconds" as const, text: duration }] : []),
     { label: overview.conversations === 1 ? "conversation" : "conversations", value: String(overview.conversations), by: "conversations", text: String },
     { label: overview.recordings === 1 ? "recording" : "recordings", value: String(overview.recordings), by: "recordings", text: String },

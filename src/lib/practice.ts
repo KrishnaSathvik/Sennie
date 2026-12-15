@@ -1,7 +1,7 @@
 import type { BlockType, Creation } from "./blocks.ts";
 import type { PatternsView } from "./types.ts";
 
-/** One thing Lilt made, with the days it matters on in the person's own time zone. */
+/** One thing Sennie made, with the days it matters on in the person's own time zone. */
 export type MadeRecord = Pick<Creation, "root" | "version" | "block" | "state" | "used" | "finished"> & {
   conversationId: string;
   day: string;

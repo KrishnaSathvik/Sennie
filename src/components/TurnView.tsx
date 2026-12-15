@@ -21,9 +21,9 @@ const Waiting = dynamic(() => import("@/components/made/Made").then((file) => fi
 const LONG = 420;
 const NAMES = { image: "photo", video: "video", audio: "recording" };
 
-type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Lilt looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Sennie looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
 
-/** One thing they said or showed, and what Lilt answered. Nothing of a private talk is stored, so there is nothing to change on it. */
+/** One thing they said or showed, and what Sennie answered. Nothing of a private talk is stored, so there is nothing to change on it. */
 export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake, onChange, onDelete }: Props) {
   const [shown, setShown] = useState<"heard" | "sources" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
@@ -44,7 +44,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
         ))}
         {looked.map(({ item, at }) => (
           <p className="soft small" key={item.id}>
-            With your {NAMES[item.kind]} from {timeLabel(at)}, for Lilt to {item.kind === "audio" ? "hear" : "look at"} again
+            With your {NAMES[item.kind]} from {timeLabel(at)}, for Sennie to {item.kind === "audio" ? "hear" : "look at"} again
           </p>
         ))}
         {turn.request ? <p>{turn.request}</p> : null}
@@ -170,7 +170,7 @@ function LongText({ text }: { text: string }) {
 
 const ADDRESS = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]}'’”])/g;
 
-/** Lilt's words as plain text. Only line breaks and web addresses mean anything. */
+/** Sennie's words as plain text. Only line breaks and web addresses mean anything. */
 export function Say({ text }: { text: string }) {
   return text
     .split(/\n+/)

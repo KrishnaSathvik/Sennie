@@ -8,7 +8,7 @@ const display = Hedvig_Letters_Serif({ subsets: ["latin"], weight: "400", variab
 const body = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Lilt",
+  title: "Sennie. See. Listen. Create. Together.",
   description: "An AI companion that listens, watches and creates with you. Share what you’re doing, explore something new, or simply talk.",
 };
 

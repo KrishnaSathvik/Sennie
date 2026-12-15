@@ -2,15 +2,15 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Clip } from "@/components/Clip";
-import { CameraIcon, CloseIcon, FilmIcon, MicIcon, MuteIcon, PlayIcon, PlusIcon, SendIcon, SoundIcon, SpeakIcon, StopIcon, UploadIcon } from "@/components/icons";
+import { CameraIcon, CloseIcon, FilmIcon, MicIcon, PlayIcon, PlusIcon, SendIcon, SoundIcon, StopIcon, UploadIcon, VoiceIcon } from "@/components/icons";
 import { Sheet, Switch } from "@/components/Sheet";
 import { ACCEPTS, fromFile, LIMITS, Refused, type Draft } from "@/lib/client/media-file";
-import type { Unsent } from "@/lib/client/drafts";
+import { isEmpty, type Unsent } from "@/lib/client/drafts";
 import { usePlayer } from "@/lib/client/player";
 import { clock } from "@/lib/client/when";
 import type { Media } from "@/lib/types";
 
-/** Ways to show Lilt something other than talking. */
+/** Ways to show Sennie something other than talking. */
 export function AddSheet({ room, original, onOriginal, onCamera, onFiles, onClose }: { room: number; original: boolean; onOriginal: (on: boolean) => void; onCamera: (what: "photo" | "video") => void; onFiles: (drafts: Draft[]) => void; onClose: () => void }) {
   const picker = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -41,7 +41,7 @@ export function AddSheet({ room, original, onOriginal, onCamera, onFiles, onClos
     <Sheet title="Add to your conversation" onClose={onClose}>
       <ul className="options share">
         {[
-          { icon: <CameraIcon />, name: "Take a photo", note: "Show Lilt what’s in front of you", act: () => onCamera("photo") },
+          { icon: <CameraIcon />, name: "Take a photo", note: "Show Sennie what’s in front of you", act: () => onCamera("photo") },
           { icon: <FilmIcon />, name: "Record a video", note: `With sound, up to ${LIMITS.videoSeconds / 60} minute`, act: () => onCamera("video") },
           { icon: <SoundIcon />, name: "Upload audio", note: `Up to ${LIMITS.audioSeconds / 60} minutes or ${LIMITS.audioBytes / 1e6} MB`, act: () => browse(ACCEPTS.audio) },
           { icon: <UploadIcon />, name: "Upload a photo or video", note: "Photos up to 10 MB. Videos up to 1 minute or 50 MB", act: () => browse(ACCEPTS.media) },
@@ -114,7 +114,7 @@ export function Tray({ unsent, onRemove, onReplace }: TrayProps) {
           <div className="look">
             <Clip media={shown} name={nameOfDraft(shown, unsent.tries)} big />
           </div>
-          {draft ? null : <p className="soft small">Lilt gets this one again with your next message, and looks at it anew.</p>}
+          {draft ? null : <p className="soft small">Sennie gets this one again with your next message, and looks at it anew.</p>}
           <div className="answers">
             {draft ? (
               <button className="btn quiet" type="button" onClick={() => (close(), onReplace(draft))}>
@@ -154,22 +154,23 @@ function Thumb({ item, url }: { item: Media; url: string | null }) {
 type ChatBarProps = TrayProps & {
   /** Why it cannot go right now, in words. Null when it can, or when there is nothing to send. */
   blocked: string | null;
-  sound: boolean;
   recording: { level: React.RefObject<() => number>; note: string | null; timer: React.ReactNode } | null;
   micOff: boolean;
+  voiceOff: boolean;
   focus: number;
   onText: (text: string) => void;
   onAdd: () => void;
-  onSound: () => void;
   onMic: () => void;
+  onVoice: () => void;
   onDiscard: () => void;
   onSend: () => void;
 };
 
-/** Always there in Chat: what is being put together, whatever Lilt is doing meanwhile. */
-export function ChatBar({ unsent, blocked, sound, recording, micOff, focus, onText, onRemove, onReplace, onAdd, onSound, onMic, onDiscard, onSend }: ChatBarProps) {
+/** Always there with the messages: what is being put together, whatever Sennie is doing meanwhile. */
+export function ChatBar({ unsent, blocked, recording, micOff, voiceOff, focus, onText, onRemove, onReplace, onAdd, onMic, onVoice, onDiscard, onSend }: ChatBarProps) {
   const words = useRef<HTMLTextAreaElement>(null);
   const { text } = unsent;
+  const staged = !isEmpty(unsent);
   const ready = blocked === null && (text.trim() !== "" || unsent.media.length > 0);
 
   useLayoutEffect(() => {
@@ -214,21 +215,23 @@ export function ChatBar({ unsent, blocked, sound, recording, micOff, focus, onTe
           </div>
         ) : (
           <>
-            <textarea ref={words} rows={1} aria-label="Type to Lilt" placeholder="Type to Lilt" autoComplete="off" maxLength={4000} value={text} onChange={(event) => onText(event.target.value)} onKeyDown={keys} />
+            <textarea ref={words} rows={1} aria-label="Type to Sennie" placeholder="Type to Sennie" autoComplete="off" maxLength={4000} value={text} onChange={(event) => onText(event.target.value)} onKeyDown={keys} />
             <div className="tools">
               <button type="button" aria-label="Add" title="Add a photo, video or recording" onClick={onAdd}>
                 <PlusIcon />
               </button>
-              <button type="button" aria-pressed={sound} aria-label="Speak replies" title={sound ? "Replies are spoken" : "Replies are not spoken"} onClick={onSound}>
-                {sound ? <SpeakIcon /> : <MuteIcon />}
-              </button>
               <p role="status">{blocked ?? ""}</p>
-              <button type="button" aria-label="Record" title="Record something to send" disabled={micOff} onClick={onMic}>
+              <button type="button" aria-label="Record" title="Record audio to send" disabled={micOff} onClick={onMic}>
                 <MicIcon />
               </button>
-              <button className="send" type="submit" aria-label="Send" disabled={!ready}>
-                <SendIcon />
+              <button className={staged ? undefined : "send"} type="button" aria-label="Talk with Sennie" title="Talk with Sennie" disabled={voiceOff} onClick={onVoice}>
+                <VoiceIcon />
               </button>
+              {staged ? (
+                <button className="send" type="submit" aria-label="Send" disabled={!ready}>
+                  <SendIcon />
+                </button>
+              ) : null}
             </div>
           </>
         )}

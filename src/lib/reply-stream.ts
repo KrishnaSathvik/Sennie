@@ -49,7 +49,7 @@ export function passages(text: string, most: number): string[] {
   return found;
 }
 
-/** Added to what Lilt said when nothing is there yet, so it never talks as if it were. */
+/** Added to what Sennie said when nothing is there yet, so it never talks as if it were. */
 export const notThere = (state: "working" | "missing") =>
   state === "working" ? " (what you said you would put on their screen is still being made)" : " (what you said you would put on their screen was NOT made, so they do not have it. Be plain about that if it comes up)";
 

@@ -24,14 +24,14 @@ export function Landing() {
   return (
     <main className="landing" data-leaving={leaving}>
       <header>
-        <p className="name">Lilt</p>
-        <button ref={info} type="button" aria-label="About Lilt" aria-haspopup="dialog" onClick={() => setAbout(true)}>
+        <p className="name" aria-label="Sennie">sennie.</p>
+        <button ref={info} type="button" aria-label="About Sennie" aria-haspopup="dialog" onClick={() => setAbout(true)}>
           <InfoIcon />
         </button>
       </header>
       <Frequency />
       <div className="intro">
-        <h1>Life happens beyond the text box.</h1>
+        <h1>See. Listen. Create. Together.</h1>
         <p className="lead">An AI companion that listens, watches and creates with you. Share what you’re doing, explore something new, or simply talk.</p>
         <Link className="btn" href="/talk" onClick={begin}>
           Get started
@@ -40,8 +40,8 @@ export function Landing() {
       </div>
       <p className="power">Powered by GPT-6.3 Astra</p>
       {about ? (
-        <Sheet title="About Lilt" from={info.current} onClose={() => setAbout(false)}>
-          <p>Lilt is an AI, and so is its voice. What you share goes to OpenAI to be understood. You choose what is kept.</p>
+        <Sheet title="About Sennie" from={info.current} onClose={() => setAbout(false)}>
+          <p>Sennie is an AI, and so is its voice. What you share goes to OpenAI to be understood. You choose what is kept.</p>
           <ul className="options">
             <li>
               <Link href="/privacy">Privacy policy</Link>

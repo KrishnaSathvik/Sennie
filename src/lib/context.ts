@@ -1,6 +1,6 @@
 /**
  * What older part of a long talk goes along with a new message. The last few messages always go; of the ones before them,
- * only a handful: how the talk began, what they asked Lilt to do or not do, and what shares the most words with now.
+ * only a handful: how the talk began, what they asked Sennie to do or not do, and what shares the most words with now.
  * The same rules for a saved talk on the server and for a private one that lives only on the screen.
  */
 
@@ -17,7 +17,7 @@ const MOST_CHARACTERS = 3200;
 const THEIRS = 320;
 const LILTS = 240;
 
-/** What they tell Lilt about how to go on: a wish, a rule, a correction. Kept, however long ago it was said. */
+/** What they tell Sennie about how to go on: a wish, a rule, a correction. Kept, however long ago it was said. */
 const ASKED =
   /\b(always|never|don'?t|do not|stop|please|remember|from now on|instead|rather|prefer|i'?d like|i want you|call me|my name is|actually|i meant|not what i|that'?s wrong|correction|keep it|use (the|my)|only)\b|^\s*no\b/i;
 
@@ -44,7 +44,7 @@ export function pickOlder(older: Older[], now: string): Older[] {
 
   // How it began: often what the whole talk is for.
   take(older[0]);
-  // What they asked of Lilt, newest first.
+  // What they asked of Sennie, newest first.
   for (const item of [...older].reverse().filter((item) => ASKED.test(item.you)).slice(0, 2)) take(item);
   // The rest by how much they share with now. A rarer word counts for more; on a tie, the newer one.
   const seen = new Map<string, number>();

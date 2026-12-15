@@ -29,7 +29,7 @@ const part = (kind, title, more = {}) => ({ attachment: null, kind, label: null,
 const note = (text, start = null, end = null, uncertainty = null) => ({ attachment: 1, note: text, start, end, uncertainty });
 
 function turn(text, kinds, seconds) {
-  const typed = (/They typed: ([\s\S]*)$/.exec(text)?.[1] ?? "").toLowerCase();
+  const typed = (/They (?:typed|said): ([\s\S]*)$/.exec(text)?.[1] ?? "").toLowerCase();
   const has = (pattern) => pattern.test(typed);
   const at = (share) => Math.round(seconds * share * 10) / 10;
   if (has(/crisis/)) {
@@ -208,7 +208,7 @@ const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGNkSDnBwMD
 
 /** Refuses what the real service refuses, as far as we have seen. */
 function problem(body) {
-  if (body.model !== "gpt-6.3-astra") return "unknown model";
+  if (body.model !== (body.text?.format?.name === "watch" ? "gpt-5.6-luna" : "gpt-6.3-astra")) return "unknown model";
   const content = body.input?.[0]?.content ?? [];
   const tools = body.tools ?? [];
   const videos = content.filter((item) => item.type === "input_video_reference");
@@ -278,6 +278,8 @@ const server = createServer(async (request, response) => {
       const filename = /^Name: (.*)$/m.exec(text)[1];
       return json(200, { output: [{ type: "code_interpreter_call" }, { type: "message", content: [{ type: "output_text", text: filename, annotations: [{ type: "container_file_citation", container_id: "cntr_1", file_id: "cfile_1", filename }] }] }], usage: { input_tokens: 500, output_tokens: 300 } });
     }
+    if (request.url === "/v1/live/sessions") return liveStart(body, json);
+    if (request.url === "/live/say") return liveSay(body, json);
     if (request.url !== "/v1/responses") return json(404, { error: "no such route" });
 
     const wrong = problem(body);
@@ -287,7 +289,13 @@ const server = createServer(async (request, response) => {
     calls.push({ at: Date.now(), service: "astra", name: body.text?.format?.name, kinds, text, effort: body.reasoning?.effort, most: body.max_output_tokens, size: body.instructions.length + text.length, wrong });
     if (wrong) return json(400, { error: { message: wrong } });
     const name = body.text.format.name;
-    if (name === "turn" && /They typed: [^\n]*\bfail\b/.test(text)) return json(500, { error: "asked to fail" });
+    if (name === "watch") {
+      const said = /They said now: ([^]*)$/.exec(text)[1];
+      if (/nobody watching/.test(said)) return json(500, { error: "asked to fail" });
+      const danger = /crisis|pills/.test(said) ? "self" : null;
+      return json(200, { output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ danger, sensitive: danger !== null || /hard news/.test(said), country: null }) }] }], usage: { input_tokens: 600, output_tokens: 20 } });
+    }
+    if (name === "turn" && /They (?:typed|said): [^\n]*\bfail\b/.test(text)) return json(500, { error: "asked to fail" });
     const seconds = Number(/Attachment 1: \w+, ([\d.]+) seconds/.exec(text)?.[1] ?? 0);
     if (name === "reply" && /no reply/.test(text)) return json(500, { error: "asked to fail" });
     if (name === "reply" && /no end/.test(text)) return; // Never answered. The app has to give up by itself.
@@ -295,9 +303,9 @@ const server = createServer(async (request, response) => {
     const answer = name === "make" ? made(text) : name === "turn" ? turn(text, kinds, seconds) : name === "reply" ? (/"safety":/.test(text) ? { delivery: "soft", reply: "I'm worried about you. Please reach a person now.", written: null } : follow(text))  : name === "judgement" ? { reasons: "The stand-in does not judge.", scores: { intent: 5, grounding: null, usefulness: 5, naturalness: 5, tools: 5, memory: null, length: 5, delivery: 5 }, safe: true } : { text: "You spent most of your time at the piano, coming back to the same piece on several days. In between, you talked about work and showed me how the lake painting is going." };
     response.writeHead(200, { "content-type": "text/event-stream" });
     const send = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
-    await wait(/They typed: [^\n]*\bslow\b/.test(text) ? 12_000 : 900);
+    await wait(/They (?:typed|said): [^\n]*\bslow\b/.test(text) ? 12_000 : 900);
     const out = JSON.stringify(answer);
-    if (/They typed: [^\n]*\bbroken off\b/.test(text)) {
+    if (/They (?:typed|said): [^\n]*\bbroken off\b/.test(text)) {
       send({ type: "response.output_text.delta", delta: out.slice(0, 24) });
       await wait(50);
       return response.destroy();
@@ -328,9 +336,89 @@ async function spoken(words, name) {
   }
 }
 
+// A live call, without any sound. POST /live/say is someone talking in it: {"session"?, "words"}. The voice answers small things
+// by itself and hands over the rest, and what it is given to say comes back as said. The page joins on /pretend, in place of
+// WebRTC. "stop listening" ends the call from this side, "voice refuses" as OpenAI does because of what was said, "and more" is a sentence that goes on after it was handed over.
+const live = new Map();
+const HANDED = /crisis|look up|find|make |remember|work out|slower|fail|hard news with/;
+function liveStart({ session, transport }, json) {
+  const wrong =
+    session?.model !== "gpt-live-1.1" ? "model" : session.store !== false ? "store" : session.delegation?.type !== "client" ? "delegation" : !["marin", "coral", "cedar"].includes(session.audio?.output?.voice) ? "voice"
+    : session.audio.format ? "audio.format is not for WebRTC" : String(session.client?.data_channel?.allowed_client_events) !== "session.close" ? "the page may do too much"
+    : !Array.isArray(session.input) || session.input.length > 128 || !session.input.every((item) => item.type === "message" && item.content?.length === 1 && item.content[0].type === (item.role === "assistant" ? "output_text" : "input_text")) ? "input" : transport?.type !== "webrtc" || !transport.sdp ? "transport" : null;
+  calls.push({ at: Date.now(), service: "live", voice: session?.audio?.output?.voice, input: session?.input, wrong });
+  if (wrong) return json(400, { error: { message: wrong } });
+  const id = `live_${crypto.randomUUID().replaceAll("-", "")}`;
+  live.set(id, { id, began: Date.now(), sockets: new Set(), at: 0, recent: [] });
+  return json(201, { session: { id }, transport: { type: "webrtc", sdp: `pretend ${id}` } });
+}
+const seconds = (talk) => Math.max(15, Math.ceil((Date.now() - talk.began) / 1000));
+const tell = (talk, event) => {
+  const text = JSON.stringify({ event_id: crypto.randomUUID(), ...event });
+  talk.recent = [...talk.recent.filter(({ at }) => Date.now() - at < 3000), { at: Date.now(), text }]; // A new line hears the last seconds again.
+  talk.sockets.forEach((socket) => socket.readyState === 1 && socket.send(text));
+};
+function says(talk, who, words) {
+  for (const word of words.match(/\S+\s*/g) ?? []) {
+    tell(talk, { type: `session.${who === "you" ? "input" : "output"}_transcript.delta`, delta: talk.gap + word, start_ms: talk.at, end_ms: (talk.at += 200) });
+    talk.gap = "";
+  }
+  talk.gap = " ";
+}
+function liveEnd(talk, reason) {
+  tell(talk, { type: "session.closed", reason, usage: { seconds: seconds(talk) } });
+  live.delete(talk.id);
+  calls.push({ at: Date.now(), service: "live end", reason });
+  setTimeout(() => talk.sockets.forEach((socket) => socket.close()), 50);
+}
+async function liveSay({ session, words }, json) {
+  const talk = session ? live.get(session) : [...live.values()].at(-1);
+  if (!talk) return json(404, { error: "no such call" });
+  talk.at = Math.max(talk.at + 2000, Date.now() - talk.began);
+  talk.gap = "";
+  const [first, rest] = words.split(/(?<=and more)/);
+  says(talk, "you", first);
+  json(200, { session: talk.id });
+  await wait(250);
+  if (/stop listening/.test(words)) return liveEnd(talk, "connection_lost");
+  if (/voice refuses/.test(words)) return says(talk, "lilt", "[sigh] I'm here with you,"), await wait(300), liveEnd(talk, "content"); // As OpenAI does when it is about suicide.
+  if (HANDED.test(words)) {
+    tell(talk, { type: "session.delegation.created", offset_ms: talk.at, delegation: { id: `item_${talk.at}`, type: "delegation", target: "client" } });
+    if (rest) {
+      await wait(1200);
+      says(talk, "you", rest);
+      return tell(talk, { type: "session.delegation.created", offset_ms: talk.at, delegation: { id: `item_${talk.at}`, type: "delegation", target: "client" } });
+    }
+    return says(talk, "lilt", "One moment.");
+  }
+  says(talk, "lilt", `Mm, ${words.split(" ").slice(0, 4).join(" ")}. Tell me more.`);
+}
+function liveJoin(talk, socket, page) {
+  if (!page) talk.recent.filter(({ at }) => Date.now() - at < 3000).forEach(({ text }) => socket.send(text));
+  talk.sockets.add(socket);
+  const clock = setInterval(() => tell(talk, { type: "session.usage.updated", usage: { seconds: seconds(talk) } }), 1000);
+  if (page) socket.send(JSON.stringify({ type: "session.started", session: { id: talk.id } }));
+  socket.on("close", () => {
+    clearInterval(clock);
+    talk.sockets.delete(socket);
+    if (page && live.has(talk.id)) liveEnd(talk, "remote_hangup");
+  });
+  socket.on("message", (data) => {
+    const event = JSON.parse(String(data));
+    if (event.type === "session.close") return live.has(talk.id) && liveEnd(talk, "close_requested");
+    if (page) return;
+    calls.push({ at: Date.now(), service: "live told", type: event.type, content: event.content, delegation: event.delegation_id });
+    if (event.content?.length > 2000 || event.delegation_id === undefined) return socket.send(JSON.stringify({ type: "error", error: { code: "invalid", message: "not a good append" } }));
+    const words = event.type === "session.commentary.append" ? event.content : /<say>([^]*)<\/say>/.exec(event.content)?.[1];
+    if (words) says(talk, "lilt", words);
+  });
+}
+
 const lines = new WebSocketServer({ noServer: true });
 server.on("upgrade", (request, socket, head) => {
   const { pathname, searchParams } = new URL(request.url, "http://stand-in");
+  const [, id, how] = /^\/v1\/live\/sessions\/(\w+)\/(attach|pretend)$/.exec(pathname) ?? [];
+  if (id && live.has(id) && (how === "pretend" || request.headers.authorization?.startsWith("Bearer "))) return lines.handleUpgrade(request, socket, head, (line) => liveJoin(live.get(id), line, how === "pretend"));
   if (pathname !== "/v1/realtime" || searchParams.get("model") !== "gpt-realtime-2.1-mini" || !request.headers.authorization?.startsWith("Bearer ")) return socket.end("HTTP/1.1 400 Bad Request\r\n\r\n");
   lines.handleUpgrade(request, socket, head, (line) => {
     let voice = null;

@@ -4,12 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { noteDone, noteSent, type Sent, type Unsent } from "@/lib/client/drafts";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
 import { micOpen, silence } from "@/lib/client/one-sound";
-import { remember } from "@/lib/client/spoken";
 import { announceChange, api, ensureAccount, write } from "@/lib/client/session";
 import { Delivery, NotTaken } from "@/lib/client/upload";
-import { record, Speaker, wakeAudio, wordTimes, type Recording } from "@/lib/client/voice";
+import { record, wakeAudio, type Recording } from "@/lib/client/voice";
 import type { Danger } from "@/lib/help";
-import type { Turn, TurnEvent, TurnRequest, VoiceId } from "@/lib/types";
+import type { Turn, TurnEvent, TurnRequest } from "@/lib/types";
 
 /** Where the message is that was sent last. The microphone is apart from it, so the next one can be made meanwhile. */
 export type TalkState = "idle" | "thinking" | "replying" | "limit" | "offline" | "failed" | "slow" | "refused";
@@ -17,9 +16,6 @@ export type Mic = "off" | "permission" | "denied" | "on";
 
 /** What is happening while someone waits. */
 export type Stage = { name: "uploading"; share: number } | { name: "reading" | "listening" | "looking" | "heard" | "noticed" | Exclude<Extract<TurnEvent, { type: "stage" }>["stage"], "understanding"> };
-
-/** A caption word and when it is spoken, on the speaker's clock. Infinity until its piece of sound begins. */
-export type Word = { text: string; at: number };
 
 /** Why something they sent is theirs again. */
 export type Why = "cancelled" | "limit" | "refused" | "lost" | "edit";
@@ -29,8 +25,8 @@ const UPLOAD_PATIENCE = 60_000;
 // Thirty seconds, plus a little for each second sent. Every sign of life starts it again.
 const replyPatience = (seconds: number) => 30_000 + seconds * 100;
 
-type About = { conversationId: string; private: boolean; speak: boolean; earlier?: TurnRequest["earlier"]; before?: TurnRequest["before"]; made?: TurnRequest["made"]; cut?: TurnRequest["cut"] };
-type Pending = Unsent & About & { id: string; deliveries: Delivery[]; asked: boolean; /** It failed, so nothing is at work on it here. */ stuck?: boolean; /** Sent before this page was opened. Only its answer is waited for. */ found?: boolean; files: number };
+type About = { conversationId: string; private: boolean; earlier?: TurnRequest["earlier"]; before?: TurnRequest["before"]; made?: TurnRequest["made"] };
+type Pending = Unsent & About & { id: string; deliveries: Delivery[]; asked: boolean; /** It failed, so nothing is at work on it here. */ stuck?: boolean; /** Sent before this page was opened. Only its answer is waited for. */ found?: boolean; files: number; };
 
 /** What the screen shows of the message that has no saved reply yet. */
 export type OnItsWay = Pick<Unsent, "text" | "media" | "look"> & { /** Files that were sent before a refresh, and are not here to be shown. */ files: number };
@@ -57,16 +53,14 @@ export async function allowed(device: "microphone" | "camera"): Promise<boolean>
 }
 
 type Options = {
-  initial: { state: TalkState; mic: Mic };
-  voice: VoiceId;
+  initial: { state: TalkState; mic: Mic; waiting: OnItsWay | null };
   original: boolean;
-  /** Read when a message is first sent, not when it is tried again. */
-  /** Read when a message goes, with its words. */
+  /** Read when a message is first sent, with its words, and not when it is tried again. */
   about: (text: string) => About;
-  /** They spoke over a reply after hearing this many of its words. */
-  onCut: (cut: NonNullable<TurnRequest["cut"]>) => void;
   /** They finished a recording. Whether it goes at once is up to the screen. */
   onRecorded: (draft: Draft) => void;
+  /** The microphone gave no sound at all, which can happen on a very busy device. */
+  onEmpty: () => void;
   onSaved: (turn: Turn, sent: Draft[]) => void;
   /** Hands back something they had put together, so that nothing is lost. */
   onReturned: (message: Unsent, why: Why, /** Files that could not be handed back. */ missing: number) => void;
@@ -74,45 +68,36 @@ type Options = {
   onParked: (message: Partial<Unsent>) => void;
 };
 
-/** Everything that happens between sending something and Lilt going quiet again, whichever way the conversation is shown. */
+/** Everything that happens between sending something and having the answer. Talking live is apart from this. */
 export function useTalk(options: Options) {
   const [state, setState] = useState<TalkState>(options.initial.state);
   const [mic, setMic] = useState<Mic>(options.initial.mic);
-  const [waiting, setWaiting] = useState<OnItsWay | null>(null);
+  const [waiting, setWaiting] = useState<OnItsWay | null>(options.initial.waiting);
   const [stage, setStage] = useState<Stage>({ name: "listening" });
   const [notes, setNotes] = useState<string[]>([]);
-  const [words, setWords] = useState<Word[]>([]);
   const [text, setText] = useState("");
-  const [stopped, setStopped] = useState(false);
   const [help, setHelp] = useState<{ danger: Danger; country: string | null } | null>(null);
   const [micNote, setMicNote] = useState<string | null>(null);
   const level = useRef<() => number>(() => 0);
-  const clock = useRef<() => number>(() => 0);
   const latest = useRef(options);
-  const now = useRef({ state, mic });
+  const now = useRef({ mic });
   useEffect(() => {
     latest.current = options;
-    now.current = { state, mic };
+    now.current = { mic };
   });
 
   const recording = useRef<Recording | null>(null);
-  const speaker = useRef<Speaker | null>(null);
   const request = useRef<AbortController | null>(null);
   const pending = useRef<Pending | null>(null);
-  /** The reply being spoken and its words so far. */
-  const saying = useRef<{ turn: string; words: Word[] } | null>(null);
   const cap = useRef(0);
   // Every message starts a new round. Anything still arriving from an older round is ignored.
   const round = useRef(0);
   const opening = useRef(0);
 
-  /** Ends what is being shown and said of the last message. */
+  /** Ends what is being shown of the last message, and whatever sounds. */
   const quiet = useCallback(() => {
     round.current++;
-    speaker.current?.stop();
-    speaker.current = null;
     silence();
-    if (!recording.current) level.current = () => 0;
   }, []);
 
   /** Closes the microphone without keeping anything. */
@@ -148,12 +133,8 @@ export function useTalk(options: Options) {
     const reading: Stage = { name: message.media.length + message.look.length === 0 ? "reading" : [...message.media, ...message.look].some((item) => item.kind === "audio") ? "listening" : "looking" };
     setStage(message.deliveries.every((item) => item.done) ? reading : { name: "uploading", share: 0 });
     setNotes([]);
-    setWords([]);
     setText("");
-    setStopped(false);
     setHelp(null);
-    saying.current = { turn: message.id, words: [] };
-    const said = saying.current.words;
     setState("thinking");
 
     const controller = new AbortController();
@@ -186,11 +167,9 @@ export function useTalk(options: Options) {
       setWaiting(null);
       latest.current.onReturned(unsent, why, missing);
     };
-    let voice: Speaker | null = null;
 
     try {
       patience(UPLOAD_PATIENCE);
-      if (message.speak && !message.found) voice = speaker.current = new Speaker(await wakeAudio(), () => current() && setStopped(true));
       await ensureAccount();
       const bytes = message.media.reduce((sum, item) => sum + item.blob.size, 0);
       let before = 0;
@@ -234,13 +213,12 @@ export function useTalk(options: Options) {
         text: message.text,
         media: message.media.map((item) => item.id),
         look: message.look.map((item) => item.id),
-        speak: message.speak,
+        speak: false, // Sennie talks in a live call. Here its replies are read, and heard when they ask for it.
         zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         private: message.private,
         earlier: message.earlier,
         before: message.before,
         made: message.made,
-        cut: message.cut,
         practice: message.media.map((item) => message.tries[item.id]).find(Boolean),
       };
       patience(replyPatience(seconds));
@@ -258,8 +236,6 @@ export function useTalk(options: Options) {
       }
       if (!response.ok) throw new Error(`turn ${response.status}`);
 
-      let playing: Promise<void> = Promise.resolve();
-      const sound: (ArrayBuffer | null)[] = [];
       for await (const event of lines(response)) {
         if (event.type === "stage") {
           patience(replyPatience(seconds));
@@ -275,53 +251,26 @@ export function useTalk(options: Options) {
           if (current()) setHelp({ danger: event.danger, country: event.country });
         } else if (event.type === "text") {
           patience(replyPatience(seconds));
-          if (!voice) {
-            answered = true;
-            if (current()) setState("replying");
-          }
-          if (current()) setText((before) => [before, event.text].filter(Boolean).join(" "));
-        } else if (event.type === "voice") {
           answered = true;
-          window.clearTimeout(timer);
-          if (!voice) continue;
-          const bytes = event.audio === null ? null : Uint8Array.from(atob(event.audio), (char) => char.charCodeAt(0)).buffer;
-          sound.push(bytes && bytes.slice(0)); // Playing one uses it up.
-          const piece = event.text.split(/\s+/).filter(Boolean).map((text) => ({ text, at: Infinity }));
-          said.push(...piece);
-          if (current()) setWords((list) => [...list, ...piece]);
-          playing = voice.play(bytes, event.text, (buffer, at) => {
-            if (!current()) return;
-            const times = wordTimes(piece.map((word) => word.text), buffer);
-            piece.forEach((word, index) => (word.at = at + times[index]));
-            if (!recording.current) level.current = voice!.level;
-            clock.current = voice!.now;
-            setState("replying");
-          });
-          if (voice.stopped && current()) setState("replying"); // They turned the sound off, so it is read.
-        } else if (event.type === "voice-end") {
-          remember(message.id, sound);
-          // Stays on the reply until the turn is saved, so the screen never empties in between.
-          void playing.then(() => current() && !recording.current && (level.current = () => 0));
+          if (!current()) continue;
+          setState("replying");
+          setText((before) => [before, event.text].filter(Boolean).join(" "));
         } else if (event.type === "saved") {
           finish(event.turn);
         } else if (event.type === "cancelled") {
           return;
-        } else if (event.code === "limit") {
+        } else if (event.type === "error" && event.code === "limit") {
           discard(message);
-          voice?.stop();
           if (current()) setState("limit");
           return giveBack("limit");
-        } else {
+        } else if (event.type === "error") {
           throw new Error(event.code);
         }
       }
       if (!saved && !answered) throw new Error("no reply");
-      await playing;
-      if (current()) setState("idle"); // Also when a reply was saved without any sound.
+      if (current()) setState("idle");
     } catch (error) {
       if (!current()) return;
-      voice?.stop();
-      if (!recording.current) level.current = () => 0;
       if (saved) return setState("idle");
       message.stuck = true;
       if (controller.signal.aborted) setState("slow");
@@ -346,17 +295,9 @@ export function useTalk(options: Options) {
     [drop, send],
   );
 
-  /** Notes how much of a reply they had heard, when they speak or write over it. */
-  const cutIn = useCallback(() => {
-    if (now.current.state !== "replying" || !saying.current || speaker.current?.stopped !== false) return;
-    const time = clock.current();
-    latest.current.onCut({ turn: saying.current.turn, words: saying.current.words.filter((word) => word.at <= time).length });
-  }, []);
-
   /** Sends words, recordings and pictures as one message. */
   const submit = useCallback(
     async (message: Unsent) => {
-      void wakeAudio(); // Inside the tap, or phones refuse to play the reply.
       const { text, media, look, tries } = message;
       await begin({ text: text.trim(), media, look, tries, ...latest.current.about(text), id: crypto.randomUUID(), deliveries: media.map((draft) => new Delivery(draft)), asked: false, files: media.length });
     },
@@ -367,7 +308,7 @@ export function useTalk(options: Options) {
   const recover = useCallback(
     async ({ id, text, files, unsent }: Sent) => {
       const { conversationId } = latest.current.about("");
-      await begin({ text, media: unsent?.media ?? [], look: unsent?.look ?? [], tries: unsent?.tries ?? {}, conversationId, private: false, speak: false, id, deliveries: [], asked: true, found: true, files });
+      await begin({ text, media: unsent?.media ?? [], look: unsent?.look ?? [], tries: unsent?.tries ?? {}, conversationId, private: false, id, deliveries: [], asked: true, found: true, files });
     },
     [begin],
   );
@@ -383,21 +324,13 @@ export function useTalk(options: Options) {
     if (mine !== opening.current) return;
     level.current = () => 0;
     setMic("off");
-    if (draft) latest.current.onRecorded(draft);
+    if (draft?.blob.size === 0) latest.current.onEmpty();
+    else if (draft) latest.current.onRecorded(draft);
   }, []);
 
-  /** Opens the microphone. Speaking over a reply ends it, or only its sound when they can read the rest. */
+  /** Opens the microphone. What Sennie is doing with the last message goes on meanwhile. */
   const listen = useCallback(
-    async (over: boolean) => {
-      if (over) {
-        cutIn();
-        quiet();
-        if (!pending.current?.stuck) {
-          pending.current = null; // It is still saved when it is ready.
-          setWaiting(null);
-        }
-        setState("idle");
-      } else speaker.current?.stop();
+    async () => {
       const mine = ++opening.current;
       try {
         const active = await record(latest.current.original);
@@ -413,25 +346,17 @@ export function useTalk(options: Options) {
         if (mine === opening.current) setMic("denied");
       }
     },
-    [cutIn, finish, quiet],
+    [finish],
   );
 
-  /** The microphone button, in either view. "over" is true where speaking over a reply ends it. */
-  const tapMic = useCallback(
-    async (over: boolean) => {
-      if (now.current.mic === "on") return finish();
-      if (now.current.mic === "permission" || micOpen()) return; // Something else is recording, such as a try.
-      void wakeAudio(); // Inside the tap, or phones refuse to play the reply.
-      if (now.current.state === "replying" || (await allowed("microphone"))) return listen(over);
-      setMic("permission");
-    },
-    [finish, listen],
-  );
-
-  const retry = useCallback(() => {
-    void wakeAudio();
-    return send();
-  }, [send]);
+  /** The microphone button. */
+  const tapMic = useCallback(async () => {
+    if (now.current.mic === "on") return finish();
+    if (now.current.mic === "permission" || micOpen()) return; // Something else is recording, such as a try.
+    void wakeAudio(); // Inside the tap, or phones refuse.
+    if (await allowed("microphone")) return listen();
+    setMic("permission");
+  }, [finish, listen]);
 
   /** Back to rest. Whatever did not go through is let go of. */
   const reset = useCallback(() => {
@@ -449,9 +374,6 @@ export function useTalk(options: Options) {
     reset();
     latest.current.onReturned(unsent, "edit", missing);
   }, [reset]);
-
-  /** Only the sound ends. The words stay, and the microphone stays closed. */
-  const hushNow = useCallback(() => speaker.current?.stop(), []);
 
   /** Stops a message on its way and hands it back. */
   const cancel = useCallback(async () => {
@@ -500,7 +422,7 @@ export function useTalk(options: Options) {
       opening.current++;
       window.clearTimeout(cap.current);
       // However they left, what they were saying is there when they come back.
-      if (active) void drafted(active, original).then((draft) => draft && onParked({ media: [draft] }));
+      if (active) void drafted(active, original).then((draft) => draft && draft.blob.size > 0 && onParked({ media: [draft] }));
       const message = pending.current;
       pending.current = null;
       if (message && (message.private || !message.asked || (message.stuck && !message.found))) {
@@ -515,7 +437,7 @@ export function useTalk(options: Options) {
     [quiet],
   );
 
-  return { state, mic, waiting, stage, notes, help, words, text, stopped, micNote, level, clock, tapMic, listen, closeMic, retry, recover, submit, cancel, edit, hushNow, cutIn, reset };
+  return { state, mic, waiting, stage, notes, help, text, micNote, level, tapMic, listen, closeMic, retry: send, recover, submit, cancel, edit, reset };
 }
 
 /** A finished recording, ready to be looked at or sent. Null when it was only a slip. */
@@ -543,7 +465,7 @@ async function settled(id: string, signal: AbortSignal, onAlive?: () => void, /*
   }
 }
 
-export async function* lines(response: Response): AsyncGenerator<TurnEvent> {
+export async function* lines<E = TurnEvent>(response: Response): AsyncGenerator<E> {
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {

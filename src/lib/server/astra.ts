@@ -20,7 +20,7 @@ const seconds = z.number().nullable();
 const delivery = z.enum(["soft", "even", "lifted", "clear"]);
 const written = z.object({ title: z.string(), items: z.array(z.string()) }).nullable();
 
-// Order matters: it is the order Astra writes in. Danger is settled before anything is shown, looked up or said. Then Lilt speaks, then the rest.
+// Order matters: it is the order Astra writes in. Danger is settled before anything is shown, looked up or said. Then Sennie speaks, then the rest.
 const answerSchema = z.object({
   observations: z.array(
     z.object({ attachment: z.number().nullable(), note: z.string(), start: seconds, end: seconds, uncertainty: z.string().nullable() }),
@@ -78,13 +78,15 @@ export type Background = {
   sessions: string[];
   matches: string[];
   earlier: { you: string; lilt: string }[];
-  /** A few older messages of this talk that still matter: how it began, what they asked of Lilt, what is about the same thing. */
+  /** A few older messages of this talk that still matter: how it began, what they asked of Sennie, what is about the same thing. */
   before: { you: string; lilt: string }[];
-  /** Things Lilt made that are on their screen, one numbered line each. */
+  /** Things Sennie made that are on their screen, one numbered line each. */
   shown: string[];
+  /** They are talking in a live call, and another voice says the reply to them. */
+  live?: boolean;
   /** Today's limits leave nothing for making things. */
   full?: boolean;
-  /** Numbers Lilt may say, for where their phone is. */
+  /** Numbers Sennie may say, for where their phone is. */
   help: string;
   /** Something earlier in this talk was about danger, so nothing of it is kept for later. */
   afterDanger: boolean;
@@ -102,6 +104,9 @@ const earlierTalk = (turns: Background["earlier"], before: Background["before"] 
     .join("\n\n");
 
 const onTheScreen = (shown: string[]) => shown.length > 0 && `On their screen, made by you:\n${shown.join("\n")}`;
+
+const inCall = (live?: boolean) =>
+  live && "They are in a live voice call with Sennie right now. A program wrote down what they said and can mishear, so go by what they most likely meant. You hear no sound of it, so never say how they sounded. The voice in the call tells them your reply.";
 
 const nothingLeft = (full?: boolean) =>
   full && "Nothing more can be made for their screen today: the daily limit is reached. Leave make null and never say that something is coming. If they want such a thing, say that it has to wait until tomorrow, and help in words now.";
@@ -128,7 +133,8 @@ export async function listen(
     nothingLeft(background.full),
     attempt && `They just recorded a try. ${attempt}`,
     ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}${item.again ? `. Not new: they shared it earlier in this talk and want you to ${item.kind === "audio" ? "listen to" : "look at"} it again now. Answer from it, and leave it out of transcript and activities` : ""}`),
-    typed ? `They typed: ${typed}` : "They typed nothing. Take it from the attachments.",
+    inCall(background.live),
+    typed ? `They ${background.live ? "said" : "typed"}: ${typed}` : "They typed nothing. Take it from the attachments.",
   ];
   const uploaded: string[] = [];
   try {
@@ -143,7 +149,7 @@ export async function listen(
         content.push({ type: "input_video_reference", execution: "server", file_id: id });
       }
     }
-    // Hosted video cannot share a request with our own tools, so what Lilt wants to do first is a set of fields, not tools.
+    // Hosted video cannot share a request with our own tools, so what Sennie wants to do first is a set of fields, not tools.
     return await ask("turn", listenPrompt(), content, answerSchema, onText, means, { media: attachments, effort: "low", most: astraMost("listen", spokenSeconds(attachments)) });
   } finally {
     await Promise.all(uploaded.map((id) => openai(`files/${id}`, null, { method: "DELETE" }).catch((error) => console.error("file", String(error)))));
@@ -168,7 +174,8 @@ export function replyWith(
     earlierTalk(background.earlier.slice(-3), background.before),
     onTheScreen(background.shown),
     nothingLeft(background.full),
-    `They typed: ${typed || "(nothing)"}`,
+    inCall(background.live),
+    `They ${background.live ? "said" : "typed"}: ${typed || "(nothing)"}`,
     `Your notes: ${JSON.stringify({ observations, intent, danger, sensitive, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
     `Results: ${JSON.stringify(results)}`,
   ];

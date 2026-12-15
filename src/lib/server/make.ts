@@ -171,7 +171,7 @@ async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<
   return notes.length >= 3 ? { when, seconds: row.media_assets.seconds, notes: notes.slice(0, MOST_HEARD) } : null;
 }
 
-/** Everything it may use. `told` came from them, a source or measuring. `own` is what Lilt itself said or made. */
+/** Everything it may use. `told` came from them, a source or measuring. `own` is what Sennie itself said or made. */
 function knownTo(turn: Turn | null, brief: string, background: Background & { made: Creation[] }, heard: Heard | null) {
   const list = (title: string, lines: string[]) => lines.length > 0 && `${title}:\n- ${lines.join("\n- ")}`;
   const round = (ms: number) => Math.round(ms / 10) / 100;

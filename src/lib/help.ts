@@ -66,7 +66,7 @@ export function helpFor(danger: Danger | null, country: string | null): Help {
 const inWords = ({ name, call, text, say }: Line) =>
   [name, call && `call ${call}`, text && (text === call ? "or text the same number" : `or text ${say ? `${say} to ` : ""}${text}`)].filter(Boolean).join(", ");
 
-/** What Lilt may say out loud. It may name no other number. */
+/** What Sennie may say out loud. It may name no other number. */
 export function helpInWords(country: string | null): string {
   const place = country ? PLACES[country] : undefined;
   const rest = "If they say they are in another country, name no number: put that country in `country` and the right ones show on their screen.";

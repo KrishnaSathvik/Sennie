@@ -13,7 +13,7 @@ function base(name: "OPENAI_BASE_URL" | "CONTEXT_DEV_BASE_URL", live: string): s
     return live;
   }
   if (set) return set;
-  throw new Error(`${name} is not set. Start Lilt with npm run dev, or npm run dev:test for the stand-in.`);
+  throw new Error(`${name} is not set. Start Sennie with npm run dev, or npm run dev:test for the stand-in.`);
 }
 
 const openaiBase = () => base("OPENAI_BASE_URL", "https://api.openai.com/v1");
@@ -37,9 +37,14 @@ export const contextDev = (path: string, body: object, init: RequestInit = {}) =
   call("Context.dev", `${base("CONTEXT_DEV_BASE_URL", "https://api.context.dev/v1")}/${path}`, process.env.CONTEXT_DEV_API_KEY, body, init);
 
 /** An open line to a model that speaks. Opening it costs nothing. */
-export function openaiLine(model: string): WebSocket {
+export const openaiLine = (model: string) => lineTo(`realtime?model=${encodeURIComponent(model)}`);
+
+/** The server's own line into a live call that is going on. */
+export const openaiCall = (session: string) => lineTo(`live/sessions/${encodeURIComponent(session)}/attach`);
+
+function lineTo(path: string): WebSocket {
   if (!process.env.OPENAI_API_KEY) throw new Error("The OpenAI key is not set");
-  const url = `${openaiBase().replace(/^http/, "ws")}/realtime?model=${encodeURIComponent(model)}`;
+  const url = `${openaiBase().replace(/^http/, "ws")}/${path}`;
   // Node's own WebSocket takes headers. The browser's, which the types describe, does not.
   return new WebSocket(url, { headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}` } } as unknown as string[]);
 }

@@ -428,7 +428,7 @@ test("a comparison uses the last one of the same piece, and says when there is n
   assert.match(fresh.turn.reply, /don't have an earlier one/);
   assert.equal(fresh.turn.written, null);
 });
-test("what they did not hear is marked, and Lilt itself decides when to think longer", async () => {
+test("what they did not hear is marked, and Sennie itself decides when to think longer", async () => {
   const conversation = crypto.randomUUID();
   const first = await turn(a, { conversation, text: "hello there" });
   await turn(a, { conversation, text: "wait, work out which is safer", cut: { turn: first.turn.id, words: 3 } });

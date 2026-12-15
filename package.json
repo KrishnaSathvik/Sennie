@@ -1,5 +1,5 @@
 {
-  "name": "lilt",
+  "name": "sennie",
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.mjs",

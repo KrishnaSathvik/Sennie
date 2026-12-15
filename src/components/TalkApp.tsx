@@ -1,18 +1,17 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Camera } from "@/components/Camera";
 import { Clip } from "@/components/Clip";
 import { Help, HelpLink } from "@/components/Help";
-import { AddSheet, ChatBar, countOf, Tray } from "@/components/Composer";
-import { BackIcon, ChatIcon, CloseIcon, DownIcon, LockIcon, MicIcon, MuteIcon, OpenLockIcon, PlusIcon, SpeakIcon, StopIcon, TypeIcon } from "@/components/icons";
-import { PrivateSheet } from "@/components/PrivacyNotes";
+import { AddSheet, ChatBar, countOf } from "@/components/Composer";
+import { BackIcon, CloseIcon, DownIcon, EndIcon, LockIcon, MicIcon, MutedIcon, OpenLockIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
 import { Confirm, Sheet } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
 import { SignInSheet } from "@/components/SignIn";
-import { Beside, Listen, Say, TurnView } from "@/components/TurnView";
+import { Listen, Say, TurnView } from "@/components/TurnView";
 import { endedByRefresh, endPrivate, filesLost, isEmpty, keepPrivate, load, NEW, noteDone, noteEnded, NOTHING, park, PRIVATE, privateNow, save, sentFrom, together, type Unsent } from "@/lib/client/drafts";
 import { guard } from "@/lib/client/leaving";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
@@ -20,14 +19,14 @@ import { hush } from "@/lib/client/band";
 import { micOpen, useMicOpen } from "@/lib/client/one-sound";
 import { pickOlder, RECENT } from "@/lib/context";
 import { usePlayer } from "@/lib/client/player";
-import { auth, CHANGED, consent, read, settings } from "@/lib/client/session";
+import { auth, CHANGED, consent, read } from "@/lib/client/session";
 import { forgetSpoken, useSay } from "@/lib/client/spoken";
 import { TableContext, useMaking, withChange, withMade, type Table } from "@/lib/client/use-made";
-import { allowed, useTalk, type Mic, type OnItsWay, type Stage, type TalkState, type Word } from "@/lib/client/use-talk";
-import { lastSound, lastView, rememberSound, rememberView, type Sound, type View } from "@/lib/client/view";
+import { useLive, type CallOver, type CallStage, type CallState, type Speaking } from "@/lib/client/use-live";
+import { allowed, useTalk, type Mic, type OnItsWay, type Stage, type TalkState } from "@/lib/client/use-talk";
 import { clock, dayLabel } from "@/lib/client/when";
-import { heardPart, notThere } from "@/lib/reply-stream";
-import type { Media, Turn, TurnRequest, VoiceId } from "@/lib/types";
+import { notThere } from "@/lib/reply-stream";
+import type { Media, Turn } from "@/lib/types";
 
 const PROBLEMS: Partial<Record<TalkState, [string, string]>> = {
   offline: ["No connection", "What you sent is kept. It goes again when you’re back."],
@@ -36,7 +35,16 @@ const PROBLEMS: Partial<Record<TalkState, [string, string]>> = {
   refused: ["I can’t take that one", "It is too long or the file is damaged. Sound can be 5 minutes, video one minute."],
   limit: ["That’s enough for today", "You can talk again tomorrow. Until you close this page, what you made is kept here."],
 };
-const MIC_OFF: [string, string] = ["The microphone is off", "Allow it in your browser’s settings, then tap the mic. You can also type."];
+const MIC_OFF: [string, string] = ["The microphone is off", "Allow it in your browser’s settings, then try again. You can also type."];
+/** Said once a call is over, when they did not end it themselves. */
+const CALL_OVER: Record<Exclude<CallOver, "ended">, (connected: boolean, hidden: boolean) => string> = {
+  denied: () => MIC_OFF.join(". "),
+  quiet: () => "It was quiet for a while, so the call ended. Tap the voice button to go on.",
+  limit: (connected) => `${connected ? "The call ended, because that’s enough for today." : "That’s enough for today."} You can talk again tomorrow.`,
+  busy: () => "Sennie is still finishing something else. Try again in a moment.",
+  stopped: () => "The live voice had to stop there. Sennie is still here: type or record, and you get an answer.",
+  failed: (connected, hidden) => (connected ? `The call was cut off. ${hidden ? "What is shown here is what came through." : "What you said up to then is kept."}` : "The call did not connect. Check your connection and try again."),
+};
 
 const STAGES: Record<Exclude<Stage["name"], "uploading">, string> = {
   reading: "Reading",
@@ -56,8 +64,16 @@ const SAVE_OFFERED = "lilt-save-offered";
 const SETTLED_IN = 3; // Messages before saving is mentioned at all.
 
 // For looking at a screen from /screens while developing.
-const STATES: TalkState[] = ["thinking", "replying", "limit", "offline", "failed", "slow", "refused"];
-const MICS: Record<string, Mic> = { listening: "on", permission: "permission", denied: "denied" };
+const STATES: TalkState[] = ["limit", "offline", "failed", "slow", "refused"];
+const MICS: Record<string, Mic> = { recording: "permission", denied: "denied" };
+const EXAMPLE = { you: "I keep rushing the second half of it.", lilt: "Then let’s slow only that part down. Hum it once for me, just as fast as feels easy." };
+const CALLS: Record<string, { state: CallState; speaking?: Speaking; stage?: CallStage; words?: typeof EXAMPLE }> = {
+  permission: { state: "permission" },
+  connecting: { state: "connecting" },
+  listening: { state: "on", speaking: "you", words: { ...EXAMPLE, lilt: "" } },
+  thinking: { state: "on", stage: "researching", words: { ...EXAMPLE, lilt: "" } },
+  replying: { state: "on", speaking: "lilt", words: EXAMPLE },
+};
 
 const never = () => () => {};
 
@@ -89,17 +105,14 @@ export function TalkApp() {
   );
 }
 
-type Sheets = "add" | "ask-photo" | "ask-video" | "photo" | "video" | "save" | "switch" | "private" | "end";
+type Sheets = "add" | "ask-photo" | "ask-video" | "photo" | "video" | "save" | "switch" | "end";
 
 function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: string | null; forced: string | null; onAdopt: (id: string) => void; onAgain: () => void }) {
   const kept = hidden ? privateNow() : null;
   const [turns, setTurns] = useState<Turn[]>(kept?.turns ?? []);
   const [loaded, setLoad] = useState<"waiting" | "done" | "failed">(id ? "waiting" : "done");
-  const [voice, setVoice] = useState<VoiceId>("calm");
   const [original, setOriginal] = useState(false);
-  const [view, setView] = useState<View>(lastView);
-  const [sound, setSound] = useState<Sound>(lastSound);
-  /** Looking at the messages without leaving Voice. */
+  /** Looking at what Sennie made without ending the call. */
   const [peek, setPeek] = useState(false);
   const [focus, setFocus] = useState(0);
   const [sheet, setSheet] = useState<Sheets | null>(forced === "save" ? "save" : null);
@@ -119,9 +132,6 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     if (!ended.current) save(place.current, unsent);
   }, [unsent]);
 
-  // Replies they spoke over. A private talk sends only the part that was heard, other talks say where it stopped.
-  const cuts = useRef(kept?.cuts ?? new Map<string, number>());
-  const cut = useRef<TurnRequest["cut"]>(undefined);
   /** What a private conversation showed, which only this page has. */
   const urls = useRef(kept?.urls ?? new Map<string, string>());
   const { keep, stop, link } = usePlayer();
@@ -154,14 +164,14 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
 
   const { making, make } = useMaking((turnId, made) => setTurns((list) => withMade(list, turnId, made)));
   /** What a private talk sends along, because the server kept none of it. */
-  const said = (turn: Turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n"), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null) });
+  const said = (turn: Turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n"), lilt: turn.reply });
   const before = (text = "") => ({
     // Older ones that still matter, picked here from the screen: the server has none of them. Nothing about danger.
     before: pickOlder(
       turns.slice(0, -RECENT).filter((turn) => !turn.crisis && !turn.danger).map((turn) => ({ id: turn.id, ...said(turn) })),
       [text, ...turns.slice(-2).map((turn) => said(turn).you), turns.at(-1)?.reply ?? ""].join(" "),
     ).map(({ you, lilt }) => ({ you, lilt })),
-    earlier: turns.slice(-RECENT).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: heardPart(turn.reply, cuts.current.get(turn.id) ?? null).slice(0, 1800) + (turn.making ? notThere(making[turn.id] === "working" ? "working" : "missing") : "") })),
+    earlier: turns.slice(-RECENT).map((turn) => ({ you: [turn.request, turn.transcript].filter(Boolean).join("\n").slice(0, 4000), lilt: turn.reply.slice(0, 1800) + (turn.making ? notThere(making[turn.id] === "working" ? "working" : "missing") : "") })),
     made: newest(turns).slice(0, 3).map(({ data: _, ...item }) => item),
   });
   function start(turn: Turn) {
@@ -171,39 +181,39 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     void make(turn.id, hidden ? { brief: turn.making, earlier: [...here.earlier.slice(-5), { you, lilt: turn.reply.slice(0, 2000) }], made: here.made } : undefined);
   }
 
-  /** Set when the recording began: whether it waits to be sent. */
-  const waits = useRef(false);
+  function saved(turn: Turn) {
+    if (turn.conversationId !== conversation.current) return;
+    setTurns((list) => {
+      if (list.some((item) => item.id === turn.id)) return list;
+      const { adjusted, tried } = turn;
+      const set = adjusted ? withChange(list, adjusted.id, { state: adjusted.state }) : list;
+      const tries = tried && set.flatMap((each) => each.made).find((item) => item.id === tried.id)?.tries;
+      return [...(tried && tries ? withChange(set, tried.id, { used: true, tries: [...tries, tried.result] }) : set), turn];
+    });
+    start(turn);
+  }
+
+  /** The last reply was heard, so a screen reader does not say it again. */
+  const heard = useRef(false);
   const talk = useTalk({
-    initial: { state: STATES.find((name) => name === forced) ?? "idle", mic: MICS[forced ?? ""] ?? "off" },
-    voice,
+    initial: {
+      state: STATES.find((name) => name === forced) ?? "idle",
+      mic: MICS[forced ?? ""] ?? "off",
+      waiting: ["offline", "failed", "slow"].includes(forced ?? "") ? { text: EXAMPLE.you, media: [], look: [], files: 0 } : null,
+    },
     original,
     about: (text) => ({
       conversationId: (conversation.current ??= crypto.randomUUID()),
       private: hidden,
-      speak: sound[view],
       ...(hidden ? before(text) : {}),
-      cut: hidden ? undefined : cut.current,
     }),
-    onCut(next) {
-      cut.current = next;
-      cuts.current.set(next.turn, next.words);
-    },
-    onRecorded(draft) {
-      if (view === "chat" || waits.current || !isEmpty(unsent) || talk.waiting) return add([draft]);
-      hold([draft]);
-      send({ ...NOTHING, media: [draft] });
-    },
+    onRecorded: (draft) => add([draft]),
+    onEmpty: () => setNotice("No sound was recorded. Please record it again."),
     onSaved(turn, sent) {
       if (turn.conversationId !== conversation.current) return;
       hold(sent);
-      setTurns((list) => {
-        if (list.some((item) => item.id === turn.id)) return list;
-        const { adjusted, tried } = turn;
-        const set = adjusted ? withChange(list, adjusted.id, { state: adjusted.state }) : list;
-        const tries = tried && set.flatMap((each) => each.made).find((item) => item.id === tried.id)?.tries;
-        return [...(tried && tries ? withChange(set, tried.id, { used: true, tries: [...tries, tried.result] }) : set), turn];
-      });
-      start(turn);
+      heard.current = false;
+      saved(turn);
     },
     onReturned(message, why, missing) {
       hold(message.media);
@@ -217,10 +227,30 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     },
   });
   const { state, mic, recover } = talk;
+  const { saying, say, stop: stopSaying } = useSay(hidden);
+  /** The last thing saved in this call, when it was about danger. */
+  const careful = useRef<Turn | null>(null);
+  const calling = useLive({
+    about: () => ({ conversation: conversation.current!, private: hidden, ...(hidden ? before() : {}) }),
+    onSaved(turn, help) {
+      careful.current = help ? turn : null;
+      heard.current = true;
+      saved(turn);
+    },
+    onOver(why, connected) {
+      if (why === "ended" || ended.current) return;
+      setNotice(CALL_OVER[why](connected, hidden));
+      // The voice broke off when it mattered most. What Sennie wrote is read out instead, so that it does not just go silent.
+      if (careful.current && (why === "stopped" || why === "failed")) void say(careful.current);
+    },
+  });
+  const live = forced && CALLS[forced] ? { ...calling, ...CALLS[forced] } : calling;
+  /** The ring is open and they can talk. */
+  const call = live.state === "connecting" || live.state === "on";
   const shown = useRef(turns.length);
   useEffect(() => {
     shown.current = turns.length;
-    if (hidden && turns.length > 0 && !ended.current) keepPrivate({ id: conversation.current!, turns, cuts: cuts.current, urls: urls.current });
+    if (hidden && turns.length > 0 && !ended.current) keepPrivate({ id: conversation.current!, turns, urls: urls.current });
   }, [hidden, turns]);
 
   // A conversation that never got its first reply is not in the list, so what was being written for it goes to the next new one.
@@ -243,7 +273,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
         if (!active) return;
         setTurns((already) => [...(list ?? []).filter((turn) => !already.some((item) => item.id === turn.id)), ...already]);
         setLoad("done");
-        // Refreshed or left while Lilt was answering. The reply may be here already, or still on its way.
+        // Refreshed or left while Sennie was answering. The reply may be here already, or still on its way.
         const left = sentFrom(id);
         if (!left) return;
         if (list?.some((turn) => turn.id === left.id)) noteDone(id, left.id);
@@ -252,10 +282,6 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
       .catch(() => active && setLoad("failed"));
     return () => void (active = false);
   }, [id, recover]);
-
-  useEffect(() => {
-    settings().then((me) => setVoice(me.voice)).catch(() => {});
-  }, []);
 
   // A line at the end of the conversation, never a dialog, once there is something worth keeping. Not beside the help numbers, and not again after a no.
   const settled = !hidden && turns.length >= SETTLED_IN && !turns.some((turn) => turn.crisis || turn.danger);
@@ -277,14 +303,13 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     setOffered(false);
   }
 
-  const { saying, say, stop: stopSaying } = useSay(hidden);
-  const recordingElsewhere = useMicOpen() && mic !== "on";
-  const reading = view === "chat" || peek; // The messages are on the screen.
+  const recordingElsewhere = useMicOpen() && mic !== "on" && live.state === "off";
+  const reading = !call || peek; // The messages are on the screen.
 
   const problem = mic === "denied" ? MIC_OFF : PROBLEMS[state];
   const stuck = state === "offline" || state === "slow" || state === "failed";
   const listening = mic === "on";
-  const busy = listening || state === "thinking" || (state === "replying" && talk.waiting !== null);
+  const busy = listening || live.state !== "off" || state === "thinking" || (state === "replying" && talk.waiting !== null);
   const empty = turns.length === 0 && !talk.waiting;
   const last = turns.at(-1);
   const count = countOf(unsent);
@@ -296,17 +321,19 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     : stuck
       ? "Try the last message again, or take it back, before sending this."
       : talk.waiting
-        ? "You can send this once Lilt has answered."
+        ? "You can send this once Sennie has answered."
+      : live.state !== "off"
+        ? "You can send this once the call is saved."
         : count > LIMITS.attachments
           ? `That’s ${count} things. Up to ${LIMITS.attachments} fit in one message.`
           : !ready
             ? "Say or write what you want to know about it."
             : null;
 
-  // What they said last, while it is being answered or could not be. In Voice it stays until the talk moves on.
-  const danger = talk.help ?? (problem || (view === "voice" && !peek) ? last : undefined);
-  const resting = !listening && state === "idle";
-  const inDanger = danger?.danger && (state !== "idle" || problem || (resting && !reading)) ? { danger: danger.danger, country: danger.country } : null;
+  // The numbers stay in sight while it is being answered, when that failed, and through a whole call. Beside the messages they are with the message.
+  const held = call || live.state === "saving";
+  const danger = held ? (live.help ?? (last?.danger ? last : undefined)) : (talk.help ?? (problem ? last : undefined));
+  const inDanger = danger?.danger && (held || state !== "idle" || problem) ? { danger: danger.danger, country: danger.country } : null;
 
   function quiet() {
     stop();
@@ -315,46 +342,39 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
   }
 
   const follow = useRef<"end" | "latest" | null>("end");
-  function send(message: Unsent = unsent) {
-    if (!reading) talk.cutIn(); // Where the messages are on the screen, they could read all of it.
+  /** A new conversation gets its name and address once something happens in it. */
+  function adopt() {
+    if (hidden || conversation.current) return void (conversation.current ??= crypto.randomUUID());
+    born.current = true;
+    conversation.current = crypto.randomUUID();
+    save(place.current, NOTHING);
+    place.current = conversation.current;
+    save(place.current, unsent);
+    onAdopt(conversation.current);
+  }
+  function send() {
     quiet();
     setNotice("");
-    if (!hidden && !conversation.current) {
-      born.current = true;
-      conversation.current = crypto.randomUUID();
-      save(place.current, NOTHING);
-      place.current = conversation.current;
-      onAdopt(conversation.current);
-    }
-    setUnsent(message === unsent ? NOTHING : (now) => now);
+    adopt();
+    setUnsent(NOTHING);
     follow.current = "latest";
-    void talk.submit(message);
+    void talk.submit(unsent);
   }
-
   function tapMic() {
-    if (!listening) waits.current = view === "chat" || staged;
-    if (view === "voice" && stuck && mic !== "denied" && !listening) return void talk.retry();
     quiet();
-    void talk.tapMic(view === "voice" && state === "replying");
+    void talk.tapMic();
   }
-  function choose(next: View) {
-    if (next === view && !peek) return;
-    rememberView(next);
-    setView(next);
+  /** The voice button. From here on they only talk. */
+  function speak() {
+    quiet();
+    setNotice("");
     setPeek(false);
-    if (next === "voice" && peek) hush();
+    adopt();
+    careful.current = null;
+    follow.current = "end";
+    void calling.start();
   }
-  function write() {
-    choose("chat");
-    setFocus((times) => times + 1);
-  }
-  function speakOrNot() {
-    const next = { ...sound, [view]: !sound[view] };
-    setSound(next);
-    rememberSound(next);
-    if (!next[view]) talk.hushNow();
-  }
-  /** Opens the messages inside Voice, at one thing Lilt made or at the end. */
+  /** Shows the messages during a call, at one thing Sennie made or at the end. */
   function look(madeId?: string) {
     follow.current = madeId ? null : "end";
     setPeek(true);
@@ -364,7 +384,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     });
   }
 
-  /** Puts something from earlier with the next message, for Lilt to really look at again. */
+  /** Puts something from earlier with the next message, for Sennie to really look at again. */
   async function lookAgain(item: Media) {
     if (unsent.look.some((other) => other.id === item.id)) return;
     if (count >= LIMITS.attachments) return setNotice(`Up to ${LIMITS.attachments} things fit in one message.`);
@@ -374,13 +394,11 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
       if (!blob) return setNotice("That one is not here any more.");
       add([{ ...item, id: crypto.randomUUID(), blob, url: URL.createObjectURL(blob), originalSound: true }]);
     } else setUnsent((now) => ({ ...now, look: [...now.look, item] }));
-    if (view === "chat") setFocus((times) => times + 1);
+    setFocus((times) => times + 1);
   }
 
-  const sendsTry = view === "voice" && !staged && !talk.waiting;
   const onTry = (madeId: string, draft: Draft) => {
     hold([draft]);
-    if (sendsTry) return send({ ...NOTHING, media: [draft], tries: { [draft.id]: madeId } });
     setUnsent((now) => ({ ...now, media: [...now.media, draft], tries: { ...now.tries, [draft.id]: madeId } }));
   };
   const tryNow = useRef(onTry);
@@ -393,9 +411,8 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
       versions: (root) => turns.flatMap((turn) => turn.made.filter((item) => item.root === root)),
       change: (madeId, next) => setTurns((list) => withChange(list, madeId, next)),
       onTry: (madeId, draft) => tryNow.current(madeId, draft),
-      sends: sendsTry,
     }),
-    [hidden, sendsTry, turns],
+    [hidden, turns],
   );
 
   // The messages keep their place while someone reads. They only move along for a message that was just sent.
@@ -436,13 +453,14 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
   // Going somewhere else: only what cannot wait for them is asked about.
   useEffect(() =>
     guard(() => {
+      if (call) return { title: "You’re still talking", text: "If you leave now, the call ends.", yes: "End it and leave", no: "Keep talking", onYes: calling.end };
       if (listening || micOpen()) return { title: "You’re still recording", text: "If you leave now, this recording is deleted.", yes: "Delete it and leave", no: "Keep recording", onYes: talk.closeMic };
-      if (hidden && talk.waiting && !stuck) return { title: "Lilt is still answering", text: "If you leave now, this reply is lost. What you sent waits in your private conversation.", yes: "Leave", no: "Stay here" };
+      if (hidden && talk.waiting && !stuck) return { title: "Sennie is still answering", text: "If you leave now, this reply is lost. What you sent waits in your private conversation.", yes: "Leave", no: "Stay here" };
       return null;
     }),
   );
   // Words of a normal conversation survive a refresh. Files do not, and nothing private does.
-  const fragile = unsent.media.length > 0 || (hidden && (turns.length > 0 || staged || talk.waiting !== null)) || recordingElsewhere;
+  const fragile = unsent.media.length > 0 || (hidden && (turns.length > 0 || staged || call || talk.waiting !== null)) || recordingElsewhere;
   useEffect(() => {
     if (!fragile) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -476,6 +494,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
   function finishPrivate() {
     talk.closeMic();
     talk.reset();
+    calling.end();
     ended.current = true;
     forgetSpoken(turns.map((turn) => turn.id));
     endPrivate();
@@ -494,32 +513,20 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     setReplacing(null);
   }
 
-  const ring: RingMode = listening ? "listening" : state === "thinking" || state === "replying" ? state : problem ? "problem" : empty ? "idle" : "rest";
-  const micResting = state === "thinking" || state === "limit" || recordingElsewhere;
+  const ring: RingMode = live.state === "connecting" ? "thinking" : live.speaking === "lilt" ? "replying" : live.stage ? "thinking" : live.muted ? "rest" : "listening";
   const made = newest(turns).at(0);
-  const timer = <Timer key="timer" />;
   const room = LIMITS.attachments - count + (replacing ? 1 : 0);
 
   return (
     <Shell
       onNew={fresh}
       middle={
-        <>
-          <div className="seg views" role="group" aria-label="How to talk with Lilt">
-            <button type="button" aria-pressed={view === "voice"} disabled={recordingElsewhere} onClick={() => choose("voice")}>
-              Voice
-            </button>
-            <button type="button" aria-pressed={view === "chat"} disabled={recordingElsewhere} onClick={() => choose("chat")}>
-              Chat
-            </button>
-          </div>
           <button className="kept" type="button" data-on={hidden} disabled={busy} aria-label={hidden ? "Private conversation. Switch to normal" : "Normal conversation. Switch to private"} onClick={toggle}>
             {hidden ? <LockIcon /> : <OpenLockIcon />} {hidden ? "Private" : "Normal"}
           </button>
-        </>
       }
     >
-      <main className="talk" data-view={view} data-peek={peek}>
+      <main className="talk" data-view={call ? "voice" : "chat"} data-peek={call && peek}>
         <h1 className="sr">Talk</h1>
         {inDanger ? (
           <div className="help-now">
@@ -527,16 +534,16 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
           </div>
         ) : null}
 
-        {view === "voice" && peek ? (
+        {call && peek ? (
           <div className="peekbar">
-            <button type="button" disabled={recordingElsewhere} onClick={() => (hush(), stop(), setPeek(false))}>
+            <button type="button" onClick={() => (hush(), stop(), setPeek(false))}>
               <BackIcon /> Back to the ring
             </button>
           </div>
         ) : null}
 
         {there ? (
-          // It stays on the page in both views, so that a quiz, a piece or a small program is as they left it.
+          // It stays on the page during a call, so that a quiz, a piece or a small program is as they left it.
           <div className="thread" ref={thread} tabIndex={-1} data-away={!reading} inert={!reading}>
             <div>
               <TableContext value={table}>
@@ -550,7 +557,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
                         hidden={hidden}
                         making={making[turn.id]}
                         looked={turn.looked.flatMap((each) => turns.flatMap((other) => other.media.filter((item) => item.id === each).map((item) => ({ item, at: other.createdAt }))))}
-                        listen={<Listen turn={turn} saying={saying} disabled={listening || recordingElsewhere} onSay={() => (quiet(), talk.hushNow(), void say(turn))} onStop={stopSaying} />}
+                        listen={<Listen turn={turn} saying={saying} disabled={listening || recordingElsewhere || live.state !== "off"} onSay={() => (quiet(), void say(turn))} onStop={stopSaying} />}
                         onAgain={(item) => void lookAgain(item)}
                         onMake={() => start(turn)}
                         onChange={(next) => setTurns((list) => list.map((item) => (item.id === next.id ? next : item)))}
@@ -599,56 +606,34 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
             <p className="say">That conversation did not load.</p>
             <p>Check your connection and open it again.</p>
           </div>
-        ) : view === "chat" ? (
-          empty && loaded === "done" ? <Opener hidden={hidden} onDetails={() => setSheet("private")} /> : null
+        ) : !call ? (
+          empty && loaded === "done" ? <Opener hidden={hidden} /> : null
         ) : peek ? null : (
-          <section className="voice" aria-label="Voice">
-            <div className="bar">
-              {turns.length > 0 ? (
-                <button type="button" onClick={() => look()}>
-                  <ChatIcon /> Earlier messages
-                </button>
-              ) : null}
-              <button className="aloud" type="button" aria-pressed={sound.voice} aria-label="Speak replies" title={sound.voice ? "Replies are spoken" : "Replies are not spoken"} onClick={speakOrNot}>
-                {sound.voice ? <SpeakIcon /> : <MuteIcon />}
-              </button>
-            </div>
-            <div className="scene" data-ring-mode={ring}>
-              {ring === "idle" && loaded === "done" ? <Opener hidden={hidden} onDetails={() => setSheet("private")} /> : null}
+          <section className="voice" aria-label="Live call">
+            <div className="scene">
               <div className="spot" data-ring="" />
-              {ring === "thinking" ? (
-                <div className="live" role="status">
-                  <p className="stage-name">{stageName(talk.stage)}</p>
-                  <ul className="notes">
-                    {talk.notes.map((note) => (
-                      <li key={note}>{note}</li>
-                    ))}
-                  </ul>
-                </div>
-              ) : ring === "replying" ? (
-                <div className="live">{talk.words.length === 0 || talk.stopped ? <div className="rest"><Say text={talk.text} /></div> : <Caption words={talk.words} clock={talk.clock} />}</div>
-              ) : ring === "rest" && last ? (
-                <div className="live">
-                  <div className="rest" tabIndex={0} role="region" aria-label="Lilt’s last reply">
-                    <Say text={last.reply} />
-                    {last.written ? <Beside written={last.written} /> : null}
-                  </div>
+              <div className="live">
+                {live.words.you || live.words.lilt ? (
+                  <CallWords {...live.words} />
+                ) : live.state === "on" ? (
+                  <p className="say">{empty ? "Just start talking." : "Go on, I’m listening."}</p>
+                ) : null}
+                {last?.making || (made && !inDanger) ? (
                   <div className="next">
-                    <Listen turn={last} saying={saying} disabled={false} onSay={() => (quiet(), void say(last))} onStop={stopSaying} />
-                    {last.making ? <span role="status">{making[last.id] === "working" ? "Making it" : <button type="button" onClick={() => look()}>Not made yet</button>}</span> : null}
-                    {made && !last.danger ? (
-                      <button type="button" onClick={() => look(last.adjusted?.id ?? made.id)}>
+                    {last?.making ? <span role="status">{making[last.id] === "working" ? "Making it" : <button type="button" onClick={() => look()}>Not made yet</button>}</span> : null}
+                    {made && !inDanger ? (
+                      <button type="button" onClick={() => look(last?.adjusted?.id ?? made.id)}>
                         Open {made.block.title}
                       </button>
                     ) : null}
                   </div>
-                </div>
-              ) : null}
+                ) : null}
+              </div>
             </div>
           </section>
         )}
 
-        {view === "chat" ? (
+        {!call ? (
           <div className="foot">
             {away && there ? (
               <button className="newest" type="button" aria-label="Go to the latest message" onClick={() => ((follow.current = "end"), thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "smooth" }))}>
@@ -665,12 +650,9 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
                   Close
                 </button>
               </div>
-            ) : state === "replying" && sound.chat && !talk.stopped ? (
-              <div className="strip">
-                <p>Lilt is speaking</p>
-                <button type="button" aria-label="Stop speaking" onClick={talk.hushNow}>
-                  Stop
-                </button>
+            ) : live.state === "saving" ? (
+              <div className="strip" role="status">
+                <p>{live.help ? "Sennie is still here. The answer is coming." : "Writing down what you said"}</p>
               </div>
             ) : notice ? (
               <Notice text={notice} onClose={() => setNotice("")} />
@@ -678,105 +660,60 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
             <ChatBar
               unsent={unsent}
               blocked={blocked}
-              sound={sound.chat}
-              recording={listening ? { level: talk.level, note: talk.micNote, timer } : null}
-              micOff={recordingElsewhere || count >= LIMITS.attachments}
+              recording={listening ? { level: talk.level, note: talk.micNote, timer: <Timer /> } : null}
+              micOff={recordingElsewhere || live.state !== "off" || count >= LIMITS.attachments}
+              voiceOff={recordingElsewhere || live.state !== "off" || talk.waiting !== null}
               focus={focus}
               onText={(text) => setUnsent((now) => ({ ...now, text }))}
               onRemove={remove}
               onReplace={(item) => (setReplacing(item.id), setSheet("add"))}
               onAdd={() => setSheet("add")}
-              onSound={speakOrNot}
               onMic={tapMic}
+              onVoice={speak}
               onDiscard={talk.closeMic}
               onSend={() => send()}
             />
           </div>
         ) : (
           <div className="foot">
-            {staged && !listening ? (
-              <div className="staged">
-                <Tray unsent={unsent} onRemove={remove} onReplace={(item) => (setReplacing(item.id), setSheet("add"))} />
-                {unsent.text.trim() ? (
-                  <button className="wrote" type="button" aria-label="Change what you wrote" onClick={write}>
-                    {unsent.text}
-                  </button>
-                ) : null}
-                <button className="btn" type="button" disabled={blocked !== null || !ready} onClick={() => send()}>
-                  Send
-                </button>
-              </div>
-            ) : null}
-            {notice && !listening ? <Notice text={notice} onClose={() => setNotice("")} /> : null}
-            {listening ? (
-              <div className="hint">
-                {timer}
-                <span role="status">{talk.micNote ?? (original ? "Recording original audio. " : "") + (waits.current ? "Tap when you’re done. It waits for you to send it" : "Tap when you’re done, and it’s sent")}</span>
-              </div>
-            ) : (
-              <div className="hint" role="status">
-                {problem && !(peek && talk.waiting) ? (
-                  <>
-                    <b>{problem[0]}</b>
-                    <span>{problem[1]}</span>
-                    {mic !== "denied" && !inDanger ? <HelpLink className="help-link" /> : null}
-                  </>
-                ) : staged ? (
-                  <span>{blocked ?? (unsent.media.some((item) => item.kind === "audio") ? "Nothing is sent until you tap Send." : "Tap the mic to add your voice. Nothing is sent until you tap Send.")}</span>
-                ) : state === "replying" && !talk.stopped && sound.voice ? (
-                  <span>Tap to jump in</span>
-                ) : state === "idle" && empty ? (
-                  <>
-                    <b>{original ? "Tap to record original audio" : "Tap to talk"}</b>
-                    <span>Tap again and it’s sent</span>
-                  </>
-                ) : null}
-              </div>
-            )}
+            <p className="hint" role="status" aria-live={live.state === "connecting" || live.muted || live.stage ? "polite" : "off"}>
+              {live.state === "connecting" ? "Connecting" : live.muted ? "Muted. Sennie can’t hear you." : live.stage ? STAGES[live.stage === "understanding" ? "thinking" : live.stage] : live.speaking === "lilt" ? "Just talk to cut in" : "Sennie is listening"}
+            </p>
             <div className="dock">
-              <Dock
-                state={mic === "denied" ? "idle" : state}
-                listening={listening}
-                speaking={state === "replying" && !talk.stopped && talk.words.length > 0}
-                onAdd={() => setSheet("add")}
-                onType={write}
-                onDiscard={talk.closeMic}
-                onCancel={() => void talk.cancel()}
-                onStop={talk.hushNow}
-                onEdit={talk.edit}
-                onDrop={talk.reset}
-                mic={
-                  <button
-                    className="tap"
-                    type="button"
-                    data-ring={peek ? "mic" : undefined}
-                    data-dim={state === "replying" && !listening}
-                    aria-disabled={micResting && !listening}
-                    aria-label={listening ? (waits.current ? "Stop recording" : "Stop and send") : state === "replying" ? "Jump in" : state === "thinking" ? "Lilt is thinking" : state === "limit" ? "Resting until tomorrow" : stuck && mic !== "denied" ? "Try again" : "Talk"}
-                    onClick={() => (micResting && !listening ? undefined : tapMic())}
-                  >
-                    {listening ? <StopIcon /> : <MicIcon />}
-                  </button>
-                }
-              />
+              <button type="button" aria-pressed={live.muted} disabled={live.state !== "on"} onClick={() => live.mute(!live.muted)}>
+                <i>{live.muted ? <MutedIcon /> : <MicIcon />}</i> {live.muted ? "Unmute" : "Mute"}
+              </button>
+              <button className="end" type="button" onClick={live.end}>
+                <i>
+                  <EndIcon />
+                </i>{" "}
+                End
+              </button>
             </div>
           </div>
         )}
-        {view === "voice" ? <Ring mode={ring} level={talk.level} /> : null}
-        <p className="sr" role="status">{last && state === "idle" && shown.current > 0 && !sound[view] && born.current ? last.reply : ""}</p>
+        {call ? <Ring mode={ring} level={live.level} /> : null}
+        <p className="sr" role="status">{last && state === "idle" && shown.current > 0 && !call && !heard.current && born.current ? last.reply : ""}</p>
       </main>
 
-      {mic === "permission" ? (
-        <Sheet title="Microphone access" onClose={talk.closeMic}>
-          <p>Lilt listens to how you sound, not only to what you say. It records only after you tap the mic, until you tap again.</p>
-          <p>{hidden ? "Lilt is an AI, and so is its voice. Your recording goes to OpenAI to be understood, and is deleted after the reply. If a reply fails, it can stay for about a day so you can retry." : "Lilt is an AI, and so is its voice. Your recordings go to OpenAI to be understood, and are kept so you can play them back."}</p>
+      {mic === "permission" || live.state === "permission" ? (
+        <Sheet title="Microphone access" onClose={mic === "permission" ? talk.closeMic : calling.end}>
+          <p>Sennie listens to how you sound, not only to what you say. {mic === "permission" ? "It records only after you tap to record, until you tap again." : "It listens from when you tap the voice button until you tap End, and you can mute yourself."}</p>
+          <p>
+            Sennie is an AI, and so is its voice.{" "}
+            {mic !== "permission"
+              ? `While you talk, the sound goes live to OpenAI, which answers with Sennie’s voice. Sennie does not keep the sound. ${hidden ? "What was said is shown here as text until this private conversation ends." : "What was said is kept as text in your conversation."}`
+              : hidden
+                ? "Your recording goes to OpenAI to be understood, and is deleted after the reply. If a reply fails, it can stay for about a day so you can retry."
+                : "Your recordings go to OpenAI to be understood, and are kept so you can play them back."}
+          </p>
           <div className="answers">
             <button
               className="btn"
               type="button"
               onClick={() => {
                 consent("microphone", true);
-                void talk.listen(false);
+                void (mic === "permission" ? talk.listen() : calling.connect());
               }}
             >
               Allow microphone
@@ -785,8 +722,9 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
               className="btn quiet"
               type="button"
               onClick={() => {
-                talk.closeMic();
-                write();
+                if (mic === "permission") talk.closeMic();
+                else calling.end();
+                setFocus((times) => times + 1);
               }}
             >
               Type instead
@@ -795,7 +733,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
         </Sheet>
       ) : sheet === "ask-photo" || sheet === "ask-video" ? (
         <Sheet title="Camera access" onClose={closeAdd}>
-          <p>{sheet === "ask-photo" ? "Lilt uses the camera to take the photo you choose to share." : "Lilt uses the camera and microphone to record the video you choose to share."} Nothing is sent until you’ve looked at it and tapped Send.</p>
+          <p>{sheet === "ask-photo" ? "Sennie uses the camera to take the photo you choose to share." : "Sennie uses the camera and microphone to record the video you choose to share."} Nothing is sent until you’ve looked at it and tapped Send.</p>
           <p>What you send goes to OpenAI to be understood. {hidden ? "In a private conversation it’s deleted after the reply, or within about a day if the reply fails." : "It’s kept in your conversation until you delete it."}</p>
           <div className="answers">
             <button className="btn" type="button" onClick={() => setSheet(sheet === "ask-photo" ? "photo" : "video")}>
@@ -806,8 +744,6 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
             </button>
           </div>
         </Sheet>
-      ) : sheet === "private" ? (
-        <PrivateSheet onClose={() => setSheet(null)} />
       ) : sheet === "add" ? (
         <AddSheet room={room} original={original} onOriginal={setOriginal} onCamera={(what) => void openCamera(what)} onFiles={add} onClose={closeAdd} />
       ) : sheet === "photo" || sheet === "video" ? (
@@ -859,43 +795,6 @@ function Notice({ text, onClose }: { text: string; onClose: () => void }) {
         <CloseIcon />
       </button>
     </div>
-  );
-}
-
-type DockProps = { state: TalkState; listening: boolean; speaking: boolean; mic: React.ReactNode } & Record<"onAdd" | "onType" | "onDiscard" | "onCancel" | "onStop" | "onEdit" | "onDrop", () => void>;
-
-/** The microphone in the middle, and at most one thing on each side of it. */
-function Dock({ state, listening, speaking, mic, onAdd, onType, onDiscard, onCancel, onStop, onEdit, onDrop }: DockProps) {
-  const plain = (name: string, act: () => void) => (
-    <button type="button" onClick={act}>
-      {name}
-    </button>
-  );
-  const add = (
-    <button type="button" onClick={onAdd}>
-      <PlusIcon /> Add
-    </button>
-  );
-  const type = (
-    <button type="button" onClick={onType}>
-      <TypeIcon /> Type
-    </button>
-  );
-  const [left, right] = listening
-    ? [plain("Discard", onDiscard), null]
-    : state === "thinking"
-      ? [plain("Cancel", onCancel), add]
-      : state === "offline" || state === "slow" || state === "failed"
-        ? [plain("Edit", onEdit), plain("Discard", onDrop)]
-        : state === "limit" || state === "refused"
-          ? [plain("Close", onDrop), null]
-          : [add, speaking ? (<button type="button" aria-label="Stop speaking" onClick={onStop}><StopIcon /> Stop</button>) : type];
-  return (
-    <>
-      <div>{left}</div>
-      {mic}
-      <div>{right}</div>
-    </>
   );
 }
 
@@ -963,7 +862,7 @@ function Going({ message, state, stage, notes, text, onRetry, onEdit, onDiscard,
   );
 }
 
-/** The latest version of each thing Lilt made in this talk, newest first. */
+/** The latest version of each thing Sennie made in this talk, newest first. */
 function newest(turns: Turn[]) {
   const found = new Map<string, Turn["made"][number]>();
   for (const item of turns.flatMap((turn) => turn.made)) if ((found.get(item.root)?.version ?? 0) <= item.version) found.set(item.root, item);
@@ -971,22 +870,15 @@ function newest(turns: Turn[]) {
 }
 
 /** The same for everyone: someone else may be looking at the screen, so nothing from before shows here. */
-function Opener({ hidden, onDetails }: { hidden: boolean; onDetails: () => void }) {
+function Opener({ hidden }: { hidden: boolean }) {
   return (
     <div className="opener">
       <p className="say">What’s on your mind today?</p>
       {/* Both take their room, so nothing moves when switching. */}
       <div className="which" role="status">
         <p data-off={hidden}>Talk, play, show me something, or let’s create something together.</p>
-        <p data-off={!hidden}>
-          This conversation won’t appear in your history, memory or Patterns.{" "}
-          <button type="button" aria-haspopup="dialog" onClick={onDetails}>
-            Learn how private conversations work.
-          </button>
-        </p>
+        <p data-off={!hidden}>This conversation won’t appear in your history, memory or Patterns.</p>
       </div>
-      {/* Said once, where a conversation begins, also to someone who only types. How it is processed is in the privacy policy. */}
-      <p className="ai">Lilt is an AI, so it can get things wrong.</p>
     </div>
   );
 }
@@ -1006,34 +898,16 @@ function Timer() {
   );
 }
 
-/** Each word lights up as it is said. Long replies move up to keep the current line in view. */
-function Caption({ words, clock: now }: { words: Word[]; clock: React.RefObject<() => number> }) {
-  const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => {
-    let frame = 0;
-    let shown = -1;
-    const draw = () => {
-      const time = now.current();
-      const spoken = words.findLastIndex((word) => word.at <= time);
-      if (spoken !== shown && line.current) {
-        shown = spoken;
-        const items = [...line.current.children] as HTMLElement[];
-        items.forEach((item, index) => item.classList.toggle("on", index <= spoken));
-        const height = line.current.parentElement!.clientHeight;
-        const at = items[Math.max(0, spoken)];
-        const hiddenPart = at ? at.offsetTop + at.offsetHeight * 2 - height : 0;
-        line.current.style.transform = `translateY(${-Math.max(0, hiddenPart)}px)`;
-      }
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(frame);
-  }, [words, now]);
+/** What is being said right now. The newest words stay in view. */
+function CallWords({ you, lilt }: { you: string; lilt: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    box.current!.scrollTop = box.current!.scrollHeight;
+  }, [you, lilt]);
   return (
-    <p className="caption" ref={line} aria-hidden="true">
-      {words.map((word, index) => (
-        <i key={index}>{word.text} </i>
-      ))}
-    </p>
+    <div className="rest" ref={box}>
+      {you.trim() ? <p className="yours">{you}</p> : null}
+      {lilt.trim() ? <p className="say">{lilt}</p> : null}
+    </div>
   );
 }

@@ -54,7 +54,7 @@ export type Turn = {
   danger: Danger | null;
   country: string | null;
   media: Media[];
-  /** Things from earlier in the talk that Lilt looked at once more for this reply. */
+  /** Things from earlier in the talk that Sennie looked at once more for this reply. */
   looked: string[];
   heard: Observation[];
   activities: Activity[];
@@ -62,7 +62,7 @@ export type Turn = {
   helpful: boolean | null;
   /** Things to play, try or keep that came with this reply. */
   made: Creation[];
-  /** What is still to be made, in Lilt's own words. Asking POST /api/turns/:id/make makes it. */
+  /** What is still to be made, in Sennie's own words. Asking POST /api/turns/:id/make makes it. */
   making: string | null;
   /** Only right after a reply: something already on the screen that was set differently. */
   adjusted?: { id: string; state: State };
@@ -90,7 +90,7 @@ export type TurnRequest = {
   before?: { you: string; lilt: string }[];
   /** The reply they cut in on, and how many of its words had been played. */
   cut?: { turn: string; words: number };
-  /** The recording is a try at this, one of the things Lilt made. */
+  /** The recording is a try at this, one of the things Sennie made. */
   practice?: string;
   /** Only for private talks: what is on the screen, newest last. */
   made?: Creation[];
@@ -105,9 +105,9 @@ export type MakeRequest = { private?: { brief: string; earlier: { you: string; l
 /** One line of the POST /api/turns response body (newline-delimited JSON). */
 export type TurnEvent =
   | { type: "stage"; stage: "understanding" | "researching" | "opening" | "recalling" | "comparing" | "measuring" | "thinking" }
-  /** What Lilt noticed, before it replies. */
+  /** What Sennie noticed, before it replies. */
   | { type: "heard"; notes: string[] }
-  /** They may be in danger. Comes before the first spoken word, so the numbers are there while Lilt talks. */
+  /** They may be in danger. Comes before the first spoken word, so the numbers are there while Sennie talks. */
   | { type: "help"; danger: Danger; country: string | null }
   /** The next words of the reply, the moment they are ready, for reading. The same words come again with their sound. */
   | { type: "text"; text: string }
@@ -119,6 +119,22 @@ export type TurnEvent =
   | { type: "cancelled" }
   /** "limit": today's money ran out on the way. Nothing was saved. */
   | { type: "error"; code: "failed" | "limit" };
+
+/** POST /api/live. Opens a call, or goes on with one when the server says it is time to ask again. */
+export type CallRequest = Pick<TurnRequest, "conversation" | "zone" | "private" | "earlier" | "before" | "made"> & ({ offer: string } | { pass: string });
+
+/** One line of the POST /api/live response body. What is said in the call arrives over the call itself. */
+export type CallEvent =
+  /** What the browser needs to connect. */
+  | { type: "answer"; answer: string }
+  /** Sennie is working something out, or no longer. */
+  | { type: "working"; stage: Extract<TurnEvent, { type: "stage" }>["stage"] | null }
+  | { type: "help"; danger: Danger; country: string | null }
+  | { type: "saved"; turn: Turn }
+  /** One request cannot last as long as a call. Ask again with this at once, and the call goes on. */
+  | { type: "again"; pass: string }
+  /** Why it is over. "quiet": nobody said anything for a while. "stopped": OpenAI ended it because of what was said. */
+  | { type: "over"; why: "ended" | "quiet" | "limit" | "busy" | "stopped" | "failed" };
 
 // Measurements ---------------------------------------------------------------
 
@@ -200,7 +216,7 @@ export type PatternsView = {
     before: Totals | null;
   };
   sections: PatternSection[];
-  /** What Lilt made for them and what they did with it. Null when there was none. */
+  /** What Sennie made for them and what they did with it. Null when there was none. */
   practice: {
     made: number;
     used: number;

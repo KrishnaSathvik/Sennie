@@ -71,7 +71,7 @@ export function SettingsApp() {
       if (!response.ok) throw new Error(String(response.status));
       const link = document.createElement("a");
       link.href = URL.createObjectURL(await response.blob());
-      link.download = "lilt-export.json";
+      link.download = "sennie-export.json";
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
       setNote("Your data is downloading. The links to your recordings in it work for a day.");
@@ -123,7 +123,7 @@ export function SettingsApp() {
           <section>
             <h2>Voice</h2>
             <div>
-              <div className="voices" role="group" aria-label="Lilt’s voice">
+              <div className="voices" role="group" aria-label="Sennie’s voice">
                 {VOICES.map((item, index) => (
                   <button key={item.id} type="button" aria-pressed={me?.voice === item.id} onClick={() => me && void change({ voice: item.id })}>
                     <MiniRing radius={37} seed={index * 2 + 1} rough={item.rough} />
@@ -138,7 +138,7 @@ export function SettingsApp() {
           <section>
             <h2>Memory</h2>
             <div>
-              <Switch name="Remember things about me" note="Lilt can remember useful details across conversations. Turning this off doesn’t affect its understanding of your current conversation." on={me?.memoryEnabled ?? false} onChange={(on) => me && void change({ memoryEnabled: on })} />
+              <Switch name="Remember things about me" note="Sennie can remember useful details across conversations. Turning this off doesn’t affect its understanding of your current conversation." on={me?.memoryEnabled ?? false} onChange={(on) => me && void change({ memoryEnabled: on })} />
               {account && me ? <Memories paused={!me.memoryEnabled} /> : null}
             </div>
           </section>
@@ -223,9 +223,9 @@ export function SettingsApp() {
           </section>
 
           <section>
-            <h2>About Lilt</h2>
+            <h2>About Sennie</h2>
             <div>
-              <p className="soft">Lilt is an AI companion that listens, watches and creates with you. Its replies and its voice are made by AI, and it can be wrong. Powered by GPT-6.3 Astra.</p>
+              <p className="soft">Sennie is an AI companion that listens, watches and creates with you. Its replies and its voice are made by AI, and it can be wrong. Powered by GPT-6.3 Astra.</p>
               <HelpLink className="link" />
             </div>
           </section>
@@ -320,7 +320,7 @@ function Memories({ paused }: { paused: boolean }) {
             }}
           >
             <label className="field">
-              <span>What should Lilt remember?</span>
+              <span>What should Sennie remember?</span>
               <textarea name="content" maxLength={300} required defaultValue={editing.content} />
             </label>
             {problem ? <p className="problem" role="alert">{problem}</p> : null}

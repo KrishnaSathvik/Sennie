@@ -6,17 +6,15 @@ import { announceChange, api } from "@/lib/client/session";
 import type { Creation, State } from "@/lib/blocks";
 import type { MakeRequest, Turn } from "@/lib/types";
 
-/** How the things Lilt makes reach the talk they are in. */
+/** How the things Sennie makes reach the talk they are in. */
 export type Table = {
   /** Nothing of a private talk is stored. */
   hidden: boolean;
   /** Every version of the same thing that is on the screen. */
   versions: (root: string) => Creation[];
   change: (id: string, next: Partial<Creation>) => void;
-  /** Sends a recording as a try at a piece. Missing where nothing can be sent. */
+  /** Puts a recording with the next message, as a try at a piece. Missing where nothing can be sent. */
   onTry?: (id: string, draft: Draft) => void;
-  /** Whether that goes at once, or waits with what they are putting together. */
-  sends?: boolean;
 };
 export const TableContext = createContext<Table>({ hidden: false, versions: () => [], change: () => {} });
 

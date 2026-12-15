@@ -13,7 +13,7 @@ export function PrivateSheet({ onClose }: { onClose: () => void }) {
           <dd>No saved conversation, no memory notes, no measurements, nothing in Patterns.</dd>
         </div>
         <div>
-          <dt>Lilt only knows this conversation</dt>
+          <dt>Sennie only knows this conversation</dt>
           <dd>It follows along from what is on this page. It doesn’t read your saved conversations or memory notes.</dd>
         </div>
         <div>
@@ -26,7 +26,7 @@ export function PrivateSheet({ onClose }: { onClose: () => void }) {
         </div>
         <div>
           <dt>It is still processed by AI</dt>
-          <dd>What you share goes through Lilt’s server to OpenAI to be understood and answered. If something needs looking up, a search query or web address goes to Context.dev.</dd>
+          <dd>What you share goes through Sennie’s server to OpenAI to be understood and answered. When you talk live, the sound goes straight from your browser to OpenAI, and Sennie doesn’t keep it. If something needs looking up, a search query or web address goes to Context.dev.</dd>
         </div>
         <div>
           <dt>Usage is still counted</dt>

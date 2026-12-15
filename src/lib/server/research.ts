@@ -25,7 +25,7 @@ async function visit<T extends { key_metadata?: { credits_consumed?: number } }>
   });
 }
 
-/** Searches the web. Only the query leaves Lilt, never a recording or a conversation. */
+/** Searches the web. Only the query leaves Sennie, never a recording or a conversation. */
 export async function research(query: string, means: Means): Promise<Visit> {
   const short = query.trim().slice(0, 200);
   type Results = { results: Result[]; key_metadata?: { credits_consumed?: number } };

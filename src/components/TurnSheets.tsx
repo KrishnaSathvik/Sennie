@@ -11,7 +11,7 @@ import type { Activity, Media, Moment, Turn } from "@/lib/types";
 
 const FAILED = "That did not save. Try again.";
 
-/** Lilt works out what a recording is about. This puts it right. */
+/** Sennie works out what a recording is about. This puts it right. */
 export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activity; onClose: () => void; onSaved: (activity: Activity) => void }) {
   const [kind, setKind] = useState<ActivityKind>(activity.kind);
   const [label, setLabel] = useState(activity.label ?? "");
@@ -118,7 +118,7 @@ export function MoreSheet({ turn, from, onClose, onChange, onDelete }: MoreProps
   if (step === "delete") {
     return (
       <Sheet key="delete" title="Delete this message?" onClose={onClose}>
-        <p>What you sent, Lilt’s reply, and everything made from them are removed. This can’t be undone.</p>
+        <p>What you sent, Sennie’s reply, and everything made from them are removed. This can’t be undone.</p>
         {problem ? <p className="problem" role="alert">{problem}</p> : null}
         <div className="answers">
           <button className="btn" type="button" disabled={busy} onClick={() => void remove()}>

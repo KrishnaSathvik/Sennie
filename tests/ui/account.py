@@ -25,8 +25,7 @@ def code(skip):
 def phone(browser, words):
     page = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
     page.goto(APP + "/talk")
-    page.get_by_role("button", name="Type", exact=True).click()
-    page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+    page.get_by_label("Type to Sennie").fill(words); page.keyboard.press("Enter")
     expect(page.locator("article.turn")).to_have_count(1, timeout=40_000)
     return page
 
