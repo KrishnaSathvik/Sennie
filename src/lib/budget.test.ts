@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { astraMost, costOf, MEDIA_SECONDS, OverLimit, Purse, voiceMost } from "./budget.ts";
+import { astraCost, astraMost, costOf, MEDIA_SECONDS, OverLimit, Purse, voiceMost } from "./budget.ts";
 import { Refused } from "./refused.ts";
 
 const report = (microUsd: number) => ({ service: "x", input: 1, output: 1, microUsd });
@@ -67,4 +67,16 @@ test("more bytes, sound, pictures and words to write all cost more", () => {
 test("enough room to say something slowly, and never more than the service takes", () => {
   assert.ok(voiceMost("Hello there, how are you today?") > 31 * 1.6);
   assert.equal(voiceMost("x".repeat(9000)), 4096);
+});
+test("an answer costs what each part of it costs: new, read back from the cache, and written to it", () => {
+  const usage = (details: object | null, input = 1000) => astraCost({ input_tokens: input, output_tokens: 100, input_tokens_details: details });
+  assert.equal(usage({ cached_tokens: 0, cache_write_tokens: 0 }), 12_000);
+  assert.equal(usage({ cached_tokens: 0, cache_write_tokens: 1000 }), 14_000);
+  assert.equal(usage({ cached_tokens: 600, cache_write_tokens: 300 }), 600 * 0.4 + 3000 + 800 + 4000);
+  assert.equal(usage(null), 14_000); // Nothing said about the cache: the dearest it can be.
+  assert.equal(usage({ cached_tokens: 600 }), 600 * 0.4 + 4000 + 4000);
+  assert.equal(usage({ cached_tokens: 0, cache_write_tokens: 300_000 }, 300_000), 300_000 * 20 + 6000);
+});
+test("what is held back covers the dearest an answer can cost", () => {
+  for (const tokens of [100, 10_000, 100_000]) assert.ok(costOf({ fixed: 0, free: tokens * 2, media: [], most: 100 }) >= astraCost({ input_tokens: tokens, output_tokens: 100, input_tokens_details: { cache_write_tokens: tokens } }));
 });

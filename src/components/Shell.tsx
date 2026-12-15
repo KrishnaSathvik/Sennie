@@ -3,20 +3,24 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CloseIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
+import { CloseIcon, LockIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
 import { Confirm } from "@/components/Sheet";
 import { ThemeSwitch } from "@/components/ThemeSwitch";
+import { privateNow } from "@/lib/client/drafts";
+import { beforeLeaving, type Question } from "@/lib/client/leaving";
 import { announceChange, CHANGED, read, write } from "@/lib/client/session";
 import { dayLabel } from "@/lib/client/when";
 import type { ConversationSummary } from "@/lib/types";
 
 const PAGE = 50;
 
-/** The frame every screen sits in: the side list, the top bar, and the page. */
-export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; onNew?: () => void; children: React.ReactNode }) {
+/** The frame every screen sits in: the side list, the top bar, and the page. Going anywhere from here asks first when something would be lost. */
+export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /** True when the screen starts a new conversation by itself. */ onNew?: () => boolean; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const hidden = useSearchParams().has("private") && pathname === "/talk";
   const [open, setOpen] = useState(false);
+  const [asking, setAsking] = useState<(Question & { go: () => void }) | null>(null);
   // The menu has it too, so only a recording offers it up here.
   const offerNew = pathname.startsWith("/recordings");
 
@@ -26,11 +30,19 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  function fresh() {
+  function leave(go: () => void) {
+    const question = beforeLeaving();
+    if (question) return setAsking({ ...question, go });
     setOpen(false);
-    onNew?.();
-    router.push("/talk");
+    go();
   }
+  const follow = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // Another tab takes nothing away from this one.
+    const to = event.currentTarget.getAttribute("href")!;
+    event.preventDefault();
+    leave(() => router.push(to));
+  };
+  const fresh = () => leave(() => void (onNew?.() || router.push("/talk")));
 
   return (
     <div className="app">
@@ -40,37 +52,56 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; o
           <SideIcon />
         </button>
         <button className="go" type="button" onClick={fresh}>
-          <NewIcon /> New talk
+          <NewIcon /> New conversation
         </button>
-        <Link className="go" href="/patterns" onClick={() => setOpen(false)} aria-current={pathname.startsWith("/patterns") ? "page" : undefined}>
+        <Link className="go" href="/patterns" onClick={follow} aria-current={pathname.startsWith("/patterns") ? "page" : undefined}>
           <PatternsIcon /> Patterns
         </Link>
-        <Earlier onOpen={() => setOpen(false)} onGone={fresh} />
+        {!hidden && privateNow() ? (
+          <Link className="go" href="/talk?private" onClick={follow}>
+            <LockIcon /> Back to your private conversation
+          </Link>
+        ) : null}
+        <Earlier onOpen={follow} onGone={fresh} />
         <ThemeSwitch />
-        <Link className="go last" href="/settings" onClick={() => setOpen(false)} aria-current={pathname === "/settings" ? "page" : undefined}>
+        <Link className="go last" href="/settings" onClick={follow} aria-current={pathname === "/settings" ? "page" : undefined}>
           <SettingsIcon /> Settings
         </Link>
       </aside>
       {open ? <div className="scrim" onClick={() => setOpen(false)} /> : null}
       <div className="main" inert={open}>
         <header className="top">
-          <button className="talks" type="button" aria-expanded={open} aria-controls="side" onClick={() => setOpen(true)}>
-            <MenuIcon /> Menu
+          <button className="talks" type="button" aria-label="Menu" aria-expanded={open} aria-controls="side" onClick={() => setOpen(true)}>
+            <MenuIcon /> <span>Menu</span>
           </button>
           {middle}
           {offerNew ? (
             <Link href="/talk">
-              <NewIcon /> New talk
+              <NewIcon /> New conversation
             </Link>
           ) : null}
         </header>
         {children}
       </div>
+      {asking ? (
+        <Confirm
+          {...asking}
+          busy={false}
+          problem=""
+          onYes={() => {
+            asking.onYes?.();
+            setAsking(null);
+            setOpen(false);
+            asking.go();
+          }}
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
     </div>
   );
 }
 
-function Earlier({ onOpen, onGone }: { onOpen: () => void; onGone: () => void }) {
+function Earlier({ onOpen, onGone }: { onOpen: (event: React.MouseEvent<HTMLAnchorElement>) => void; onGone: () => void }) {
   const pathname = usePathname();
   const openId = useSearchParams().get("id");
   const [search, setSearch] = useState("");
@@ -134,11 +165,11 @@ function Earlier({ onOpen, onGone }: { onOpen: () => void; onGone: () => void })
   }
 
   return (
-    <nav className="earlier" aria-label="Earlier talks">
-      <h2>Your talks</h2>
-      {talks?.length || query ? <input type="search" aria-label="Search your talks" placeholder="Search your talks" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
-      {failed ? <p className="soft small" role="status">Your talks did not load.</p> : null}
-      {talks?.length === 0 ? <p className="soft small">{query ? "Nothing matches that." : "Your talks show up here."}</p> : null}
+    <nav className="earlier" aria-label="Earlier conversations">
+      <h2>Your conversations</h2>
+      {talks?.length || query ? <input type="search" aria-label="Search your conversations" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} /> : null}
+      {failed ? <p className="soft small" role="status">Your conversations did not load.</p> : null}
+      {talks?.length === 0 ? <p className="soft small">{query ? "Nothing matches that." : "No saved conversations yet."}</p> : null}
       <ul>
         {talks?.map((talk) => (
           <li key={talk.id}>
@@ -159,7 +190,7 @@ function Earlier({ onOpen, onGone }: { onOpen: () => void; onGone: () => void })
       ) : null}
       {removing ? (
         <Confirm
-          title="Delete this talk?"
+          title="Delete this conversation?"
           text={`“${removing.title}” is removed, with its recordings and everything made from them. This can’t be undone.`}
           yes="Delete it"
           no="Keep it"

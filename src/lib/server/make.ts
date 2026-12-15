@@ -132,12 +132,13 @@ async function fileFor(block: Block, means: Means): Promise<{ bytes: Buffer; mim
 const carriedOver = ({ state: { tempo, serves } }: Creation) => ({ ...(tempo ? { tempo } : {}), ...(serves ? { serves } : {}) });
 
 async function photosOf(turn: Turn): Promise<(Attachment & { id: string })[]> {
-  const ids = turn.media.filter((item) => item.kind === "image").map((item) => item.id);
+  // Also the ones from earlier that this message was about. Every id here came from a turn of their own.
+  const ids = [...turn.media.filter((item) => item.kind === "image").map((item) => item.id), ...turn.looked];
   if (ids.length === 0) return [];
-  const rows = must(await db().from("media_assets").select("id, path, type").in("id", ids));
+  const rows = must(await db().from("media_assets").select("id, path, type").eq("kind", "image").in("id", ids));
   return Promise.all(
-    ids.map(async (id) => {
-      const row = rows.find((item) => item.id === id)!;
+    rows.map(async (row) => {
+      const id = row.id as string;
       const blob = must(await db().storage.from("clips").download(row.path));
       return { id, kind: "image" as const, type: row.type as string, seconds: 0, bytes: Buffer.from(await blob.arrayBuffer()) };
     }),

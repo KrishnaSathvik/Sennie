@@ -6,8 +6,12 @@ import { HelpLink } from "@/components/Help";
 import { MiniRing } from "@/components/Ring";
 import { Confirm, Sheet, Switch } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
-import { SignIn } from "@/components/SignIn";
-import { announceChange, api, auth, CHANGED, consent, read, write } from "@/lib/client/session";
+import { PrivateSheet } from "@/components/PrivacyNotes";
+import { SignInSheet } from "@/components/SignIn";
+import { ThemeSwitch } from "@/components/ThemeSwitch";
+import { forget } from "@/lib/client/drafts";
+import { forgetSpoken } from "@/lib/client/spoken";
+import { announceChange, api, auth, CHANGED, choose, read, settings, write } from "@/lib/client/session";
 import type { Me, Memory, VoiceId } from "@/lib/types";
 
 const VOICES: { id: VoiceId; name: string; note: string; rough: number }[] = [
@@ -15,14 +19,13 @@ const VOICES: { id: VoiceId; name: string; note: string; rough: number }[] = [
   { id: "playful", name: "Playful", note: "A smile in it", rough: 0.16 },
   { id: "neutral", name: "Neutral", note: "Even and clear", rough: 0.012 },
 ];
-const NEW: Me = { voice: "calm", memoryEnabled: true, insightsEnabled: true };
 const FAILED = "That did not save. Try again.";
 
 export function SettingsApp() {
-  // undefined while loading, null when nobody has talked on this phone yet.
+  // undefined while loading, null when nobody has talked in this browser yet.
   const [account, setAccount] = useState<{ email: string | null } | null | undefined>(undefined);
-  const [me, setMe] = useState<Me>(NEW);
-  const [sheet, setSheet] = useState<"delete" | "sign-in" | null>(null);
+  const [me, setMe] = useState<Me | null>(null);
+  const [sheet, setSheet] = useState<"delete" | "sign-in" | "private" | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState("");
@@ -31,14 +34,14 @@ export function SettingsApp() {
     let active = true;
     async function load() {
       const { data } = await auth().getSession();
-      const found = await read<Me>("me").catch(() => {
+      const found = await settings().catch(() => {
         if (active) setNote("Your settings did not load. Check your connection and open this page again.");
         return null;
       });
       if (!active) return;
       const user = data.session?.user;
       setAccount(user ? { email: user.is_anonymous ? null : (user.email ?? null) } : null);
-      setMe(found ?? NEW);
+      if (found) setMe(found);
     }
     void load();
     window.addEventListener(CHANGED, load);
@@ -49,13 +52,11 @@ export function SettingsApp() {
   }, []);
 
   async function change(next: Partial<Me>) {
-    const before = me;
-    setMe({ ...me, ...next });
+    const before = me!;
+    setMe({ ...before, ...next });
     setNote("");
     try {
-      setMe(await write<Me>("PATCH", "me", next));
-      if (next.memoryEnabled !== undefined) consent("memory", next.memoryEnabled);
-      if (next.insightsEnabled !== undefined) consent("insights", next.insightsEnabled);
+      await choose(next);
     } catch {
       setMe(before);
       setNote(FAILED);
@@ -83,6 +84,8 @@ export function SettingsApp() {
 
   async function leave(message: string) {
     await auth().signOut({ scope: "local" });
+    forget();
+    forgetSpoken();
     setSheet(null);
     setNote(message);
     announceChange();
@@ -93,7 +96,7 @@ export function SettingsApp() {
     setProblem("");
     try {
       await write("DELETE", "me");
-      await leave("Everything is gone: your talks, your patterns and your recordings.");
+      await leave("Everything is gone: your conversations, your Patterns and your recordings.");
     } catch {
       setProblem("That did not finish, so some of your data may still be here. Try again.");
     } finally {
@@ -104,79 +107,127 @@ export function SettingsApp() {
   return (
     <Shell>
       <main className="page">
-        <div className="narrow">
+        <div className="narrow settings">
           <h1>Settings</h1>
           <p role="status" className="lead">
             {note}
           </p>
 
-          <section style={{ marginTop: 32 }}>
-            <h2>Lilt’s voice</h2>
-            <div className="voices" role="group" aria-label="Lilt’s voice">
-              {VOICES.map((item, index) => (
-                <button key={item.id} type="button" aria-pressed={me.voice === item.id} disabled={!account} onClick={() => void change({ voice: item.id })}>
-                  <MiniRing radius={37} seed={index * 2 + 1} rough={item.rough} />
-                  <b>{item.name}</b>
-                  <small>{item.note}</small>
-                </button>
-              ))}
+          <section>
+            <h2>Appearance</h2>
+            <div>
+              <ThemeSwitch />
             </div>
-            {account === null ? <p className="soft small" style={{ marginTop: 12 }}>You can change these after your first talk.</p> : null}
           </section>
 
           <section>
-            <h2>What Lilt remembers</h2>
-            <Switch name="Memory" note="Keeps short notes from your talks, so you don’t have to explain things twice." on={me.memoryEnabled} disabled={!account} onChange={(on) => void change({ memoryEnabled: on })} />
-            {account ? <Memories paused={!me.memoryEnabled} /> : null}
+            <h2>Voice</h2>
+            <div>
+              <div className="voices" role="group" aria-label="Lilt’s voice">
+                {VOICES.map((item, index) => (
+                  <button key={item.id} type="button" aria-pressed={me?.voice === item.id} onClick={() => me && void change({ voice: item.id })}>
+                    <MiniRing radius={37} seed={index * 2 + 1} rough={item.rough} />
+                    <b>{item.name}</b>
+                    <small>{item.note}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
           </section>
 
           <section>
-            <h2>Patterns</h2>
-            <Switch name="Measure my recordings" note="Only when you practise speaking, singing or playing, or ask for it. Never an ordinary talk." on={me.insightsEnabled} disabled={!account} onChange={(on) => void change({ insightsEnabled: on })} />
+            <h2>Memory</h2>
+            <div>
+              <Switch name="Remember things about me" note="Lilt can remember useful details across conversations. Turning this off doesn’t affect its understanding of your current conversation." on={me?.memoryEnabled ?? false} onChange={(on) => me && void change({ memoryEnabled: on })} />
+              {account && me ? <Memories paused={!me.memoryEnabled} /> : null}
+            </div>
           </section>
 
           <section>
-            <h2>Your talks</h2>
-            <p className="lead">
-              {account?.email ? `Saved to ${account.email}.` : account ? "They’re only reachable from this browser until you save them with an email." : "Nothing is saved on this phone yet. If you have an email with Lilt, sign in."}
-            </p>
-            <div className="acts">
+            <h2>Activity and measurements</h2>
+            <div>
+              <Switch name="Measure my recordings" note="Only when you practice speaking, singing or playing, or ask for it. Never an ordinary conversation." on={me?.insightsEnabled ?? false} onChange={(on) => me && void change({ insightsEnabled: on })} />
+              <Link className="link" href="/patterns">
+                Open Patterns
+              </Link>
+            </div>
+          </section>
+
+          <section>
+            <h2>Account</h2>
+            <div>
               {account?.email ? (
-                <button className="btn quiet" type="button" onClick={() => void leave("You’re signed out on this phone.")}>
-                  Sign out
-                </button>
-              ) : (
-                <button className="btn" type="button" disabled={account === undefined} onClick={() => setSheet("sign-in")}>
-                  {account ? "Save my talks" : "Sign in"}
-                </button>
-              )}
-              {account ? (
-                <button className="btn quiet" type="button" disabled={busy} onClick={() => void download()}>
-                  Export my data
-                </button>
+                <p>
+                  <b>Signed in</b>
+                  <span className="soft">{account.email}</span>
+                </p>
+              ) : account ? (
+                <p>
+                  <b>Not signed in</b>
+                  <span className="soft">Your conversations can only be opened in this browser. Add an email to keep them and open them on any device.</span>
+                </p>
+              ) : account === null ? (
+                <p>
+                  <b>No saved conversations yet</b>
+                  <span className="soft">You don’t need an account to begin. What you choose here is used from your first conversation.</span>
+                </p>
               ) : null}
+              {account === undefined ? null : (
+                <div className="acts">
+                  {account?.email ? (
+                    <button className="btn quiet" type="button" onClick={() => void leave("You’re signed out in this browser.")}>
+                      Sign out
+                    </button>
+                  ) : (
+                    <button className="btn quiet" type="button" onClick={() => setSheet("sign-in")}>
+                      {account ? "Save your conversations" : "Sign in"}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </section>
 
           <section>
-            <h2>Privacy</h2>
-            <p className="lead">Lilt is an AI, and so is its voice. Your recordings go to OpenAI to be understood, and are kept so you can play them back. Lilt does not keep private talks.</p>
-            <div className="acts" style={{ gap: 20 }}>
-              <Link className="link" href="/privacy">
-                Privacy
-              </Link>
-              <Link className="link" href="/terms">
-                Terms
-              </Link>
+            <h2>Data and privacy</h2>
+            <div>
+              <p className="soft">What you share goes to OpenAI to be understood. Your conversations and recordings are kept so you can come back to them, until you delete them. Private conversations are not.</p>
+              <ul className="options">
+                <li>
+                  <button type="button" aria-haspopup="dialog" onClick={() => setSheet("private")}>
+                    How private conversations work
+                  </button>
+                </li>
+                <li>
+                  <Link href="/privacy">Privacy policy</Link>
+                </li>
+                <li>
+                  <Link href="/terms">Terms</Link>
+                </li>
+                {account ? (
+                  <>
+                    <li>
+                      <button type="button" disabled={busy} onClick={() => void download()}>
+                        Export my data
+                      </button>
+                    </li>
+                    <li>
+                      <button className="grave" type="button" aria-haspopup="dialog" onClick={() => setSheet("delete")}>
+                        Delete everything
+                      </button>
+                    </li>
+                  </>
+                ) : null}
+              </ul>
+            </div>
+          </section>
+
+          <section>
+            <h2>About Lilt</h2>
+            <div>
+              <p className="soft">Lilt is an AI companion that listens, watches and creates with you. Its replies and its voice are made by AI, and it can be wrong. Powered by GPT-6.3 Astra.</p>
               <HelpLink className="link" />
             </div>
-            {account ? (
-              <div className="acts">
-                <button className="btn quiet" type="button" onClick={() => setSheet("delete")}>
-                  Delete everything
-                </button>
-              </div>
-            ) : null}
           </section>
         </div>
       </main>
@@ -184,7 +235,7 @@ export function SettingsApp() {
       {sheet === "delete" ? (
         <Confirm
           title="Delete everything?"
-          text="Your talks, patterns, notes and recordings are removed, and your account with them. This can’t be undone."
+          text="Your conversations, Patterns, notes and recordings are removed, and your account with them. This can’t be undone."
           yes="Delete everything"
           no="Keep it"
           busy={busy}
@@ -193,13 +244,9 @@ export function SettingsApp() {
           onClose={() => setSheet(null)}
         />
       ) : sheet === "sign-in" ? (
-        <Sheet title={account ? "Keep your talks" : "Sign in"} onClose={() => setSheet(null)}>
-          <p>Add your email and your talks follow you to any phone. We send a code, no password.</p>
-          <SignIn onDone={() => setSheet(null)} />
-          <button className="btn quiet" type="button" onClick={() => setSheet(null)}>
-            Not now
-          </button>
-        </Sheet>
+        <SignInSheet guest={!!account} onClose={() => setSheet(null)} />
+      ) : sheet === "private" ? (
+        <PrivateSheet onClose={() => setSheet(null)} />
       ) : null}
     </Shell>
   );
@@ -264,7 +311,7 @@ function Memories({ paused }: { paused: boolean }) {
         ))}
       </ul>
       {editing ? (
-        <Sheet title="Put it right" onClose={() => setEditing(null)}>
+        <Sheet title="Edit this note" onClose={() => setEditing(null)}>
           <form
             onSubmit={(event) => {
               event.preventDefault();

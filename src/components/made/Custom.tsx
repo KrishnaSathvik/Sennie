@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Creation, Custom } from "@/lib/blocks";
+import { micOpen, onSound } from "@/lib/client/one-sound";
 import { currentTheme, type Theme } from "@/lib/client/theme";
 import { useKept } from "@/lib/client/use-made";
 
@@ -17,7 +18,7 @@ function sealed(html: string, saved: string, theme: Theme): string {
   const rules = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'";
   // As data, not as code: no < can end the script early.
   const start = JSON.stringify(saved).replace(/</g, "\\u003c");
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rules}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${theme === "auto" ? "light dark" : theme}}body{margin:0;padding:12px;font:17px/1.45 system-ui,sans-serif;color:light-dark(#1c1a14,#f5f5f7)}</style><script>window.lilt=Object.freeze({saved:${start},save:(text)=>parent.postMessage({lilt:"save",text:String(text)},"*"),done:()=>parent.postMessage({lilt:"done"},"*")});addEventListener("load",()=>{let was=0;const tell=()=>{const tall=Math.ceil(document.body.scrollHeight);if(Math.abs(tall-was)>2)parent.postMessage({lilt:"tall",tall:was=tall},"*")};new ResizeObserver(tell).observe(document.body);tell()})</script></head><body>${html}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${rules}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:${theme === "auto" ? "light dark" : theme}}body{margin:0;padding:12px;font:17px/1.45 system-ui,sans-serif;color:light-dark(#1c1a14,#f5f5f7)}</style><script>window.lilt=Object.freeze({saved:${start},save:(text)=>parent.postMessage({lilt:"save",text:String(text)},"*"),done:()=>parent.postMessage({lilt:"done"},"*")});(()=>{let hush=false,open=false;const made=[],Real=window.AudioContext||window.webkitAudioContext;if(Real){const resume=Real.prototype.resume;Real.prototype.resume=function(){return hush?Promise.resolve():resume.call(this)};window.AudioContext=window.webkitAudioContext=class extends Real{constructor(...a){super(...a);made.push(this);if(hush)this.suspend()}};addEventListener("pointerdown",()=>{if(!hush||open)return;hush=false;made.forEach(c=>c.state==="suspended"&&c.resume())},true)}const play=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){return open?Promise.reject(new Error("recording")):play.call(this)};addEventListener("message",(e)=>{if(e.source!==parent||!e.data||e.data.lilt!=="quiet")return;open=e.data.open===true;hush=true;made.forEach(c=>c.state==="running"&&c.suspend());document.querySelectorAll("audio,video").forEach(m=>m.pause())})})();addEventListener("load",()=>{let was=0;const tell=()=>{const tall=Math.ceil(document.body.scrollHeight);if(Math.abs(tall-was)>2)parent.postMessage({lilt:"tall",tall:was=tall},"*")};new ResizeObserver(tell).observe(document.body);tell()})</script></head><body>${html}</body></html>`;
 }
 
 /** Opens only on a tap, and closing it really ends it. */
@@ -30,6 +31,12 @@ export function CustomView({ item, block }: { item: Creation; block: Custom }) {
   const [saved, setSaved] = useState("");
   const [theme, setTheme] = useState<Theme>("auto");
   const page = useMemo(() => sealed(block.html, saved, theme), [block.html, saved, theme]);
+
+  // Its page stays open while they talk, so it is told to be quiet whenever something else sounds or is recorded. A tap inside wakes its sound again.
+  useEffect(() => {
+    if (!open) return;
+    return onSound(() => frame.current?.contentWindow?.postMessage({ lilt: "quiet", open: micOpen() }, "*"));
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -65,7 +72,7 @@ export function CustomView({ item, block }: { item: Creation; block: Custom }) {
         >
           Open it
         </button>
-        <p className="soft small">Lilt wrote this as a small program. It runs sealed off from your talks and from the internet.</p>
+        <p className="soft small">Lilt wrote this as a small program. It runs sealed off from your conversations and from the internet.</p>
       </>
     );
   }

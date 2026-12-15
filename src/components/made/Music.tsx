@@ -5,6 +5,7 @@ import { PauseIcon, PlayIcon } from "@/components/icons";
 import type { Creation, Music, State } from "@/lib/blocks";
 import { fileName, Performance, saveFile, strike, toWav } from "@/lib/client/band";
 import { TableContext, useKept } from "@/lib/client/use-made";
+import { useMicOpen } from "@/lib/client/one-sound";
 import { usePlayer } from "@/lib/client/player";
 import { dateLabel } from "@/lib/client/when";
 import { record, type Recording } from "@/lib/client/voice";
@@ -17,7 +18,8 @@ const paint = (block: Music, part: number) => (block.tracks[part].hand === "left
 
 export function MusicView({ item, block }: { item: Creation; block: Music }) {
   const [state, keep] = useKept(item);
-  const { versions, onTry } = useContext(TableContext);
+  const { versions, onTry, sends } = useContext(TableContext);
+  const micTaken = useMicOpen();
   const { stop: stopClip } = usePlayer();
   const bars = barsIn(block);
   const tempo = state.tempo ?? block.tempo;
@@ -138,7 +140,7 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
           </p>
           <div className="acts">
             <button className="btn" type="button" disabled={trying !== "recording"} onClick={() => void endTry(true)}>
-              Done, send it
+              {sends ? "Done, send it" : "Done"}
             </button>
             <button className="btn quiet" type="button" onClick={() => void endTry(false)}>
               Discard
@@ -181,7 +183,7 @@ export function MusicView({ item, block }: { item: Creation; block: Music }) {
               {loop ? `Repeating ${where}` : "Repeat a part"}
             </button>
             {onTry ? (
-              <button type="button" onClick={() => void startTry()}>
+              <button type="button" disabled={micTaken} onClick={() => void startTry()}>
                 Record my try
               </button>
             ) : null}

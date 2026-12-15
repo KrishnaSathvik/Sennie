@@ -15,6 +15,8 @@ export type Table = {
   change: (id: string, next: Partial<Creation>) => void;
   /** Sends a recording as a try at a piece. Missing where nothing can be sent. */
   onTry?: (id: string, draft: Draft) => void;
+  /** Whether that goes at once, or waits with what they are putting together. */
+  sends?: boolean;
 };
 export const TableContext = createContext<Table>({ hidden: false, versions: () => [], change: () => {} });
 

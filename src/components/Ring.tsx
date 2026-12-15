@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { onTheme } from "@/lib/client/theme";
 
-export type RingMode = "idle" | "listening" | "thinking" | "replying" | "problem" | "chat" | "landing";
+export type RingMode = "idle" | "listening" | "thinking" | "replying" | "problem" | "rest";
 
 const N = 180;
 const ease = (from: number, to: number, share: number) => from + (to - from) * share;
@@ -24,32 +24,30 @@ function soften(levels: Float32Array, out: Float32Array) {
   }
 }
 
-/** Centre, size, wobble at rest, winding, and how awake each voice is. */
-function target(mode: RingMode, w: number, h: number) {
-  const size = Math.min(Math.min(w, 620) * 0.26, h * 0.16);
-  const at = (x: number, y: number, r: number, wobble: number, braid: number, you: number, lilt: number) => ({ x, y, r, wobble, braid, you, lilt });
-  switch (mode) {
-    case "listening": return at(w / 2, h * 0.4, size, 2.2, 0, 1, 0);
-    case "thinking": return at(w / 2, h * 0.29, size * 0.62, 0.6, 1, 0, 0);
-    case "replying": return at(w / 2, h * 0.27, size * 0.94, 2.2, 0, 0, 1);
-    case "problem": return at(w / 2, h * 0.38, size * 0.85, 1, 0, 0, 0);
-    case "chat": return at(w / 2, h - 64, 46, 4, 0, 0, 0); // At rest in a chat, the lines settle around the mic.
-    case "landing": return at(w / 2, h / 2, Math.min(w, h) * 0.36, 4.6, 0, 0.28, 0.28);
-    default: return at(w / 2, h * 0.5, size, 4.6, 0, 0.28, 0.28);
-  }
-}
+const MOOD: Record<RingMode, { size: number; wobble: number; braid: number; you: number; lilt: number }> = {
+  idle: { size: 1, wobble: 4.6, braid: 0, you: 0.28, lilt: 0.28 },
+  listening: { size: 1, wobble: 2.2, braid: 0, you: 1, lilt: 0 },
+  thinking: { size: 0.7, wobble: 0.6, braid: 1, you: 0, lilt: 0 },
+  replying: { size: 0.94, wobble: 2.2, braid: 0, you: 0, lilt: 1 },
+  problem: { size: 0.85, wobble: 1, braid: 0, you: 0, lilt: 0 },
+  rest: { size: 0.8, wobble: 4, braid: 0, you: 0.12, lilt: 0.12 },
+};
 
-/** Keeps the resting ring clear of the words above it and the hint below it, smaller if it has to be. */
-function between(ring: ReturnType<typeof target>, area: HTMLElement, h: number) {
-  const words = area.querySelector<HTMLElement>(".opener");
-  if (!words) return ring;
-  const hint = area.querySelector<HTMLElement>(".hint");
-  const gap = Math.max(20, Math.min(48, h * 0.06));
-  const top = words.offsetTop + words.offsetHeight + gap;
-  const bottom = (hint?.offsetHeight ? hint.offsetTop : h - 128) - gap;
-  const room = (bottom - top) / 2.12; // The wobble reaches 6% past the radius.
-  const r = room < 24 ? 0 : Math.min(ring.r, room); // Smaller than this it is a stray dot.
-  return { ...ring, r, y: Math.max(top + r * 1.06, Math.min(bottom - r * 1.06, ring.y)) };
+/**
+ * Where the ring is and how it moves. The page leaves a place for it, marked data-ring, so it can never cover words or
+ * buttons at any size. Beside the messages that place is the microphone itself.
+ */
+function target(mode: RingMode, canvas: HTMLElement) {
+  const { size, ...mood } = MOOD[mode];
+  const area = canvas.getBoundingClientRect();
+  const spot = canvas.parentElement!.querySelector("[data-ring]");
+  if (!spot) return { x: area.width / 2, y: area.height / 2, r: 0, ...mood };
+  const box = spot.getBoundingClientRect();
+  const round = spot.getAttribute("data-ring") === "mic";
+  const free = Math.min(box.width, box.height) / 2;
+  const most = Math.min(Math.min(area.width, 620) * 0.26, area.height * 0.2) * size;
+  const r = round ? free + 8 : Math.min(most, free / 1.08); // At rest it reaches a little past its radius.
+  return { x: box.left - area.left + box.width / 2, y: box.top - area.top + box.height / 2, r: r < 20 ? 0 : r, ...mood };
 }
 
 /** Two voices share the circle: orange is the person, blue is Lilt. Loudness enters at the top and travels down both sides. */
@@ -130,8 +128,7 @@ export function Ring({ mode, level }: { mode: RingMode; level?: React.RefObject<
         }
       }
 
-      const rest = target(state, w, h);
-      const goal = state === "idle" ? between(rest, element.parentElement!, h) : rest;
+      const goal = target(state, element);
       const share = ring && !still ? 1 - Math.exp(-step * 6.5) : 1;
       const from = ring ?? goal;
       ring = { ...goal };

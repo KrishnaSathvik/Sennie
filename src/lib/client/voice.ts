@@ -154,10 +154,10 @@ export class Speaker {
   private analyser: AnalyserNode;
   private queue: Promise<void> = Promise.resolve();
   private current: AudioBufferSourceNode | null = null;
-  private stopped = false;
+  stopped = false;
   readonly level: () => number;
 
-  constructor(private audio: AudioContext) {
+  constructor(private audio: AudioContext, private onStop?: () => void) {
     this.analyser = audio.createAnalyser();
     this.analyser.connect(audio.destination);
     this.level = meter(this.analyser);
@@ -203,9 +203,11 @@ export class Speaker {
   private rest = (seconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, seconds * 1000));
 
   stop = () => {
+    if (this.stopped) return;
     this.stopped = true;
     this.current?.stop();
     this.analyser.disconnect();
+    this.onStop?.();
   };
 }
 

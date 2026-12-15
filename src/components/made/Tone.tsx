@@ -119,7 +119,7 @@ export function ToneView({ item, block }: { item: Creation; block: Tone }) {
         </button>
       </div>
       {denied ? <p className="problem small" role="alert">The microphone is off. Allow it in your browser’s settings, then try again.</p> : null}
-      <p className="soft small">Any octave counts. This listens on your phone only, and nothing is sent or kept.</p>
+      <p className="soft small">Any octave counts. This listens on your device only, and nothing is sent or kept.</p>
     </>
   );
 }

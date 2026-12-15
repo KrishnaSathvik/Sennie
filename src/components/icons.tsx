@@ -81,6 +81,21 @@ export const TurnIcon = () => (
   </Icon>
 );
 
+export const SendIcon = () => (
+  <Icon size={20}>
+    <path d="M10 16V4.5M5 9.5l5-5 5 5" {...stroke} />
+  </Icon>
+);
+
+export const InfoIcon = () => (
+  <Icon size={22}>
+    <g {...stroke} strokeWidth={1.6}>
+      <circle cx="11" cy="11" r="8" />
+      <path d="M11 10.4v4.4M11 7.2v.1" strokeWidth={1.9} />
+    </g>
+  </Icon>
+);
+
 export const LockIcon = () => (
   <Icon size={16}>
     <path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" {...stroke} strokeWidth={1.6} />
@@ -167,5 +182,29 @@ export const TypeIcon = () => (
 export const EditIcon = () => (
   <Icon size={14}>
     <path d="m3 11 .5-2.5L9.6 2.4l2 2-6.1 6.1Z" {...stroke} strokeWidth={1.5} />
+  </Icon>
+);
+
+export const OpenLockIcon = () => (
+  <Icon size={16}>
+    <path d="M4.5 7.2V5a3.5 3.5 0 0 1 6.7-1.4M3.5 7.2h9v6.3h-9Z" {...stroke} strokeWidth={1.5} />
+  </Icon>
+);
+
+export const SpeakIcon = () => (
+  <Icon size={20}>
+    <path d="M3.5 8v4h2.8l3.7 3V5L6.3 8ZM13 7.6a3.4 3.4 0 0 1 0 4.8M15.2 5.4a6.5 6.5 0 0 1 0 9.2" {...stroke} strokeWidth={1.7} />
+  </Icon>
+);
+
+export const MuteIcon = () => (
+  <Icon size={20}>
+    <path d="M3.5 8v4h2.8l3.7 3V5L6.3 8ZM13.2 8l4 4M17.2 8l-4 4" {...stroke} strokeWidth={1.7} />
+  </Icon>
+);
+
+export const ChatIcon = () => (
+  <Icon size={20}>
+    <path d="M4 4.5h12a1.5 1.5 0 0 1 1.5 1.5v6.5a1.5 1.5 0 0 1-1.5 1.5H9.5L6 17v-3H4a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 4 4.5Z" {...stroke} strokeWidth={1.7} />
   </Icon>
 );

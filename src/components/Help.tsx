@@ -62,7 +62,7 @@ export function Help({ danger, country }: { danger: Danger | null; country: stri
           </>
         ) : null}
         {known ? null : "In danger now? Call your local emergency number. "}
-        {danger === "abuse" ? "If someone checks your phone, you can delete this talk under More. " : null}
+        {danger === "abuse" ? "If someone checks your phone, you can delete this conversation from the menu. " : null}
         {known ? (
           <>
             Somewhere else?{" "}
@@ -88,9 +88,6 @@ export function HelpLink({ className }: { className?: string }) {
         ? createPortal(
             <Sheet title="Reach a person" onClose={() => setOpen(false)}>
               <Help danger={null} country={countryOf(Intl.DateTimeFormat().resolvedOptions().timeZone)} />
-              <button className="btn quiet" type="button" onClick={() => setOpen(false)}>
-                Close
-              </button>
             </Sheet>,
             document.body, // The link can sit in a status line, which would read the whole sheet out.
           )

@@ -1,6 +1,7 @@
 "use client";
 
 import { createClient } from "@supabase/supabase-js";
+import type { Me } from "@/lib/types";
 
 let client: ReturnType<typeof connect> | undefined;
 
@@ -31,9 +32,50 @@ export function ensureAccount(): Promise<void> {
 let opening: Promise<void> | null = null;
 
 async function open(): Promise<void> {
-  if (await token()) return;
-  const { error } = await auth().signInAnonymously();
-  if (error) throw error;
+  if (!(await token())) {
+    const { error } = await auth().signInAnonymously();
+    if (error) throw error;
+  }
+  await applyChosen();
+}
+
+const CHOSEN = "lilt-preferences";
+
+/** What they chose in Settings before there was an account to keep it in. It waits in this browser. */
+function chosen(): Partial<Me> {
+  try {
+    return JSON.parse(localStorage.getItem(CHOSEN) ?? "{}");
+  } catch {
+    return {};
+  }
+}
+
+/** The settings that hold now, from the account and from what still waits here. */
+export async function settings(): Promise<Me> {
+  return { voice: "calm", memoryEnabled: true, insightsEnabled: true, ...(await read<Me>("me")), ...chosen() };
+}
+
+/** Saves a setting: to the account if there is one, and otherwise here until there is. */
+export async function choose(next: Partial<Me>): Promise<void> {
+  const before = localStorage.getItem(CHOSEN);
+  localStorage.setItem(CHOSEN, JSON.stringify({ ...chosen(), ...next }));
+  try {
+    if (await token()) await applyChosen();
+  } catch (error) {
+    if (before) localStorage.setItem(CHOSEN, before);
+    else localStorage.removeItem(CHOSEN);
+    throw error;
+  }
+}
+
+/** Before anything is sent, so that memory turned off is off from the first word. If it fails, nothing is sent and it is tried again. */
+async function applyChosen(): Promise<void> {
+  const waiting = chosen();
+  if (Object.keys(waiting).length === 0) return;
+  await write<Me>("PATCH", "me", waiting);
+  localStorage.removeItem(CHOSEN);
+  if (waiting.memoryEnabled !== undefined) consent("memory", waiting.memoryEnabled);
+  if (waiting.insightsEnabled !== undefined) consent("insights", waiting.insightsEnabled);
 }
 
 /** Keeps a record of a yes or no. Nothing waits for it. */
@@ -48,12 +90,12 @@ export async function api(path: string, init: RequestInit = {}): Promise<Respons
   const current = await token();
   if (current) headers.set("authorization", `Bearer ${current}`);
   const response = await fetch(`/api/${path}`, { ...init, headers });
-  // The account behind this session is gone, for example deleted from another phone.
+  // The account behind this session is gone, for example deleted from another device.
   if (response.status === 401 && current) await auth().signOut({ scope: "local" });
   return response;
 }
 
-/** Null when nobody has talked on this phone yet. */
+/** Null when nobody has talked in this browser yet. */
 export async function read<T>(path: string): Promise<T | null> {
   if (!(await token())) return null;
   const response = await api(path);
@@ -69,7 +111,7 @@ export async function write<T>(method: "POST" | "PATCH" | "PUT" | "DELETE", path
   return response.json();
 }
 
-/** Sends a code. Saves this phone's talks to a new email, or opens the account that email already has. */
+/** Sends a code. Saves this browser's conversations to a new email, or opens the account that email already has. */
 export async function sendCode(email: string): Promise<"email" | "email_change"> {
   const { data } = await auth().getSession();
   if (data.session?.user.is_anonymous) {
@@ -88,6 +130,12 @@ export async function enterCode(email: string, code: string, type: "email" | "em
   if (error) throw error;
   const guest = before.session?.user.is_anonymous ? before.session : null;
   const { data: now } = await auth().getSession();
+  // An account that has conversations has settings of its own. A new one starts with what was chosen here.
+  if (!guest && Object.keys(chosen()).length > 0) {
+    const known = await read<unknown[]>("conversations").catch(() => null);
+    if (known?.length) localStorage.removeItem(CHOSEN);
+    else await applyChosen().catch((error) => console.error("preferences", error)); // Tried again before the first message.
+  }
   if (guest && now.session && guest.user.id !== now.session.user.id) {
     const body = JSON.stringify({ from: guest.access_token });
     const merge = () => api("me/merge", { method: "POST", body });

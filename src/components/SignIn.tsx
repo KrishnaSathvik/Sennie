@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import { Sheet } from "@/components/Sheet";
 import { announceChange, enterCode, sendCode } from "@/lib/client/session";
 
-export function SignIn({ onDone }: { onDone: () => void }) {
+/** Saves a guest's conversations to an email, or opens the account an email already has. A code, never a password. */
+export function SignInSheet({ guest, onClose }: { guest: boolean; onClose: () => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<"email" | "email_change" | null>(null);
@@ -19,7 +21,7 @@ export function SignIn({ onDone }: { onDone: () => void }) {
       else {
         await enterCode(email.trim(), code.trim(), sent);
         announceChange();
-        onDone();
+        onClose();
       }
     } catch (error) {
       console.error("sign-in", error);
@@ -36,27 +38,32 @@ export function SignIn({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <form onSubmit={submit}>
-      {sent ? (
-        <label className="field">
-          <span>Code sent to {email.trim()}</span>
-          <input key="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus value={code} onChange={(event) => setCode(event.target.value)} />
-        </label>
-      ) : (
-        <label className="field">
-          <span>Email</span>
-          <input key="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
-        </label>
-      )}
-      {problem ? <p className="problem" role="alert">{problem}</p> : null}
-      <button className="btn" type="submit" disabled={busy}>
-        {sent ? "Save my talks" : "Send the code"}
-      </button>
-      {sent ? (
-        <button className="btn quiet" type="button" onClick={again}>
-          Use another email, or get a new code
-        </button>
-      ) : null}
-    </form>
+    <Sheet title={sent ? "Check your email" : guest ? "Save your conversations" : "Sign in"} onClose={onClose}>
+      <p>{sent ? `We sent a six-digit code to ${email.trim()}.` : guest ? "Add your email to keep your conversations and open them on any device. We’ll send a code, so there’s no password." : "Enter your email and we’ll send a code, so there’s no password. It works for a new account too."}</p>
+      <form onSubmit={submit}>
+        {sent ? (
+          <label className="field">
+            <span>Code</span>
+            <input key="code" className="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required autoFocus value={code} onChange={(event) => setCode(event.target.value)} />
+          </label>
+        ) : (
+          <label className="field">
+            <span>Email</span>
+            <input key="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+          </label>
+        )}
+        {problem ? <p className="problem" role="alert">{problem}</p> : null}
+        <div className="answers">
+          <button className="btn" type="submit" disabled={busy}>
+            {sent ? "Confirm" : "Send the code"}
+          </button>
+          {sent ? (
+            <button className="btn quiet" type="button" onClick={again}>
+              Change email or resend
+            </button>
+          ) : null}
+        </div>
+      </form>
+    </Sheet>
   );
 }

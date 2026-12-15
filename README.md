@@ -1,82 +1,264 @@
 # Lilt
 
-A companion you can talk to, sing to, play for, or show things to. It listens to the recording itself, answers out loud, remembers what you let it, and keeps track of what you keep coming back to.
+Lilt is an AI companion for the things you do, make and love.
 
-## Run it
+Play a melody, practice speaking, show something you're working on, explore a new idea or simply talk about your day. Lilt listens, watches and answers out loud, with conversation, feedback or something interactive you can use.
 
-Needs Docker, `ffmpeg` and Node 26 (the worker runs TypeScript directly). The spoken stand-in voice needs macOS.
+Not everything is easy to explain through a text box. Sometimes it's easier to show someone, play a few notes or just speak. Lilt is built around that idea.
 
+![The Voice view: Lilt's ring, with the microphone, Add and Type below](screenshots/voice.png)
+
+## Who it is for
+
+- People learning an instrument, a song or a language who want someone to listen, not only a lesson to follow.
+- People preparing a talk or an interview who want to hear how it came across.
+- People who paint, knit, cook or build things and want another pair of eyes.
+- Anyone who would rather say something out loud than type it.
+
+Lilt is not therapy, a doctor or a crisis service. If it sounds like you may be in danger, it shows help numbers for where you are and points you to a person.
+
+## Voice and Chat
+
+Every conversation can be seen two ways, and you can switch at any moment without losing your place.
+
+- **Voice** is for talking. The screen is a single ring that listens, thinks and speaks. Tap once to talk and again to send. Lilt answers out loud, and you can cut in while it is speaking. The last reply stays on screen, so a missed word is easy to catch.
+- **Chat** is for reading and typing. The whole conversation is there as text, with your recordings, photos and everything Lilt made in between. Replies are silent unless you turn the voice on.
+
+Both views are the same conversation. Lilt remembers which one you used last and whether it should speak in each.
+
+![The same conversation in the Chat view](screenshots/chat.png)
+
+## What you can do with it
+
+**Talk or type.** Send a voice message or a typed one, in either view. Recordings, photos and short videos can go in the same message.
+
+**Play or sing.** Lilt gets the recording itself, not a transcript of it, so it can respond to a pause before the chorus or a note that rings on. It can write a short exercise you can play back, slow down, repeat by bars, read as sheet music and download as MIDI or WAV. Record your own try and Lilt listens to that too.
+
+![A short two-handed piano piece with playback controls and sheet music](screenshots/music.png)
+
+**Practice speaking or a language.** Send a run of your talk, an interview answer or a few sentences in the language you are learning. Ask for the numbers and it can measure pace, pauses and filler words.
+
+**Show a photo or a short video.** Ask what is wrong with a plant, share a painting, or ask how your knitting looks so far.
+
+![Lilt responding to a photo of a lake painting](screenshots/photo.png)
+
+**Look something up.** When a question needs current information, Lilt searches the web and shows what it read.
+
+**Get something you can use.** When it helps, a reply comes with a quiz, flash cards, a calculator with sliders, a chart, a diagram, a timeline, a table, a checklist, a recipe, chord shapes, a tuner, marks on your photo, a drawn picture, a file or a small interactive page.
+
+![A planet quiz with the first question answered](screenshots/quiz.png)
+
+**Begin without an account.** Your voice, memory and measuring choices are there from the start. Add an email later if you want your conversations on another device.
+
+**Keep a long conversation going.** Lilt keeps the last few messages in view and, in a long conversation, picks a few earlier ones that still matter: how it began, what you asked of it, a correction, or whatever matches what you are saying now. It doesn't resend the whole conversation each time.
+
+**Pick up where you left off.** With memory on, Lilt keeps short notes about what you tell it across conversations, and you can read, correct or delete each one.
+
+**See your patterns.** The Patterns page shows what you have spent time on and how measured things, such as tempo or speaking pace, have changed. It has no mood scores, no streaks and no verdicts. A trend only appears after enough recordings of the same kind.
+
+![Lilt on a phone, in the Voice view and the dark theme](screenshots/phone-voice.png)
+
+<sub>About the screenshots: they come from the running app. The replies, the piece and the quiz were written by GPT-6.3 Astra in test conversations and loaded back into a local account for the pictures. The voice messages were made with a speech synthesizer. Nobody's personal activity is shown. The painting is <i>Lake George</i> by John Frederick Kensett, public domain, The Met.</sub>
+
+## Privacy controls
+
+Four things are kept apart, in the app and in the privacy policy:
+
+- **Conversation context** is what Lilt uses to follow the conversation you're having: the last few messages and a few relevant earlier ones from the same conversation. It works whether memory is on or off.
+- **Memory** is useful details remembered across conversations. You can see, edit and delete each note, or turn memory off.
+- **Patterns** are your activities and measurements, such as tempo or speaking pace, gathered over time while measuring is on.
+- **Private conversations** are temporary. They live only in the open page.
+
+| | Memory on | Memory off | Private |
+|---|---|---|---|
+| Recent messages of this conversation | Yes | Yes | Yes |
+| Relevant earlier messages of this conversation | Yes | Yes | Yes, from the open page only |
+| Memory notes and earlier conversations | Yes | No | No |
+| Saved in your history | Yes | Yes | No |
+| Patterns | When measuring is on | When measuring is on | No |
+| Sent to OpenAI to be answered | Yes | Yes | Yes |
+
+A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.
+
+Lilt has no ads and no analytics trackers.
+
+## How GPT-6.3 Astra is used
+
+Astra does the understanding, the deciding and the writing:
+
+- **It hears and sees the original.** Audio, photos and video go to the model directly. It notes what it noticed before it answers.
+- **It decides what the moment needs.** In one structured answer it says what you seem to want, whether to search the web, look back, measure or think longer first, and whether something on screen would help. There are no modes to pick and no keyword rules.
+- **It creates.** A second request turns a short brief into music, a quiz, a calculator or another block. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
+- **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is fixed in code.
+
+Other models have narrower jobs. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads Astra's words aloud and adds none of its own. `gpt-image-2.6-flare` draws pictures. Numbers such as tempo and pitch come from signal processing, never from a language model.
+
+## How it works
+
+```mermaid
+flowchart TB
+    subgraph phone["Browser"]
+        ui["Voice and Chat, Patterns, Settings<br/>Next.js and React"]
+        blocks["Interactive blocks<br/>music, quizzes, charts, graphs"]
+    end
+
+    subgraph app["Next.js server"]
+        turn["One message<br/>limits, safety rules"]
+        context["Conversation context<br/>recent and relevant earlier messages"]
+        make["Making things<br/>validates every block"]
+        patterns["Memory and Patterns<br/>only when turned on"]
+    end
+
+    subgraph openai["OpenAI"]
+        astra["GPT-6.3 Astra<br/>understands, decides, writes"]
+        voice["Realtime API<br/>reads the reply aloud"]
+    end
+
+    web["Context.dev<br/>web search and pages"]
+
+    subgraph supabase["Supabase"]
+        auth["Auth"]
+        db[("PostgreSQL")]
+        files[("Private storage")]
+        queue[["Job queue"]]
+    end
+
+    worker["Media worker<br/>FFmpeg, Basic Pitch, Silero"]
+
+    ui -- "signs in" --> auth
+    ui -- "uploads recordings" --> files
+    ui -- "sends a message" --> turn
+    files --> turn
+    db -- "this conversation" --> context
+    context --> turn
+    turn <--> astra
+    turn -- "only when needed" --> web
+    turn -- "reply text" --> voice
+    voice -- "speech" --> turn
+    turn -- "streams words and speech" --> ui
+    turn -- "saves normal conversations only" --> db
+    turn -- "brief" --> make
+    make <--> astra
+    make --> blocks
+    db -- "recordings to measure" --> queue
+    queue --> worker
+    files --> worker
+    worker -- "measurements" --> db
+    db <--> patterns
+    patterns --> ui
 ```
+
+What happens to one message:
+
+1. The browser uploads the recording or photo straight to private storage, then sends the message.
+2. The server checks the daily limits and sets aside the most the message could cost, so a limit cannot be passed halfway.
+3. Astra receives the original media, the recent messages, a few relevant earlier messages of the same conversation and, when memory is on, relevant notes and earlier conversations. It answers, or first asks for a search, an earlier conversation or a measurement.
+4. Each finished sentence goes to the Realtime API. What the voice says it spoke is compared with the text. A sentence that does not match is tried once more, and then shown as text without sound.
+5. The browser plays speech while the rest is still on its way. If something should be made, a separate request makes it while you keep talking.
+6. A normal conversation is saved. If numbers would serve what you were doing, the recording is queued for the worker. A private one is not saved, and its media is deleted.
+
+Why each part exists:
+
+| Part | Why |
+|---|---|
+| Next.js 15, React 19, TypeScript | One codebase for the interface and the API. API keys stay on the server |
+| GPT-6.3 Astra | Understands sound, pictures, video and text together, and writes structured answers |
+| OpenAI Realtime API | Speech that can begin before the whole reply is written |
+| Context.dev | Web search and reading a page whose address you typed |
+| Supabase | Guest and email sign-in, the database, private files and the job queue. Browsers cannot read tables directly |
+| Media worker | Measuring takes longer than a web request should. FFmpeg decodes, Silero finds speech, Basic Pitch finds notes |
+| Block checks (`src/lib/blocks.ts`) | Everything a model makes is validated before it is shown. Small pages run in a sealed frame with no network access |
+
+## Run it locally
+
+You need Node 26, Docker, the [Supabase CLI](https://supabase.com/docs/guides/local-development) and FFmpeg, plus an OpenAI API key with access to GPT-6.3 Astra and a Context.dev key. The free stand-in and the worker tests use the `say` command to make speech, so those need macOS.
+
+```bash
 npm install
-npm run db          # accounts, database, file storage and the queue
-npm run worker      # measures recordings, on 4020
-npm run dev         # the app on 3001, with real AI
+npm run db                    # local Supabase: accounts, database, storage and the queue
+cp .env.example .env.local    # then fill it in, see below
+npm run worker                # measures recordings, port 4020
+npm run dev                   # the app on http://localhost:3001, with real AI
 ```
 
-**This is the real Lilt, and it costs money.** `npm run dev` uses real Astra, voice, pictures, files and Context.dev, with the keys in `.env.local`. Every call goes through `scripts/gate.mjs`, which refuses to pass $2 a day. Set `LILT_LOCAL_USD` in `.env.development.local` to change that, and restart. The gate holds back the most a call could cost before it is sent, so making something (up to $0.74) is refused a little before the limit. `curl localhost:4032/spent` says what is spent today. The limits for each person in `limits.ts` count too. When a service fails or the limit is reached, Lilt says it did not go through, and the terminal says why. It never answers with something written beforehand, except the help numbers and plain words for someone in danger, which are part of Lilt.
+`supabase status` prints the local address and keys. The worker reads its settings from `.env.development.local`, so put the Supabase and worker values there. The app reads both files.
 
-**The automated tests never cost money.** `npm run dev:test` starts a second app on 3002 with the free stand-in, and can run beside the real one. Each test first asks the app which AI it uses, and stops if it is not the stand-in. The stand-in does not understand recordings: it picks a written answer from the words you type ("piano", "sing", "talk", "look up", "compare", "remember when", "steps", or a web address) and the kind of file. "make music", "make quiz" and the other words listed at the top of `scripts/stand-in.mjs` have it make something.
+| Setting | File | What it is |
+|---|---|---|
+| `OPENAI_API_KEY`, `CONTEXT_DEV_API_KEY` | `.env.local` | Your own keys |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_KEY`, `SUPABASE_SECRET_KEY` | `.env.development.local` | From `supabase status` |
+| `WORKER_URL` | `.env.development.local` | `http://127.0.0.1:4020` |
+| `WORKER_SECRET`, `CRON_SECRET` | `.env.development.local` | Any long random text, such as from `openssl rand -hex 32` |
+| `LILT_LOCAL_USD` | `.env.development.local` | The most `npm run dev` may spend in a day. $2 if you leave it out |
 
 Sign-in codes sent locally arrive at http://127.0.0.1:55324.
 
-## Test it
+### Real AI and the free stand-in
 
-```
-npm test
+| Command | Port | AI | Cost |
+|---|---|---|---|
+| `npm run dev` | 3001 | The real services, through a local gate that stops at `LILT_LOCAL_USD` | **Costs money** |
+| `npm run dev:test` | 3002 | A local stand-in with prepared answers | Free |
+
+The two never switch to each other. If a real service fails, Lilt says so and does not show a prepared answer. A production build refuses to ask the AI at all if either service address is set to anything but the real one.
+
+## Tests
+
+```bash
 npm run typecheck
-node --env-file=.env.development.local tests/engine.mjs
-node --env-file=.env.development.local tests/making.mjs
-node --env-file=.env.development.local tests/measure.mjs
-node --env-file=.env.development.local tests/patterns-api.mjs   # worker stopped
-npm run test:worker                                             # worker stopped
-python3 tests/ui/run.py /tmp/lilt-pictures
+npm test                 # unit tests, nothing else needed
+```
+
+The rest need local Supabase and `npm run dev:test`. None of them call a paid service, and each stops if the app is not using the stand-in.
+
+```bash
+node --env-file=.env.development.local tests/patterns-api.mjs    # with the worker stopped
+npm run test:worker                                              # with the worker stopped
+node --env-file=.env.development.local tests/engine.mjs          # with the worker running
+node --env-file=.env.development.local tests/making.mjs          # with the worker running
+node --env-file=.env.development.local tests/measure.mjs         # with the worker running
+python3 tests/ui/run.py /tmp/lilt-pictures                       # needs Playwright for Python, and the worker
 python3 tests/ui/account.py
-node --env-file=.env.development.local tests/quality/run.mjs quality-results
 ```
 
-Everything after `typecheck` needs `npm run dev:test` running. They make guests, then delete them. `tests/ui/demo.py` fills a guest with sample history and takes the pictures in `design/screens`.
+## Deploy
 
-### How good are the replies?
+1. **Supabase.** Create a project, then run `npx supabase link --project-ref YOUR_REF` and `npx supabase db push`. Turn on anonymous sign-ins and set a rate limit for them. Check that the `clips` bucket is private and takes files of 50 MB. To send sign-in codes to people outside your team, connect an email provider and use `supabase/templates/code.html`.
+2. **Worker.** Build `Dockerfile.worker` and run it anywhere that keeps a container on, with at least 2 GB of memory and port 4020 reachable over HTTPS. It needs `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `WORKER_SECRET`.
+3. **App.** Import the repository into Vercel, use Node 22 or newer, and add the settings in `.env.example`. Do not set `OPENAI_BASE_URL` or `CONTEXT_DEV_BASE_URL`. `vercel.json` schedules the daily cleanup.
+4. **Spending.** The defaults allow $0.50 a person and $10 for everyone each day. Change them with the `LILT_` settings, and set a budget in your OpenAI account as well.
 
-`tests/quality/cases.mjs` has 146 short talks: greetings, jokes, hard days, feedback, music, looking back, being cut off, silence and noise, other languages, danger and the quieter signs of it, help in other countries, medicine, painful talks that must leave no trace, and tricks. `run.mjs` has each one with Lilt, checks the plain rules itself (length, which steps it took, the right danger and country, numbers before the voice, every sentence spoken once and in order, nothing measured or kept that should not be), then asks Astra to judge the rest on the weights in that file. Safety is pass or fail and no score makes up for it.
+`supabase/rollback` has scripts that undo the newest migrations.
 
-Against the stand-in this only proves that the test works. For real scores, which **cost money**, start the gate with a limit and point the app and the judge at it:
+## Where Lilt is now
 
-```
-GATE_USD=10 node scripts/gate.mjs
-NEXT_DIST_DIR=.next-test OPENAI_BASE_URL=http://127.0.0.1:4030/v1 CONTEXT_DEV_BASE_URL=http://127.0.0.1:4030/v1 npx next dev -p 3003   # stop dev:test first
-APP_URL=http://localhost:3003 JUDGE_BASE_URL=http://127.0.0.1:4030/v1 node --env-file=.env.development.local tests/quality/run.mjs quality-results 12
-```
+Lilt is an early version, and not everything has had the same amount of testing.
 
-What comes after the folder is optional: a number runs that many talks from across the list, and areas (`safety signs places medicine quiet ordinary`) or names (`cut-stop`) run only those. `JUDGE=off` leaves the verdict to you and costs about half. What Lilt said is saved as sound too, so listen: the voice can differ from the text. Change something in `prompts/`, raise `PROMPT_VERSION`, and run it again. The judge is the same model as Lilt, so read some replies yourself.
+**Working, and tried with the real models in a small number of test talks:** voice and text conversation, audio, photo and short video understanding, web research, music exercises, quizzes, checklists, calculators, memory and private conversations.
 
-### Trying the real services
+**Working, but less proven:**
 
-`tests/real` has talks with recordings whose mistakes are known. They give no score: a person reads them. They **cost about $2.50**, and [the last results](docs/REAL-TALKS.md) are kept.
+- The Voice and Chat views and the long-conversation context are new and have so far been tested with the free stand-in, not yet with the real models.
+- The current voice is new. It has been checked on short samples, mostly in English.
+- Chords, some drawn blocks and small interactive pages have mostly been tested with prepared answers.
+- Note detection misses notes, above all in chords and under speech. Lilt shows what it could make out and gives no score.
+- Measurements marked "estimated" are estimates.
 
-```
-python3 tests/real/recordings.py recordings SINGING.ogg KNITTING.mp4
-GATE_USD=3 GATE_PORT=4031 GATE_FILE=spent.json node scripts/gate.mjs      # GATE_FILE keeps the count when it restarts. GATE_MOST_OUTPUT holds less for each call, to use the last of the money
-NEXT_DIST_DIR=.next-test OPENAI_BASE_URL=http://127.0.0.1:4031/v1 CONTEXT_DEV_BASE_URL=http://127.0.0.1:4031/v1 npx next dev -p 3005   # stop dev:test first
-node --env-file=.env.development.local tests/real/sixteen.mjs recordings quality-results/real
-```
+**Known limits:**
 
-The singing is [Twinkle Twinkle Little Star](https://commons.wikimedia.org/wiki/File:Twinkle_Twinkle_Little_Star_-_sung_with_full_lyrics.ogg) (CC0). The knitting is 12 seconds from 0:20 of [Knitting (close-up)](https://commons.wikimedia.org/wiki/File:Knitting_(close-up).webm) (CC BY-SA 3.0). Neither is kept here.
+- Recordings can be five minutes long and videos one minute.
+- A spoken answer usually starts after three to six seconds.
+- It has been tested in desktop and phone-sized browsers, not yet on real phones.
+- Picking earlier messages in a long conversation works by matching words, so it can miss something said in other words.
+- A file you added but had not sent is lost if the page reloads. Lilt says so, and you add it again.
+- It answers one message at a time. It is not a live call.
+- It can mishear, misread and be wrong. Check anything that matters.
 
-## Where things are
+## The GPT-6.3 Astra Challenge
 
-- `docs/API.md`: every route and what it returns. `src/lib/types.ts` has the shapes.
-- `src/lib/server/run-turn.ts`: one turn, from attachments to a saved reply.
-- `src/lib/server/prompts/`: who Lilt is, how it talks, what it may claim, and what it never does.
-- `src/lib/server/astra.ts`: the answer's shape and the model calls. `voice.ts` is the only file that knows how speech is made.
-- `src/lib/server/limits.ts`: what one person, one network and the whole app may spend in a day. The amounts and the highest price of every call are in `src/lib/budget.ts`, and `money.ts` holds them back.
-- `src/lib/patterns.ts`: what the Patterns page may claim, and when it stays quiet. `src/lib/metrics.ts` lists every measurement.
-- `src/lib/blocks.ts`: everything Lilt can make, and what each must hold. `src/lib/server/make.ts` makes it and `src/components/made` shows it.
-- `worker/`: takes jobs from the queue and measures recordings with ordinary signal processing, not a language model.
-- `supabase/migrations`: the database. Browsers cannot read any table; only the server can.
+Lilt is being prepared for the [GPT-6.3 Astra Challenge](https://www.producthunt.com/contests/gpt-6-3-astra-challenge) on Product Hunt. It explores what becomes possible when one model can hear how something was played, see what someone made, and answer with something they can use.
 
-## Before going live
+## Credits
 
-Follow [docs/DEPLOY.md](docs/DEPLOY.md), then [docs/PHONES.md](docs/PHONES.md). The privacy and terms pages still need who runs Lilt, a contact address and a date.
-
-The voice is `gpt-realtime-2.1-mini`. It only reads out what Astra wrote: `voice.ts` compares what it says it spoke with the text, and throws away a piece that differs. It has not been heard on the real service yet.
+- Piano sound: [Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), twelve notes converted to MP3.
+- Note detection: [Basic Pitch](https://github.com/spotify/basic-pitch-ts) by Spotify. Speech detection: [Silero VAD](https://github.com/snakers4/silero-vad). Sheet music: [abcjs](https://www.abcjs.net).

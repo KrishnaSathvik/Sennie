@@ -1,7 +1,7 @@
--- Fixes from the audit of December 14, 2026 (docs/FINAL-AUDIT.md). Only adds columns and a table, and changes functions:
+-- Spending that is held back first, and cancelling that arrives early. Only adds columns and a table, and changes functions:
 -- nothing that is kept is changed or removed. Undo: supabase/rollback.
 
--- Spending (F4) and cancelling (F9) ----------------------------------------
+-- Spending and cancelling ----------------------------------------
 -- What a claim is for. 'none' is only a mark: this message was cancelled before it arrived, so it must never start.
 alter table public.turn_claims add column work text not null default 'talk' check (work in ('talk', 'make', 'look-back', 'none'));
 
@@ -103,11 +103,11 @@ begin
   return exists (select 1 from public.turn_claims where turn_id = p_turn and user_id = p_user and cancelled);
 end $$;
 
--- How long a recording is (F6) ----------------------------------------------
+-- How long a recording is ----------------------------------------------
 -- True once the length was measured from the file itself and not taken from the phone.
 alter table public.media_assets add column checked boolean not null default false;
 
--- A deleted note stays deleted (F14) ----------------------------------------
+-- A deleted note stays deleted ----------------------------------------
 -- Keyed hashes of the words of a deleted note, never the words: enough to see that a new note says the same.
 create table public.forgotten_notes (
   id uuid primary key default gen_random_uuid(),
@@ -122,7 +122,7 @@ grant all on public.forgotten_notes to service_role;
 -- The talk a deleted note came from. It stays theirs to open and ask about, but is not brought up by itself.
 alter table public.turns add column let_be boolean not null default false;
 
--- Signing in keeps what either side switched off (F15) -----------------------
+-- Signing in keeps what either side switched off -----------------------
 create or replace function public.merge_user(p_from uuid, p_to uuid)
 returns void language plpgsql security invoker set search_path = '' as $$
 declare v_table text;

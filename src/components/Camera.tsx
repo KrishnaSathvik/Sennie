@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TurnIcon } from "@/components/icons";
 import { fromFile, LIMITS, type Draft } from "@/lib/client/media-file";
 import { consent } from "@/lib/client/session";
@@ -18,7 +18,7 @@ export function Camera({ photo, original, onDone, onClose }: { photo: boolean; o
   const [note, setNote] = useState<string | null>(null);
   const [seconds, setSeconds] = useState(0);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
     return () => element.close();

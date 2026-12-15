@@ -94,8 +94,8 @@ export function TimeChart({ view, today, only, onOnly }: { view: PatternsView; t
 
   return (
     <section>
-      <h2>{timed ? `Time you shared, ${period === "year" ? "month by month" : "day by day"}` : "Talks, day by day"}</h2>
-      <p className="lead">{timed ? "How long your recordings were." : "How many talks you had."} Pick a bar to see what was in it.</p>
+      <h2>{timed ? `Time you shared, ${period === "year" ? "month by month" : "day by day"}` : "Conversations, day by day"}</h2>
+      <p className="lead">{timed ? "How long your recordings were." : "How many conversations you had."} Pick a bar to see what was in it.</p>
       {families.length > 1 ? (
         <div className="legend" role="group" aria-label="Show one kind">
           <button type="button" aria-pressed={only === null} onClick={() => onOnly(null)}>
@@ -123,7 +123,7 @@ export function TimeChart({ view, today, only, onOnly }: { view: PatternsView; t
                   disabled={item.talks === 0}
                   data-ahead={item.ahead}
                   aria-pressed={item.talks > 0 ? item.key === picked : undefined}
-                  aria-label={`${item.name}, ${item.talks === 0 ? "nothing shared" : `${plural(item.talks, "talk")}${item.seconds > 0 ? `, ${howLong(item.seconds)}` : ""}`}`}
+                  aria-label={`${item.name}, ${item.talks === 0 ? "nothing shared" : `${plural(item.talks, "conversation")}${item.seconds > 0 ? `, ${howLong(item.seconds)}` : ""}`}`}
                   onClick={() => setPicked(item.key)}
                 >
                   <span className="room">
@@ -160,7 +160,7 @@ export function TimeChart({ view, today, only, onOnly }: { view: PatternsView; t
               </div>
             </div>
             <p className="soft small">
-              {plural(slot.talks, "talk")}
+              {plural(slot.talks, "conversation")}
               {slot.seconds > 0 ? `, ${howLong(slot.seconds)} recorded` : ""}
             </p>
             {period === "year" ? <Split slot={slot} /> : <DayList view={view} day={slot.key} example={example} />}
@@ -217,7 +217,7 @@ function DayList({ view, day, example }: { view: PatternsView; day: string; exam
         const what = seconds > 0 ? howLong(seconds) : turn.media.length > 0 ? "Photo" : "Typed";
         return {
           id: turn.id,
-          title: (activity?.title || turn.request || turn.transcript || "A talk").slice(0, 90),
+          title: (activity?.title || turn.request || turn.transcript || "A conversation").slice(0, 90),
           note: `${timeLabel(turn.createdAt)}, ${what.toLowerCase()}`,
           family: FAMILY_OF[activity?.kind ?? "other"],
           href: turn.media.length > 0 ? `/recordings/${turn.id}` : `/talk?id=${turn.conversationId}`,

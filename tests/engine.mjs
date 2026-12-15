@@ -44,7 +44,7 @@ async function turn(who, more = {}) {
   const response = await who.call("turns", { method: "POST", json });
   if (response.status !== 200) return { status: response.status, ...(await response.json()), json };
   const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
-  return { status: 200, events, kinds: events.map((event) => (event.type === "stage" ? event.stage : event.type)).join(" "), last: events.at(-1), turn: events.at(-1).turn, json };
+  return { status: 200, events, kinds: events.filter((event) => event.type !== "text").map((event) => (event.type === "stage" ? event.stage : event.type)).join(" "), last: events.at(-1), turn: events.at(-1).turn, json };
 }
 const astraCalls = async () => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "astra");
 const tests = [];
@@ -221,6 +221,53 @@ test("the right numbers come before the first word, for the danger and the count
   assert.match(text, /Help where they are[^\n]*999[^\n]*116 123/);
   assert.doesNotMatch(text, /988/);
 });
+const callsTo = async (service) => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === service).length;
+test("the words come before their sound, and a muted reply is written, saved and never spoken or paid for as speech", async () => {
+  const aloud = await turn(a, { text: "hello" });
+  const first = aloud.events.findIndex((event) => event.type === "text");
+  assert.ok(first >= 0 && first < aloud.events.findIndex((event) => event.type === "voice"), "the words waited for the sound");
+  const before = await callsTo("speech");
+  const muted = await turn(a, { text: "crisis", speak: false });
+  assert.equal(muted.kinds, "understanding help voice-end saved");
+  assert.equal(muted.events.filter((event) => event.type === "text").map((event) => event.text).join(" "), muted.turn.reply);
+  assert.equal(await callsTo("speech"), before);
+  const again = await turn(a, { ...muted.json });
+  assert.equal(again.last.turn.id, muted.turn.id);
+  assert.equal(await callsTo("speech"), before, "trying a muted one again spoke it");
+});
+test("one saved reply is read out on request, only to its owner, and counted", async () => {
+  const { turn: said } = await turn(a, { text: "hello", speak: false });
+  const spent = () => Number(sql(`select coalesce(sum(micro_usd), 0) from usage_ledger where user_id = '${a.id}'`));
+  const before = spent();
+  const read = async (who, id, json = {}) => who.call(`turns/${id}/say`, { method: "POST", json });
+  const response = await read(a, said.id);
+  assert.equal(response.status, 200);
+  const events = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+  assert.equal(events.filter((event) => event.type === "voice").map((event) => event.text).join(" "), said.reply);
+  assert.ok(events.filter((event) => event.type === "voice").every((event) => event.audio));
+  assert.equal(events.at(-1).type, "voice-end");
+  assert.ok(spent() > before, "the speech was not counted");
+  assert.equal((await read(b, said.id)).status, 404);
+  const hidden = await read(b, crypto.randomUUID(), { private: { text: "Only said here.", careful: false } });
+  assert.match(await hidden.text(), /Only said here/);
+});
+test("something from earlier is looked at again only by its owner, in its own talk, and never in a private one", async () => {
+  const photo = await upload(a, "i.png", "image", "image/png", 0);
+  const { turn: shown } = await turn(a, { text: "look at this", media: [photo.id], speak: false });
+  const look = (who, more = {}) => turn(who, { conversation: shown.conversationId, text: "and the corner?", look: [photo.id], speak: false, ...more });
+  const again = await look(a);
+  assert.deepEqual(again.turn.looked, [photo.id]);
+  assert.deepEqual(again.turn.media, []);
+  const call = (await astraCalls()).filter((item) => item.name === "turn").at(-1);
+  assert.deepEqual(call.kinds, ["image"]);
+  assert.match(call.text, /Not new/);
+  const next = await turn(a, { conversation: shown.conversationId, text: "thanks", speak: false });
+  assert.deepEqual(next.turn.looked, []);
+  assert.deepEqual((await astraCalls()).filter((item) => item.name === "turn").at(-1).kinds, []);
+  assert.equal((await look(b)).status, 400);
+  assert.equal((await look(a, { conversation: crypto.randomUUID() })).status, 400);
+  assert.equal((await look(a, { private: true })).status, 400);
+});
 test("a voice that fails never takes the words with it", async () => {
   const { kinds, events, turn: said } = await turn(a, { text: "no voice" });
   assert.equal(kinds, "understanding voice voice voice voice-end saved");
@@ -331,6 +378,45 @@ test("looking back searches their own talks, but not in private or with memory o
   await a.call("me", { method: "PATCH", json: { memoryEnabled: true } });
   assert.equal((await astraCalls()).length, before + 4);
 });
+test("a long talk keeps what it is about: how it began, what they asked, and what matches now, and nothing it must not", async () => {
+  const talk = crypto.randomUUID();
+  sql(`update daily_usage set turns = 0 where user_id = '${a.id}'`); // One guest does all of this, which is more than a day allows.
+  await Promise.all([a, b].map((who) => who.call("me", { method: "PATCH", json: { voice: "calm" } }))); // So that both are people, also when this runs alone.
+  const said = (n) =>
+    ({ 1: "I am learning Clair de lune from the Suite bergamasque, bars one to eight, my left hand is uneven", 9: "please always call the left hand LH in your notes", 14: "the arpeggio in bar five keeps rushing", 20: "my brother hurt me again last night", 26: "I feel ashamed about my arpeggio teacher", 31: "the arpeggio fingering note I deleted" })[n] ?? `filler message number ${n}`;
+  const rows = Array.from({ length: 50 }, (_, index) => index + 1)
+    .map((n) => `(gen_random_uuid(), '${talk}', '${a.id}', '2026-01-01', 9, '${said(n)}', '', 'reply ${n}', 'even', now() - interval '1 hour' + ${n} * interval '1 second', ${n === 20}, ${n === 26}, ${n === 31})`)
+    .join(",\n");
+  sql(`insert into conversations (id, user_id) values ('${talk}', '${a.id}');
+    insert into turns (id, conversation_id, user_id, local_day, local_hour, request_text, transcript, reply, delivery, created_at, crisis, sensitive, let_be) values ${rows}`);
+  // Someone else's talk with the same words.
+  const other = crypto.randomUUID();
+  sql(`insert into conversations (id, user_id) values ('${other}', '${b.id}');
+    insert into turns (id, conversation_id, user_id, local_day, local_hour, request_text, transcript, reply, delivery) values (gen_random_uuid(), '${other}', '${b.id}', '2026-01-01', 9, 'arpeggio rushing in bar five of someone else', '', 'ok', 'even')`);
+  const asked = async (more) => {
+    const before = (await astraCalls()).length;
+    const result = await turn(a, { conversation: talk, ...more });
+    assert.equal(result.last.type, "saved");
+    return (await astraCalls()).slice(before).map((call) => call.text).join("\n");
+  };
+  const text = await asked({ text: "is the arpeggio still rushing in bar five?" });
+  const back = text.slice(text.indexOf("From further back in this talk"), text.indexOf("Earlier in this talk:"));
+  for (const kept of ["Clair de lune", "call the left hand LH", "arpeggio in bar five keeps rushing"]) assert.match(back, new RegExp(kept), kept);
+  for (const left of ["brother hurt me", "ashamed", "I deleted", "someone else", "filler message number 3\n"]) assert.doesNotMatch(text, new RegExp(left), left);
+  assert.ok(back.length < 3600, `${back.length} characters from further back`);
+  assert.match(text, /filler message number 50/); // The last ones, whole.
+  assert.ok(text.split("filler message number").length < 30, "the whole talk was sent");
+  // Looking back finds older parts of this talk too, but not someone else's.
+  const recalled = await asked({ text: "remember when bergamasque" });
+  assert.match(recalled, /"earlier_talks":\[\{"date":"[\d-]+","they_said":"I am learning Clair de lune from the Suite bergamasque/);
+  // A private talk never reads anything saved, even under the id of a saved one: only what its own screen sends.
+  const hidden = await asked({ text: "arpeggio bar five Clair", private: true, earlier: [{ you: "just now", lilt: "ok" }], before: [{ you: "on the screen: violin scales", lilt: "ok" }] });
+  assert.doesNotMatch(hidden, /Clair de lune, bars|keeps rushing|LH/);
+  assert.match(hidden, /From further back in this talk[^]*violin scales/);
+  assert.equal(sql(`select count(*) from turns where conversation_id = '${talk}'`), "52");
+  await a.call(`conversations/${talk}`, { method: "DELETE" });
+  sql(`delete from conversations where id = '${other}'`);
+});
 test("a comparison uses the last one of the same piece, and says when there is none", async () => {
   const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   const same = await turn(a, { text: "compare", media: [media.id] });
@@ -406,6 +492,7 @@ test("cancelling before the message has even arrived: nothing is saved and nothi
   assert.equal(sql(`select count(*) from storage.objects where name='${clip.path}'`), "0");
 });
 test("cancelling at any moment: what it says is what happens", async () => {
+  sql(`update daily_usage set turns = 0 where user_id = '${a.id}'`); // The same again: by here this one guest has used up a day.
   for (const wait of [0, 5, 10, 20, 40, 80, 400, 1500, 2600, 3500]) {
     const id = crypto.randomUUID();
     const running = turn(a, { id, text: "hello" });

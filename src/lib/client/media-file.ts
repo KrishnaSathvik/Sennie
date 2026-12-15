@@ -3,12 +3,11 @@ import type { Media } from "@/lib/types";
 
 const MB = 1024 * 1024;
 export const LIMITS = { audioSeconds: MEDIA_SECONDS.audio, videoSeconds: MEDIA_SECONDS.video, audioBytes: 36_000_000, videoBytes: 50 * MB, imageBytes: 10 * MB, attachments: 4 };
-export const LIMITS_TEXT = "Up to 4 at a time. Sound up to 5 minutes or 36 MB, video up to a minute or 50 MB, photos up to 10 MB.";
 /** Five minutes by a phone is sometimes a moment more. The server allows five seconds. */
 const ROUNDING = 3;
 export const ACCEPTS = { audio: "audio/*,.m4a,.mp3,.wav", media: "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,.mov" };
 
-/** Something on this phone that is not sent yet. */
+/** Something in this browser that is not sent yet. */
 export type Draft = Media & { blob: Blob; url: string; originalSound: boolean };
 
 // The same formats under the other names browsers give them.

@@ -1,8 +1,10 @@
 """Uses the whole app the way a person would, then looks at every screen.
 
 Needs the app for tests on 3002 (npm run dev:test), local Supabase and the stand-in on 4010 (npm run stand-in), so nothing costs money.
-  python3 tests/ui/run.py PICTURE_FOLDER [flow|care|beside|sounds|made|tried|screens|drawn|clean]
-"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all nine.
+  python3 tests/ui/run.py PICTURE_FOLDER [new|flow|views|care|beside|sounds|made|tried|screens|drawn|clean]
+"flow" makes a guest, "screens" and "drawn" reuse it, "clean" exports and deletes it. With no name it does all eleven.
+"views" has its own guest: Voice and Chat, what they share, and everything unsent that has to survive.
+"new" is someone who has not said anything yet: Settings, private details, the composer and dialogs.
 "care" has its own guest: help numbers while Lilt talks and when it cannot, and sound that is missing or broken.
 "tried" goes on from "made". "beside" and "made" each have their own guest and need the worker on 4020.
 """
@@ -32,13 +34,65 @@ def make(name, *args):
 
 
 def watch(page):
+    # The badge that development puts over the bottom corner after an error. Nobody sees it in the real app.
+    page.add_init_script("if (self === top) addEventListener('DOMContentLoaded', () => document.head.insertAdjacentHTML('beforeend', '<style>nextjs-portal { display: none }</style>'))")
     # The ones left out are failures made on purpose below.
     page.on("pageerror", lambda e: problems.append(f"{page.url} {e}"))
-    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)|make Error: make 502|voice EncodingError|leak=1|The document is sandboxed", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+    page.on("console", lambda m: m.type == "error" and not re.search(r"Failed to load resource|talk (DetailedError|e|Error)\b.*(tus|turn 500)|make Error: make 502|voice EncodingError|talk TypeError: network error|leak=1|\"interactive-widget\"|The document is sandboxed", m.text) and problems.append(f"{page.url} {m.text[:300]}"))
+
+
+def ways(page):
+    """How someone gets around: between Voice and Chat, and with words, read or spoken back."""
+    go = lambda name: page.locator(".views").get_by_role("button", name=name, exact=True).click()
+    seen = lambda text: page.get_by_text(text).locator("visible=true").first
+    def write(words, aloud=False):
+        go("Chat"); page.get_by_label("Type to Lilt").fill(words)
+        if aloud: go("Voice"); page.get_by_role("button", name="Send", exact=True).click()  # The same unsent words, in the other view.
+        else: page.get_by_label("Type to Lilt").press("Enter")
+    return go, seen, write
+
+
+TO_PRIVATE, TO_NORMAL = "Normal conversation. Switch to private", "Private conversation. Switch to normal"
 
 
 def step(name):
     print("ok", name, flush=True)
+
+
+def new(p):
+    """Before the first message: choices wait in the browser, dialogs behave, and the composer takes more than one line."""
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone"])
+    page = context.new_page(); watch(page)
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    key = "Object.keys(localStorage).find((name) => name.endsWith('auth-token'))"
+    page.goto(APP + "/settings"); page.wait_for_load_state("networkidle")
+    button("Playful").click(); memory = page.get_by_role("switch", name="Remember things about me"); memory.click()
+    page.reload(); page.wait_for_load_state("networkidle")
+    expect(button("Playful")).to_have_attribute("aria-pressed", "true"); expect(memory).to_have_attribute("aria-checked", "false")
+    assert not page.evaluate(key), "looking at Settings made an account"
+    page.goto(APP); expect(page.get_by_role("heading", name="Life happens beyond the text box.")).to_be_visible(); page.wait_for_load_state("networkidle")
+    button("About Lilt").click(); expect(page.get_by_role("link", name="Privacy policy")).to_be_visible(); expect(page.get_by_role("link", name="Terms")).to_be_visible(); page.keyboard.press("Escape")
+    page.get_by_role("link", name="Get started").click(); page.wait_for_url("**/talk"); step("the landing page leads straight to the conversation")
+
+    # Nothing moves between the two kinds, and what private means is one tap away.
+    place = lambda: [page.locator(where).bounding_box() for where in (".opener", ".say", ".tap", ".dock")]
+    expect(page.locator(".opener")).to_be_visible(); page.wait_for_timeout(500); before = place(); button(TO_PRIVATE).click(); page.wait_for_timeout(400); assert place() == before, "switching moves the screen"
+    more = button("Learn how private conversations work."); more.click(); sheet = page.get_by_role("dialog", name="How private conversations work")
+    expect(sheet).to_contain_text("within about a day"); expect(sheet).to_contain_text("OpenAI")
+    for _ in range(6):  # The browser's own controls may have a turn, the page behind may not.
+        page.keyboard.press("Tab"); assert page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog')"), "focus left the dialog"
+    page.keyboard.press("Escape"); expect(sheet).to_have_count(0); expect(more).to_be_focused(); button(TO_NORMAL).click(); step("a dialog keeps focus inside, closes on Escape and gives focus back")
+
+    button("Type", exact=True).click(); box = page.get_by_label("Type to Lilt"); box.fill("one"); one = box.bounding_box()["height"]
+    page.keyboard.press("Shift+Enter"); page.keyboard.type("two"); assert box.bounding_box()["height"] > one + 15 and box.input_value() == "one\ntwo"
+    with page.expect_response(lambda r: r.url.endswith("/api/me") and r.request.method == "PATCH") as saved: page.keyboard.press("Enter")
+    assert saved.value.json() == {"voice": "playful", "memoryEnabled": False, "insightsEnabled": True}, saved.value.json()
+    expect(page.locator("article.turn")).to_have_count(1, timeout=40_000); page.goto(APP + "/settings")
+    expect(button("Playful")).to_have_attribute("aria-pressed", "true"); expect(memory).to_have_attribute("aria-checked", "false"); assert page.evaluate("localStorage.getItem('lilt-preferences')") is None
+    step("what was chosen before the first conversation is on the account before the first message")
+    button("Delete everything").click(); page.get_by_role("dialog").get_by_role("button", name="Delete everything").click(); expect(page.get_by_text("Everything is gone")).to_be_visible(timeout=20_000)
+    browser.close()
 
 
 def flow(p):
@@ -51,17 +105,15 @@ def flow(p):
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     turns = page.locator("article.turn")
     quiet = lambda count: (expect(turns).to_have_count(count, timeout=40_000), page.wait_for_timeout(400))
+    go, seen, write = ways(page); box = page.get_by_label("Type to Lilt"); ready = page.locator(".added li")
 
     page.goto(APP + "/talk")
     expect(page.get_by_text("What’s on your mind today?")).to_be_visible()
-    button("Type", exact=True).click()
-    page.get_by_label("Type to Lilt").fill("I finally called my sister")
-    page.keyboard.press("Enter")
+    write("I finally called my sister", aloud=True)
     expect(page.locator(".caption i.on").first).to_be_attached(timeout=30_000)
     page.screenshot(path=OUT / "flow-caption.png")
     quiet(1); step("typed message, spoken captions, saved turn")
-    if page.get_by_role("heading", name="Keep this talk").is_visible():
-        button("Not now").click()
+    expect(page.get_by_role("dialog")).to_have_count(0); expect(page.locator(".invite")).to_have_count(0)
     talk = page.url
 
     button("Talk", exact=True).click()
@@ -74,14 +126,17 @@ def flow(p):
     button("Discard").click(); quiet(2); step("spoken recording, jumping in, the cut-off reply is still saved")
 
     button("Add", exact=True).click()
-    page.get_by_role("switch", name="Keep original sound").click()
+    page.get_by_role("switch", name="Original audio").click()
     page.locator("input[type=file]").set_input_files(piano)
-    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
-    page.get_by_label("Say what it is").fill("piano goal")
-    page.wait_for_timeout(400); page.screenshot(path=OUT / "flow-preview.png")
-    button("Play your recording").click(); expect(button("Stop", exact=True)).to_be_visible(); button("Stop", exact=True).click()
-    button("Send").click()
+    expect(ready).to_have_count(1, timeout=20_000); go("Chat"); expect(ready).to_have_count(1); box.fill("piano goal")
+    button("Look at your recording").click(); page.wait_for_timeout(400); page.screenshot(path=OUT / "flow-preview.png")
+    look = page.get_by_role("dialog").get_by_role; look("button", name="Play your recording").click(); look("button", name="Stop", exact=True).click(); look("button", name="Close").click()
+    button("Send", exact=True).click()
     quiet(3); step("recording and words together")
+
+    # Saving is offered once, in the conversation and never over it, and a no is a no.
+    expect(page.locator(".invite")).to_be_visible(); expect(page.get_by_role("dialog")).to_have_count(0); button("Not now").click()
+    page.reload(); quiet(3); page.wait_for_timeout(800); expect(page.locator(".invite")).to_have_count(0); step("the offer to save is not a dialog, and does not come back")
 
     last = turns.last
     last.get_by_role("button", name=re.compile("^What I (heard|noticed)")).click()
@@ -101,16 +156,15 @@ def flow(p):
     expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); step("correct, helpful, save a moment")
 
     button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
-    expect(page.locator(".ready li")).to_have_count(1); expect(page.locator(".ready")).to_contain_text("Photo"); page.locator(".ready img").wait_for(); button("Discard").click(); step("a photo from the camera")
+    expect(ready).to_have_count(1); page.locator(".added img").wait_for(); button("Remove your photo").click(); expect(ready).to_have_count(0); step("a photo from the camera")
     button("Add", exact=True).click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-add.png"); button("Record a video").click()
     button("Start recording").click(timeout=15_000)
     page.wait_for_timeout(2500); page.screenshot(path=OUT / "flow-camera.png")
     button("Stop recording").click()
-    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=15_000)
-    page.get_by_label("Say what it is").fill("look up how to blend the sky")
-    button("Add another").click(); page.locator("input[type=file]").set_input_files(photo)
-    expect(page.locator(".ready li")).to_have_count(2); page.wait_for_timeout(800); page.screenshot(path=OUT / "flow-two.png")
-    button("Send").click()
+    expect(ready).to_have_count(1, timeout=15_000); box.fill("look up how to blend the sky")
+    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(photo)
+    expect(ready).to_have_count(2); page.wait_for_timeout(800); page.screenshot(path=OUT / "flow-two.png")
+    button("Send", exact=True).click()
     expect(page.locator(".notes li").first).to_be_visible(timeout=30_000); page.screenshot(path=OUT / "flow-heard.png"); quiet(4)
     last = turns.last
     last.get_by_role("button", name="What I looked at").click()
@@ -129,9 +183,8 @@ def flow(p):
         route.abort() if cut["on"] and route.request.method == "PATCH" and offset > 0 else route.continue_()
     page.route("**/upload/resumable/**", stop_pieces)
     button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(big)
-    expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
-    button("Send").click()
-    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=60_000)
+    expect(ready).to_have_count(1, timeout=20_000); box.fill("this much noise"); button("Send", exact=True).click()
+    expect(seen("That did not go through")).to_be_visible(timeout=60_000)
     page.screenshot(path=OUT / "flow-failed.png")
     page.wait_for_timeout(61_000)  # Permission to upload lasts a minute on local Supabase (two hours when hosted). Trying again has to ask for a new one.
     cut["on"] = False; sent.clear()
@@ -143,61 +196,63 @@ def flow(p):
     inits = []
     page.on("request", lambda r: r.url.endswith("/media/init") and inits.append(r.url))
     page.route("**/api/turns", lambda r: r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.continue_())
-    button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click()
-    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=30_000)
+    go("Voice"); button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click()
+    expect(seen("That did not go through")).to_be_visible(timeout=30_000)
     page.unroute("**/api/turns"); button("Try again").click(); quiet(6)
     assert len(inits) == 1, f"sent the clip {len(inits)} times"; step("a failed reply is asked again without sending the clip again")
 
     # Letting go of a failed one deletes its clip from the server at once, not at the next sweep.
     page.route("**/api/turns", lambda r: r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.continue_())
     button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click()
-    expect(page.get_by_text("That did not go through")).to_be_visible(timeout=30_000)
+    expect(seen("That did not go through")).to_be_visible(timeout=30_000)
     with page.expect_response(lambda r: "/api/media/" in r.url and r.request.method == "DELETE") as gone: button("Discard").click()
     assert gone.value.status == 200, gone.value.status; page.unroute("**/api/turns"); quiet(6); step("discarding a failed recording deletes it")
 
     # The server measured it and will not take it. Trying again cannot help, so it is not offered, and the words come back.
     page.route("**/api/media/complete", lambda r: r.fulfill(status=400, body='{"error":"too-long"}'))
-    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(photo); page.get_by_label("Say what it is").fill("my sketch"); button("Send").click()
+    go("Chat"); button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(photo); expect(ready).to_have_count(1); box.fill("my sketch"); button("Send", exact=True).click()
     expect(page.get_by_text("I can’t take that one")).to_be_visible(timeout=30_000); expect(button("Try again")).to_have_count(0)
     expect(page.get_by_label("Type to Lilt")).to_have_value("my sketch"); page.screenshot(path=OUT / "flow-refused.png")
-    page.unroute("**/api/media/complete"); page.get_by_label("Type to Lilt").fill(""); button("Stop typing").click(); button("Close").click(); quiet(6); step("what the server will not take is not tried again")
+    page.unroute("**/api/media/complete"); box.fill(""); button("Close").click(); quiet(6); step("what the server will not take is not tried again")
 
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow one"); page.keyboard.press("Enter")
+    write("slow one")
     expect(button("Cancel")).to_be_visible(); page.wait_for_timeout(1200); button("Cancel").click()
     expect(page.get_by_label("Type to Lilt")).to_have_value("slow one", timeout=10_000)
-    button("Stop typing").click(); page.reload(); quiet(6); step("cancel gives the words back and saves nothing")
+    page.reload(); quiet(6); expect(box).to_have_value("slow one"); box.fill(""); step("cancel gives the words back and saves nothing, and unsent words survive a refresh")
 
-    page.evaluate("localStorage.removeItem('lilt-save-offered')")  # Nothing may cover the help numbers, not even this.
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("crisis"); page.keyboard.press("Enter"); expect(page.locator(".help-now").get_by_role("link", name="Call 988")).to_be_visible(timeout=20_000); quiet(7)
-    expect(page.get_by_role("link", name="Call 988")).to_be_visible(); page.wait_for_timeout(1500)
-    expect(page.get_by_role("heading", name="Keep this talk")).to_have_count(0); page.evaluate("localStorage.setItem('lilt-save-offered', 'yes')"); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
+    page.evaluate("localStorage.removeItem('lilt-save-offered')")  # Nothing else asks for attention beside the help numbers, not even this.
+    write("crisis", aloud=True); expect(page.locator(".help-now").get_by_role("link", name="Call 988")).to_be_visible(timeout=20_000); quiet(7); go("Chat")
+    expect(turns.last.get_by_role("link", name="Call 988")).to_be_visible(); page.wait_for_timeout(1500)
+    expect(page.locator(".invite")).to_have_count(0); page.evaluate("localStorage.setItem('lilt-save-offered', 'yes')"); page.screenshot(path=OUT / "flow-crisis.png"); step("crisis help")
 
-    context.set_offline(True); button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("sent without a connection"); page.keyboard.press("Enter")
+    context.set_offline(True); write("sent without a connection")
     expect(page.get_by_text("No connection")).to_be_visible(); context.set_offline(False); quiet(8); step("waits for the connection, then sends itself")
 
-    turns.last.get_by_role("button", name="More").click(); button("Delete this turn").click(); button("Delete it").click(); quiet(7); step("delete a turn")
+    turns.last.get_by_role("button", name="More").click(); button("Delete this message").click(); button("Delete it").click(); quiet(7); step("delete a turn")
 
     asked = len(calls())
-    button("Private").click(); expect(page.get_by_role("dialog")).to_contain_text("This talk stays as it is, in your talks."); page.screenshot(path=OUT / "flow-switch.png")
-    button("Stay here").click(); expect(button("Normal")).to_have_attribute("aria-pressed", "true"); expect(turns.last).to_be_visible()
-    button("Private").click(); button("Start a private talk").click(); expect(page.get_by_text("Not kept in your history")).to_be_visible(); assert "id=" not in page.url
-    # Before anything is said it is only a setting: no question, and what they wrote stays.
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("half a thought"); button("Normal").click(); expect(page.get_by_label("Type to Lilt")).to_have_value("half a thought")
-    button("Private").click(); expect(page.get_by_label("Type to Lilt")).to_have_value("half a thought"); button("Stop typing").click(); step("private is a setting, and never changes a talk that has begun")
+    kept = page.locator(".kept")
+    button(TO_PRIVATE).click(); expect(page.get_by_role("dialog")).to_contain_text("This one stays as it is, in your conversations."); page.screenshot(path=OUT / "flow-switch.png")
+    button("Stay here").click(); expect(kept).to_have_text("Normal"); expect(turns.last).to_be_visible()
+    button(TO_PRIVATE).click(); button("Start private").click(); expect(page.get_by_text("won’t appear in your history")).to_be_visible(); assert "id=" not in page.url
+    # What was written on one side only crosses over when they say so.
+    box.fill("half a thought"); button(TO_NORMAL).click(); expect(page.get_by_role("dialog")).to_contain_text("Then it counts as normal"); button("Bring my draft along").click()
+    expect(kept).to_have_text("Normal"); expect(box).to_have_value("half a thought")
+    button(TO_PRIVATE).click(); button("Start private").click(); expect(kept).to_have_text("Private"); expect(box).to_have_value("")
+    button(TO_NORMAL).click(); expect(box).to_have_value("half a thought"); box.fill(""); button(TO_PRIVATE).click(); expect(kept).to_have_text("Private"); step("private never changes a talk that has begun, and a draft crosses over only when asked")
     for words in ("my secret plan", "and one more thing"):
-        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
-        page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
-    button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(3)
+        write(words); page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
+    go("Voice"); button("Talk", exact=True).click(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(3); go("Chat")
     assert "my secret plan" in [c for c in calls()[asked:] if c.get("name") == "turn"][1]["text"], "the second turn should know the first"
     expect(turns.last.get_by_role("button", name="More")).to_have_count(0)
     turns.last.get_by_role("button", name="Play your recording").click(); expect(turns.last.get_by_role("button", name="Stop", exact=True)).to_be_visible()
     page.screenshot(path=OUT / "flow-private.png")
     assert "id=" not in page.url
-    button("Normal").click(); expect(page.get_by_role("dialog")).to_contain_text("This private talk ends here"); button("Start a normal talk").click()
-    expect(page.locator(".turn")).to_have_count(0); expect(button("Normal")).to_have_attribute("aria-pressed", "true")
+    button(TO_NORMAL).click(); expect(page.get_by_role("dialog")).to_contain_text("This private conversation ends here"); button("Start normal").click()
+    expect(page.locator(".turn")).to_have_count(0); expect(kept).to_have_text("Normal")
     page.goto(talk); quiet(7)
     button("Menu").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
-    page.get_by_label("Search your talks").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
+    page.get_by_label("Search your conversations").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
     page.keyboard.press("Escape")
 
     page.goto(talk); quiet(7)
@@ -207,6 +262,107 @@ def flow(p):
     expect(page.get_by_text("The quiet part")).to_be_visible();
     IDS.write_text(json.dumps({"talk": talk, "recording": piano_turn["id"]}))
     context.storage_state(path=STATE); browser.close()
+
+
+def views(p):
+    """One conversation, two ways of being in it: what each does by itself, what they share, and that nothing unsent is lost on the way."""
+    photo = make("plant.png", "-f", "lavfi", "-i", "testsrc=d=1:s=640x480", "-frames:v", "1")
+    browser = p.chromium.launch(args=FAKE)
+    context = browser.new_context(viewport={"width": 390, "height": 844}, permissions=["microphone", "camera"])
+    context.add_init_script("if (self === top) { localStorage.setItem('lilt-save-offered', 'yes') }")
+    page = context.new_page(); watch(page); turns = page.locator("article.turn"); go, seen, write = ways(page)
+    button = lambda name, **more: page.get_by_role("button", name=name, **more)
+    box, ready, send, rest = page.get_by_label("Type to Lilt"), page.locator(".added li"), button("Send", exact=True), page.locator(".rest")
+    quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), page.wait_for_timeout(400))
+    spoken = lambda: len([c for c in calls() if c["service"] == "speech"])
+    asked = lambda: [c for c in calls() if c.get("name") == "turn"]
+    pick = lambda *files: (button("Add", exact=True).click(), page.locator("input[type=file]").set_input_files(list(files)))
+    live = lambda: page.evaluate("document.querySelector('.foot .rec, .hint .time') !== null")
+
+    # Someone new starts in Voice, and the last choice is remembered.
+    page.goto(APP + "/talk"); expect(button("Voice", exact=True)).to_have_attribute("aria-pressed", "true", timeout=60_000)
+    expect(page.get_by_text("Lilt is an AI, so it can get things wrong.")).to_be_visible()  # Also for someone who only types, and only before the first message.
+    go("Chat"); page.reload(); expect(button("Chat", exact=True)).to_have_attribute("aria-pressed", "true"); expect(box).to_be_visible(); step("Voice first, then whichever was used last")
+
+    # Chat: the messages and the composer stay, the next one can be made meanwhile, nothing goes by itself, and nothing is spoken or paid for.
+    said = spoken(); write("slow hello"); expect(page.locator(".turn.now")).to_contain_text("slow hello"); expect(box).to_be_focused(); expect(box).to_have_value("")
+    box.fill("the next one"); pick(photo); expect(ready).to_have_count(1); expect(send).to_be_disabled(); expect(page.get_by_text("once Lilt has answered")).to_be_visible()
+    box.press("Enter"); quiet(1); expect(send).to_be_enabled(); page.wait_for_timeout(1200); assert turns.count() == 1, "a draft went by itself"
+    expect(box).to_have_value("the next one"); send.click(); quiet(2); write("a third"); quiet(3); assert spoken() == said, "a muted reply was spoken"
+    talk = page.url; assert "id=" in talk; step("typing and adding while Lilt answers, one after another, muted and not paid for")
+
+    # A reply read out because they asked is made once, can be stopped, and does not open the microphone.
+    listen = turns.last.get_by_role("button", name="Read this reply aloud"); listen.click(); stop = turns.last.get_by_role("button", name="Stop reading this reply")
+    expect(stop).to_have_text("Stop"); made = spoken(); assert made > said; expect(listen).to_be_visible(timeout=40_000)
+    listen.click(); expect(stop).to_have_text("Stop"); stop.click(); expect(listen).to_be_visible(); assert spoken() == made, "hearing it again was paid for again"; assert not live()
+    button("Speak replies").click(); write("hello with sound"); expect(button("Stop speaking")).to_be_visible(timeout=30_000); button("Stop speaking").click(); expect(button("Stop speaking")).to_have_count(0); quiet(4)
+    assert spoken() > made and not live(); button("Speak replies").click(); step("a reply on request, only made once, and Stop only stops")
+
+    # Voice: the same conversation. What is put together waits for Send, words alone go at once.
+    go("Voice"); expect(rest).to_be_visible(); assert page.url == talk and turns.count() == 4
+    button("Talk", exact=True).click(); expect(button("Stop and send")).to_be_visible(); page.wait_for_timeout(1300); button("Stop and send").click(); quiet(5); expect(rest).to_be_visible(timeout=60_000)
+    pick(photo); expect(ready).to_have_count(1); expect(page.get_by_text("Nothing is sent until you tap Send")).to_be_visible()
+    button("Talk", exact=True).click(); expect(page.get_by_text("It waits for you to send it")).to_be_visible(); page.wait_for_timeout(1300); button("Stop recording").click(); expect(ready).to_have_count(2)
+    page.wait_for_timeout(1500); assert turns.count() == 5, "it went without being sent"; send.click(); quiet(6); kinds = asked()[-1]["kinds"]
+    assert "image" in kinds and "audio" in kinds, kinds; expect(rest).to_be_visible(timeout=60_000); step("in Voice: words alone go at once, with a photo they wait, and both arrive together")
+    button("Add", exact=True).click(); button("Record a video").click(); button("Start recording").click(timeout=15_000); page.wait_for_timeout(1500); button("Stop recording").click(); expect(ready).to_have_count(1, timeout=15_000)
+    button("Talk", exact=True).click(); page.wait_for_timeout(1300); button("Stop recording").click(); expect(ready).to_have_count(2); send.click()
+    button("Stop speaking").click(timeout=60_000); assert not live(), "Stop opened the microphone"; expect(page.locator(".live")).not_to_be_empty(); quiet(7); step("speech and video together, and Stop keeps the words")
+
+    # Recording in Chat, and changing views while recording.
+    go("Chat"); button("Record", exact=True).click(); page.wait_for_timeout(1200); button("Stop recording").click(); expect(ready).to_have_count(1); button("Remove your recording").click()
+    go("Voice"); button("Talk", exact=True).click(); page.wait_for_timeout(900); go("Chat"); expect(button("Stop recording")).to_be_visible(); page.wait_for_timeout(500); go("Voice"); button("Stop recording" if button("Stop recording").count() else "Stop and send").click()
+    page.wait_for_timeout(600); step("a recording goes on when the view changes")
+    if ready.count(): button("Remove your recording").click()
+    else: quiet(8)
+    count = turns.count()
+
+    # What Lilt made stays as they left it, in both views, while the talk goes on.
+    write("make quiz"); count += 1; quiz = turns.nth(count - 1).locator(".made"); expect(quiz.get_by_role("heading", name="Reading the bass clef")).to_be_visible(timeout=40_000); quiz.get_by_role("button", name="G", exact=True).click(); expect(quiz.get_by_text("The lines go")).to_be_visible()
+    write("make page"); count += 1; program = turns.nth(count - 1).locator(".made"); program.get_by_role("button", name="Open it").click(timeout=40_000); inside = program.frame_locator("iframe"); inside.get_by_role("button", name="Tap").click(); expect(inside.locator("#n")).to_have_text("1")
+    program.locator("iframe").evaluate("e => e.kept = true"); write("slow and then"); count += 1; inside.get_by_role("button", name="Tap").click(); quiet(count); go("Voice"); expect(rest).to_be_visible()
+    button("Open Tap three times").click(); expect(inside.locator("#n")).to_have_text("2"); assert program.locator("iframe").evaluate("e => e.kept"), "the program started again"
+    button("Talk", exact=True).click(); expect(button("Stop and send")).to_be_visible(); expect(inside.locator("#n")).to_be_visible(); page.wait_for_timeout(1300); button("Stop and send").click(); count += 1; quiet(count); expect(inside.locator("#n")).to_have_text("2")
+    button("Back to the ring").click(); expect(page.get_by_role("button", name="Back to the ring")).to_have_count(0); go("Chat"); expect(quiz.get_by_text("The lines go")).to_be_visible(); step("a quiz and a small program are as they were left, in both views and while talking about them")
+
+    # Something from earlier is looked at again only when asked, and it says so.
+    turns.nth(1).get_by_role("button", name="Ask about this photo again").click(); expect(page.locator(".added")).to_contain_text("From earlier"); expect(send).to_be_disabled()
+    box.fill("what about the corner"); send.click(); count += 1; quiet(count); assert "image" in asked()[-1]["kinds"]; expect(turns.last).to_contain_text("for Lilt to look at again"); page.reload(); quiet(count); expect(turns.last).to_contain_text("for Lilt to look at again")
+    write("and now"); count += 1; quiet(count); assert "image" not in asked()[-1]["kinds"], "everything from before is sent again"; step("one earlier photo is looked at again on request, and only then")
+
+    # Left or refreshed while Lilt answers: it arrives once, and its words are never sent twice.
+    write("slow question"); page.wait_for_timeout(900); page.reload(); expect(page.locator(".turn.now")).to_contain_text("slow question"); count += 1; quiet(count); page.wait_for_timeout(1500); assert turns.count() == count; expect(box).to_have_value("")
+    write("slow again"); page.wait_for_timeout(900); button("Menu").click(); page.get_by_role("link", name="Patterns").click(); page.wait_for_url("**/patterns"); page.go_back(); count += 1; quiet(count); step("a reply that was still coming is there after a refresh, and after looking elsewhere")
+
+    # Unsent words and files wait in their own conversation.
+    box.fill("half a sentence"); pick(photo); expect(ready).to_have_count(1); button("Menu").click(); button("New conversation").click(); expect(turns).to_have_count(0); expect(box).to_have_value(""); expect(ready).to_have_count(0)
+    box.fill("something new"); button("Menu").click(); page.locator(f'.earlier a[href="{talk.replace(APP, "")}"]').click(); quiet(count); expect(box).to_have_value("half a sentence"); expect(ready).to_have_count(1)
+    button("Menu").click(); button("New conversation").click(); expect(box).to_have_value("something new"); page.reload(); expect(box).to_have_value("something new"); box.fill(""); step("unsent words and files wait in their own conversation")
+    box.fill("words with a photo"); pick(photo); expect(ready).to_have_count(1); page.reload(); expect(box).to_have_value("words with a photo"); expect(ready).to_have_count(0)
+    expect(seen("The file you added was not kept when the page reloaded")).to_be_visible(); page.reload(); expect(page.get_by_text("not kept when the page reloaded")).to_have_count(0); box.fill(""); step("a refresh says which files it could not keep, once")
+
+    # A failed one can be changed, with everything in it.
+    page.route("**/api/turns", lambda r: r.fulfill(status=500, body="{}") if r.request.method == "POST" else r.continue_())
+    box.fill("with a photo"); pick(photo); expect(ready).to_have_count(1); send.click(); expect(seen("That did not go through")).to_be_visible(timeout=30_000); box.fill("meanwhile"); expect(send).to_be_disabled()
+    button("Edit").click(); expect(box).to_have_value("with a photo\nmeanwhile"); expect(ready).to_have_count(1); page.unroute("**/api/turns"); send.click(); quiet(1); step("a failed message comes back whole, together with what was begun since")
+
+    # A recording is not thrown away by a tap in the menu.
+    button("Record", exact=True).click(); page.wait_for_timeout(1200); button("Menu").click(); page.get_by_role("link", name="Patterns").click(); expect(page.get_by_role("dialog")).to_contain_text("still recording"); button("Keep recording").click(); page.keyboard.press("Escape")
+    expect(button("Stop recording")).to_be_visible(); page.go_back(); page.wait_for_timeout(1200); page.go_forward(); page.wait_for_timeout(1200); step("leaving while recording asks first")
+
+    # Private stays private, whatever happens to the page, and nothing of it is written down.
+    page.goto(APP + "/talk"); button(TO_PRIVATE).click(); expect(page.locator(".kept")).to_have_text("Private")
+    write("my hidden thing"); quiet(1); box.fill("unsent secret"); button("Menu").click(); page.get_by_role("link", name="Patterns").click(); page.wait_for_url("**/patterns"); button("Menu").click(); page.get_by_role("link", name="Back to your private conversation").click()
+    quiet(1); expect(box).to_have_value("unsent secret"); written = page.evaluate("JSON.stringify([{ ...sessionStorage }, { ...localStorage }])"); assert "secret" not in written and "hidden" not in written, written
+    page.reload(); expect(page.locator(".kept")).to_have_text("Private"); expect(turns).to_have_count(0); expect(box).to_have_value(""); expect(page.get_by_text("ended the private conversation you had")).to_be_visible(); step("a refresh ends a private conversation, says so, and stays private")
+
+    # On its side, and above a phone's keyboard.
+    go("Voice"); page.set_viewport_size({"width": 844, "height": 390}); button("Talk", exact=True).click(); page.wait_for_timeout(1200); button("Stop and send").click(); expect(page.locator(".caption i.on").first).to_be_visible(timeout=40_000)
+    place = page.locator(".caption i.on").last.bounding_box(); assert 40 < place["y"] < 300, place; quiet(1); go("Chat"); page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate("document.documentElement.style.setProperty('--keyboard', '336px')"); page.wait_for_timeout(300); at = send.bounding_box(); assert at["y"] + at["height"] <= 844 - 336, at; expect(turns.last).to_be_visible(); step("captions on a phone on its side, and Send above the keyboard")
+    page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
+      await fetch('/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + access_token } }) }""")
+    browser.close()
 
 
 # Every sound the page starts: when, and for how long. And every caption it shows.
@@ -226,24 +382,22 @@ def care(p):
     page = context.new_page(); watch(page)
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     turns = page.locator("article.turn")
-    quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), page.wait_for_timeout(400))
+    quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), expect(button("Stop speaking")).to_have_count(0, timeout=60_000), page.wait_for_timeout(400))  # Kept, and said to the end.
     link = lambda where, name: page.locator(where).get_by_role("link", name=name, exact=True)
-    def write(words):
-        page.evaluate("sounds.length = captions.length = 0")
-        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+    go, seen, send = ways(page)
+    def write(words): page.evaluate("sounds.length = captions.length = 0"); send(words, aloud=True)
     def pictures(name):
         for theme, width, height in (("light", 320, 568), ("dark", 390, 844), ("light", 1440, 900), ("light", 390, 844)):
             page.set_viewport_size({"width": width, "height": height}); page.emulate_media(color_scheme=theme); page.wait_for_timeout(150)
             page.screenshot(path=OUT / f"care-{name}-{theme}-{width}.png")
             found = {key: value for key, value in page.evaluate(CHECK).items() if value}
             if found: print("look", name, theme, width, found)
-    page.route("**/voice/wait-*", lambda route: route.fulfill(status=404, body=""))  # "Give me a second" is not part of a reply.
     page.goto(APP + "/talk"); expect(page.get_by_text("What’s on your mind today?")).to_be_visible(timeout=60_000)
 
     # In danger: the numbers are there while it speaks, and fit the danger and the country.
     write("crisis, locked in")
     expect(link(".help-now", "Emergency 999")).to_be_visible(timeout=30_000); expect(link(".help-now", "Call 0808 2000 247")).to_be_visible()
-    assert turns.count() == 0, "the numbers only came at the end"; pictures("speaking"); quiet(1)
+    assert turns.count() == 0, "the numbers only came at the end"; pictures("speaking"); quiet(1); go("Chat")
     expect(link(".turn", "Emergency 999")).to_be_visible(); expect(page.get_by_text("988")).to_have_count(0); pictures("after"); step("the right numbers while it speaks, and after")
 
     # One sentence after another, whole, with the same breath between them.
@@ -269,7 +423,7 @@ def care(p):
     def stuck(name, words, title, status):
         if status: page.route("**/api/turns", lambda route: route.fulfill(status=status, json={"error": "limit" if status == 429 else "failed"}) if route.request.method == "POST" else route.continue_())
         else: context.set_offline(True)
-        write(words); expect(page.get_by_text(title)).to_be_visible(timeout=60_000)
+        write(words); expect(seen(title)).to_be_visible(timeout=60_000)
         if fresh:
             # No alarm for an ordinary failure: the numbers are one tap away and not before.
             expect(page.locator('a[href^="tel:"]:visible')).to_have_count(0); expect(page.locator(".help-now")).to_have_count(0); pictures(name)
@@ -299,12 +453,10 @@ def beside(p):
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     turns = page.locator("article.turn")
     quiet = lambda count: (expect(turns).to_have_count(count, timeout=60_000), page.wait_for_timeout(400))
-    def write(words):
-        button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
+    go, seen, write = ways(page)
     def share(path, words):
         button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(path)
-        expect(page.get_by_role("heading", name="Ready to send?")).to_be_visible(timeout=20_000)
-        page.get_by_label("Say what it is").fill(words); button("Send").click()
+        expect(page.locator(".added li")).to_have_count(1, timeout=20_000); page.get_by_label("Type to Lilt").fill(words); button("Send", exact=True).click()
 
     page.goto(APP + "/talk")
     write("give me the steps"); quiet(1)
@@ -328,13 +480,14 @@ def beside(p):
     write("what does https://example.com/guide say"); quiet(4)
     expect(turns.last.get_by_role("button", name="What I looked at")).to_be_visible(); step("a page they linked")
 
-    write("hello there"); expect(page.locator(".caption i.on").nth(3)).to_be_attached(timeout=30_000)
+    write("hello there", aloud=True); expect(page.locator(".caption i.on").nth(3)).to_be_attached(timeout=30_000)
     button("Jump in").click(); expect(button("Stop and send")).to_be_visible(); page.wait_for_timeout(1500); button("Stop and send").click(); quiet(6)
     asked = [c for c in calls() if c.get("name") == "turn"][-1]["text"]
     heard = re.search(r"You: (I can read[^\n]*)… \(they stopped you here", asked)
     assert heard and 4 <= len(heard[1].split()) < 20, asked[-600:]
     step(f"cutting in: Lilt knows they only heard “{heard[1]}”")
 
+    go("Chat")
     for width, height, theme in ((320, 640, "light"), (390, 844, "dark"), (1280, 800, "light")):
         page.set_viewport_size({"width": width, "height": height}); page.emulate_media(color_scheme=theme)
         for at, name in ((0, "steps"), (2, "numbers")):
@@ -357,8 +510,7 @@ def made(p):
     button = lambda name, **more: last.get_by_role("button", name=name, **more)
     def write(words):
         nonlocal count
-        page.get_by_role("button", name="Type", exact=True).click(); page.get_by_label("Type to Lilt").fill(words); page.keyboard.press("Enter")
-        count += 1; expect(turns).to_have_count(count, timeout=60_000)
+        ways(page)[2](words); count += 1; expect(turns).to_have_count(count, timeout=60_000)
     def ask(kind, title):
         write(f"make {kind}"); expect(last.get_by_role("heading", name=title)).to_be_visible(timeout=40_000); page.wait_for_timeout(400)
     def ended(): page.wait_for_timeout(700)  # What they did is saved shortly after.
@@ -428,16 +580,16 @@ def sounds(p):
     page = context.new_page(); watch(page); turns = page.locator("article.turn")
     button = lambda name, **more: page.get_by_role("button", name=name, **more)
     live = lambda: page.evaluate("window.opened.flatMap((stream) => stream.getTracks()).filter((track) => track.readyState === 'live').length")
-    page.goto(APP + "/talk")
-    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(piano); button("Send").click(); expect(turns).to_have_count(1, timeout=60_000)
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("make music"); page.keyboard.press("Enter")
+    page.goto(APP + "/talk"); go, seen, write = ways(page); go("Chat")
+    button("Add", exact=True).click(); page.locator("input[type=file]").set_input_files(piano); button("Send", exact=True).click(); expect(turns).to_have_count(1, timeout=60_000)
+    write("make music")
     made = turns.last.locator(".made"); expect(made.get_by_role("heading", name="Two hands together")).to_be_visible(timeout=60_000)
     clip = turns.first.locator(".print"); music = made.locator(".transport .play")
 
     music.click(); expect(music).to_have_accessible_name("Stop"); clip.get_by_role("button").click()
     expect(clip.get_by_role("button")).to_have_accessible_name("Stop"); expect(music).not_to_have_accessible_name("Stop", timeout=800)  # Long before it would end by itself.
     music.click(); expect(music).to_have_accessible_name("Stop"); expect(clip.get_by_role("button")).not_to_have_accessible_name("Stop", timeout=800)
-    button("Type", exact=True).click(); page.get_by_label("Type to Lilt").fill("slow hello")
+    page.get_by_label("Type to Lilt").fill("slow hello")
     page.evaluate("() => { window.heard = []; const pause = HTMLMediaElement.prototype.pause; HTMLMediaElement.prototype.pause = function () { window.heard.push('paused'); return pause.call(this) } }")
     clip.get_by_role("button").click(); expect(clip.get_by_role("button")).to_have_accessible_name("Stop"); page.get_by_label("Type to Lilt").press("Enter")
     page.wait_for_timeout(400); assert page.evaluate("window.heard.length") > 0, "a recording goes on while a message is sent"
@@ -450,7 +602,7 @@ def sounds(p):
 
     for _ in range(5):
         button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
-        expect(page.locator(".ready li")).to_have_count(1, timeout=3000); button("Discard").click()
+        expect(page.locator(".added li")).to_have_count(1, timeout=3000); button("Remove your photo").click()
     button("Add", exact=True).click(); button("Take a photo").click(); page.evaluate("window.slow = 1500"); button("Use the front camera").click()
     expect(button("Take the photo")).to_be_disabled(); button("Close", exact=True).click(); page.wait_for_timeout(2000); assert live() == 0, "the camera is open after Close"
     step("a photo taken the moment the button allows it, five times, and the camera closes when they do")
@@ -471,7 +623,7 @@ def tried(p):
     piece.get_by_role("button", name="Record my try").click(); expect(piece.get_by_text("Counting in 4")).to_be_visible()
     piece.screenshot(path=OUT / "made-trying.png")
     expect(piece.locator(".trying b")).to_have_text("Recording", timeout=10_000); page.wait_for_timeout(15_000)
-    piece.get_by_role("button", name="Done, send it").click(); count += 1; expect(turns).to_have_count(count, timeout=90_000)
+    piece.get_by_role("button", name="Done", exact=True).click(); expect(page.locator(".added")).to_contain_text("Your try"); page.get_by_role("button", name="Send", exact=True).click(); count += 1; expect(turns).to_have_count(count, timeout=90_000)
     expect(piece.locator(".tries li")).to_have_count(1, timeout=20_000); heard = piece.locator(".tries li").inner_text()
     assert "%" not in heard, heard; made_out = turns.last.locator("dt", has_text="make out").locator("xpath=following-sibling::dd").inner_text(); expect(turns.last.get_by_text("Sounded like")).to_have_count(0)
     step(f"a perfect try is held against the piece: {made_out} made out, and nothing called wrong")
@@ -493,7 +645,7 @@ def tried(p):
 
 
 SCREENS = [
-    ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?state=private"),
+    ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("private", "/talk?private"),
     ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
     ("week", "/patterns"), ("month", "/patterns?period=month"), ("year", "/patterns?period=year"), ("activity", "/patterns/instrument_practice"), ("example", "/patterns?example"), ("example-activity", "/patterns/instrument_practice?example"),
     ("settings", "/settings"), ("privacy", "/privacy"), ("terms", "/terms"),
@@ -506,7 +658,7 @@ CHECK = """() => {
   const name = e => e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '';
   // Seven days across a 320 wide phone can only be 40 each.
   const small = all.filter(e => !e.closest('.days, .keys') && !(e.type === 'checkbox' && e.closest('label')?.getBoundingClientRect().height >= 43.5) && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
-  const wide = [...document.querySelectorAll('.page,.thread,.side,.ready,.sheet,html')].filter(e => e.scrollWidth > e.clientWidth + 1);
+  const wide = [...document.querySelectorAll('.page,.thread,.side,.foot,.voice,.sheet,html')].filter(e => e.scrollWidth > e.clientWidth + 1);
   return { wide: wide.map(e => e.className || e.tagName), small: small.map(e => name(e).slice(0, 30) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height)), nameless: all.filter(e => !name(e).trim()).map(e => e.outerHTML.slice(0, 90)) } }"""
 
 
@@ -615,7 +767,9 @@ def clean(p):
 
 only_stand_in(APP)
 with sync_playwright() as p:
+    if PART in ("all", "new"): new(p)
     if PART in ("all", "flow"): flow(p)
+    if PART in ("all", "views"): views(p)
     if PART in ("all", "care"): care(p)
     if PART in ("all", "beside"): beside(p)
     if PART in ("all", "sounds"): sounds(p)

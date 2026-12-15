@@ -54,6 +54,8 @@ export type Turn = {
   danger: Danger | null;
   country: string | null;
   media: Media[];
+  /** Things from earlier in the talk that Lilt looked at once more for this reply. */
+  looked: string[];
   heard: Observation[];
   activities: Activity[];
   sources: Source[];
@@ -75,11 +77,17 @@ export type TurnRequest = {
   conversation: string;
   text: string;
   media: string[];
+  /** Sent earlier in this talk, to be looked at again. Only where the server kept them, so never in a private talk. */
+  look?: string[];
+  /** False when they only want to read the reply. Then no speech is made. */
+  speak?: boolean;
   zone: string;
   /** Nothing is kept: no history, memory or patterns, and the recording is deleted after the reply. */
   private: boolean;
   /** Only for private talks, which the server cannot look up. */
   earlier?: { you: string; lilt: string }[];
+  /** Only for private talks: a few older messages from its own screen that still matter. */
+  before?: { you: string; lilt: string }[];
   /** The reply they cut in on, and how many of its words had been played. */
   cut?: { turn: string; words: number };
   /** The recording is a try at this, one of the things Lilt made. */
@@ -87,6 +95,9 @@ export type TurnRequest = {
   /** Only for private talks: what is on the screen, newest last. */
   made?: Creation[];
 };
+
+/** POST /api/turns/:id/say. The body is only for private talks, which the server cannot look up. */
+export type SayRequest = { private?: { text: string; careful: boolean } };
 
 /** POST /api/turns/:id/make. The body is only for private talks, which the server cannot look up. */
 export type MakeRequest = { private?: { brief: string; earlier: { you: string; lilt: string }[]; made: Creation[] } };
@@ -98,6 +109,8 @@ export type TurnEvent =
   | { type: "heard"; notes: string[] }
   /** They may be in danger. Comes before the first spoken word, so the numbers are there while Lilt talks. */
   | { type: "help"; danger: Danger; country: string | null }
+  /** The next words of the reply, the moment they are ready, for reading. The same words come again with their sound. */
+  | { type: "text"; text: string }
   /** One spoken piece (base64 WAV) and its words, for captions. Without sound when the voice failed: then it is read. */
   | { type: "voice"; audio: string | null; text: string }
   | { type: "voice-end" }

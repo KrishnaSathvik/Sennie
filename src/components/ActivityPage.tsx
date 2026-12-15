@@ -52,6 +52,7 @@ export function ActivityPage({ kind }: { kind: ActivityKind }) {
     <Shell>
       <main className="page" data-family={FAMILY_OF[kind]}>
         <div>
+          {example ? <ExampleNote /> : null}
           <Link className="link back-link" href={`/patterns?${new URLSearchParams({ ...(span !== "all" && { period: span }), ...(example && { example: "" }) })}`.replace(/\?$/, "")}>
             <BackIcon /> Patterns
           </Link>
@@ -62,7 +63,6 @@ export function ActivityPage({ kind }: { kind: ActivityKind }) {
           ) : found ? (
             <Example.Provider value={found.sample}>
               <div style={{ opacity: stale ? 0.5 : 1 }} aria-busy={stale} key={found.span}>
-                {found.sample ? <ExampleNote /> : null}
                 {found.section ? <Detail section={found.section} /> : <p className="lead">{EMPTY[found.span]}</p>}
               </div>
             </Example.Provider>

@@ -23,7 +23,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
   const router = useRouter();
   const [view, setView] = useState<RecordingView | "missing" | "failed" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState<HTMLElement | null>(null);
 
   const load = useCallback(async () => {
     const response = await api(`recordings/${turnId}`);
@@ -72,7 +72,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
       <main className="page">
         <div>
           <Link className="link back-link" href={`/talk?id=${turn.conversationId}`}>
-            <BackIcon /> The talk
+            <BackIcon /> Conversation
           </Link>
           <h1>{title}</h1>
           <p className="lead">
@@ -85,7 +85,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
                   <span>{item.target ?? nameOf(item)} <EditIcon /></span>
                 </button>
               ))}
-              <button type="button" aria-haspopup="dialog" onClick={() => setMore(true)}>
+              <button type="button" aria-haspopup="dialog" onClick={(event) => setMore(event.currentTarget)}>
                 More
               </button>
             </div>
@@ -146,7 +146,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
           onSaved={() => void load().catch(() => setView("failed"))}
         />
       ) : null}
-      {more ? <MoreSheet turn={turn} onClose={() => setMore(false)} onChange={change} onDelete={() => router.push("/talk")} /> : null}
+      {more ? <MoreSheet turn={turn} from={more} onClose={() => setMore(null)} onChange={change} onDelete={() => router.push("/talk")} /> : null}
     </Shell>
   );
 }

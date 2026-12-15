@@ -12,7 +12,7 @@ import { parseEnv } from "node:util";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const testing = process.argv[2] === "test";
 const more = process.argv.slice(testing ? 3 : 2);
-const GATE_PORT = 4032; // Not 4030 or 4031: those are for the quality tests, which have a limit of their own.
+const GATE_PORT = 4032; // Not 4030, which is what scripts/gate.mjs uses when it is started by itself.
 const STAND_IN_PORT = Number(process.env.STAND_IN_PORT ?? 4010);
 // One person does all of a test, which is far more than a day allows. The real limits are in src/lib/budget.ts.
 const ROOMY = { LILT_DAILY_USD: "2", LILT_NETWORK_DAILY_USD: "50", LILT_APP_DAILY_USD: "100" };

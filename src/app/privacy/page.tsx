@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
-export const metadata: Metadata = { title: "Privacy, Lilt" };
+export const metadata: Metadata = { title: "Privacy policy, Lilt" };
 
 export default function PrivacyPage() {
   return (
@@ -9,49 +9,100 @@ export default function PrivacyPage() {
       <Link className="name" href="/">
         Lilt
       </Link>
-      <h1>Privacy</h1>
+      <h1>Privacy policy</h1>
       <p className="draft">
-        <b>Draft, needs the owner’s legal details.</b> Run by <mark>[company name]</mark>. Contact: <mark>[contact email]</mark>. In effect from <mark>[date]</mark>.
+        <b>Draft. The owner still has to fill in the marked parts and have it reviewed.</b> Lilt is run by <mark>[operator’s legal name and address]</mark>. Privacy questions: <mark>[contact email]</mark>. In effect from <mark>[date]</mark>.
       </p>
 
-      <h2>What happens when you send something</h2>
-      <p>Your recording, video, photo or typed message goes to our server and from there to OpenAI, which works out what was said and how it sounded or looked. OpenAI also writes the reply and makes the voice you hear. The voice is AI. No person is speaking.</p>
-      <p>Along with your message we send a little of what came before, such as your last few turns and, if memory is on, the notes Lilt keeps about you.</p>
-      <p>Once you have had a few talks, we may also send OpenAI a short summary of your patterns so it can write the “Looking back” note.</p>
-
-      <h2>When Lilt looks something up</h2>
-      <p>Only a short search query goes to a search service called Context.dev. Your recording and your conversation do not. If you type a web address and ask about it, that address goes to Context.dev too, so it can fetch the page.</p>
-
-      <h2>When Lilt makes something</h2>
-      <p>Music, quizzes, pictures, files and the rest are made by OpenAI from your talk. If it is about a recording or photo you sent, that can go along again. Playing, changing and downloading them happens on your phone, and so does the tuner: what it hears is not sent or kept.</p>
-
-      <h2>What we keep</h2>
+      <h2>In short</h2>
       <ul>
-        <li>Your recordings, videos and photos, in private storage. Nobody can open them with a plain web address.</li>
-        <li>What you said and typed, what Lilt answered, and what it noticed.</li>
-        <li>What Lilt made for you, how you left it, such as your answers in a quiz, and how your recorded tries went.</li>
-        <li>Measurements such as pace or tempo, when you practise something or ask for them, unless you turn that off. Ordinary talks are not measured. Talks about danger, health or other painful things are never measured, remembered or counted in Patterns.</li>
-        <li>Short notes about you, unless you turn memory off. When you delete one, we keep a scrambled trace of its words, not the words, so Lilt does not write it down again by itself.</li>
-        <li>If it sounds like you may be in danger: what kind, and the country your phone’s clock or your words point to, so the right help numbers show. Nobody is told.</li>
-        <li>Your email, if you add one, and the choices you make in Settings.</li>
-        <li>How much each reply cost us, and a daily count for each account and network address. The address itself is scrambled, not stored as it is.</li>
+        <li>What you share goes to OpenAI so Lilt can understand it and answer.</li>
+        <li>Normal conversations are kept until you delete them. Private ones are not kept.</li>
+        <li>You can turn memory and measuring off, export your data and delete everything in <Link href="/settings">Settings</Link>.</li>
+        <li>Lilt has no ads and no analytics trackers, and nobody is watching your conversations live.</li>
       </ul>
-      <p>When you play something back, your browser gets a link that stops working after five minutes.</p>
 
-      <h2>Private talks</h2>
-      <p>In a private talk we keep no history, notes, patterns or measurements, and your recording is deleted after the reply. It still goes to OpenAI to be understood, and we still count that a reply was made. If a reply fails, the recording waits so you can try again. It is deleted when the retry works or when you tap Discard, and otherwise within about a day.</p>
+      <h2>Four things that are easy to mix up</h2>
+      <dl className="facts">
+        <div>
+          <dt>Conversation context</dt>
+          <dd>What Lilt uses to follow the conversation you’re having now: your last few messages and, in a long conversation, a few earlier ones that still matter, such as how it began, something you asked of it or a correction. It is sent along with each message and is not stored as anything new. It works whether memory is on or off.</dd>
+        </div>
+        <div>
+          <dt>Memory</dt>
+          <dd>Useful details Lilt remembers across conversations: short notes about you, and your earlier conversations it can look back on. Only while memory is on. You can see, change and delete each note in Settings.</dd>
+        </div>
+        <div>
+          <dt>Patterns</dt>
+          <dd>Your activities, and measurements such as pace or tempo, gathered over time while measuring is on.</dd>
+        </div>
+        <div>
+          <dt>Private conversations</dt>
+          <dd>Temporary conversations. Lilt follows one only from what is on the open page, and it adds nothing to your saved history, memory or Patterns. It is still processed by OpenAI, and a recording can be held briefly so a failed reply can be retried, as described below.</dd>
+        </div>
+      </dl>
+
+      <h2>What happens when you share something</h2>
+      <p>Your recording, video, photo or message goes to Lilt’s server and from there to OpenAI. OpenAI’s models work out what was said, how it sounded or looked, write the reply and make the voice. The voice is AI. No person is speaking. If you ask to hear a reply again, or ask about a photo, video or recording from earlier, that goes to OpenAI once more.</p>
+      <p>With each message Lilt also sends its conversation context and, if memory is on, the notes it keeps about you and some of your earlier activity when it helps. It may send OpenAI a short summary of your Patterns to write the “Looking back” note.</p>
+      <p>If something needs looking up, only a short search query goes to a search service called Context.dev. If you give a web address and ask about it, that address goes there too. Your recordings do not.</p>
+      <p>Music, quizzes, pictures and files are made by OpenAI from your conversation, and from a recording or photo when they are about one. Playing and changing them happens in your browser. So does the tuner: what it hears is not sent or kept.</p>
+      <p>OpenAI and Context.dev handle what they receive under their own policies. We can’t delete it from their systems for you. <mark>[Owner: name the hosting, database and email providers and where the data is stored, and link each provider’s policy.]</mark></p>
+
+      <h2>What a normal conversation keeps, and why</h2>
+      <dl className="facts">
+        <div>
+          <dt>Your recordings, videos, photos and messages, and Lilt’s replies</dt>
+          <dd>So you can come back to them. Files sit in private storage, and a link to one stops working after five minutes.</dd>
+        </div>
+        <div>
+          <dt>What Lilt noticed, looked at and made for you</dt>
+          <dd>So it can show you where something came from, and pick up where you left off. This includes your quiz answers and recorded tries.</dd>
+        </div>
+        <div>
+          <dt>Memory: short notes about you</dt>
+          <dd>So you don’t have to explain things twice. Turning memory off stops new notes, stops Lilt using old ones and stops it looking back at other conversations. It still follows the conversation you’re in. When you delete a note we keep a scrambled trace of its words, so Lilt doesn’t write it down again.</dd>
+        </div>
+        <div>
+          <dt>Measurements, such as pace or tempo</dt>
+          <dd>For Patterns. Only when you practice speaking, singing or playing, or ask for it, and only while measuring is on. Conversations about danger, health or other painful things are never measured, remembered or counted in Patterns.</dd>
+        </div>
+        <div>
+          <dt>Signs that you may be in danger</dt>
+          <dd>What kind, and the country your device’s time zone or your words point to, so the right help numbers show. Nobody is told.</dd>
+        </div>
+        <div>
+          <dt>Your email, if you add one, and your choices</dt>
+          <dd>To sign you in and to respect your settings. Without an email, your account lives only in this browser.</dd>
+        </div>
+        <div>
+          <dt>Usage</dt>
+          <dd>What each reply cost, and a daily count for each account and network address, so limits hold. The address is scrambled before it is stored.</dd>
+        </div>
+      </dl>
+      <p>Your browser itself keeps your sign-in, your theme, whether you last used Voice or Chat, whether replies are spoken and, before your first conversation, the preferences you choose. The words of a message you have not finished, or one still being answered, stay in that browser tab until you send them, clear them or close it.</p>
+
+      <h2>Private conversations</h2>
+      <p>A private conversation lives only in the open page, and so does anything you have not sent in it. Lilt follows it from what is on that page and never reads your saved conversations or memory notes for it. Refreshing or closing the page ends it. It adds nothing to your history, memory, measurements or Patterns, and your recording is deleted after the reply. It still goes to OpenAI to be understood, and a search query or web address can still go to Context.dev. We still count that a reply was made and what it cost.</p>
+      <p>If a reply fails, the recording is held so you can retry. It is deleted when the retry works or when you tap Discard, and otherwise within about a day.</p>
+
+      <h2>How long we keep things</h2>
+      <p>A normal conversation stays until you delete it. Uploads that were never sent are removed within about a day. <mark>[Owner: say how long backups and server logs last, and what happens to guest accounts nobody returns to.]</mark></p>
 
       <h2>Your choices</h2>
       <p>
-        In <Link href="/settings">Settings</Link> you can turn memory and measuring off, read, change or delete each note, download everything we hold about you, and delete everything. Deleting removes your recordings and your account, and cannot be undone. Links to your recordings inside a download work for a day.
+        In <Link href="/settings">Settings</Link> you can turn memory and measuring off, change or delete each note, export the data in your account, and delete everything. Links to recordings inside an export work for a day. Deleting everything removes your recordings and your account and can’t be undone. You can also delete one message or one conversation, and what was made from it goes too.
       </p>
-      <p>You can also delete one turn or one talk. What was made from it goes too.</p>
+      <p>
+        <mark>[Owner, with legal review: rights under local law such as GDPR or CCPA, the legal basis for processing, and how to make a request.]</mark>
+      </p>
 
       <h2>Other people</h2>
-      <p>If someone else can be heard or seen in what you send, ask them first. They should agree to it.</p>
+      <p>If someone else can be heard or seen in what you share, ask them first.</p>
 
       <footer>
         <Link href="/terms">Terms</Link>
+        <Link href="/settings">Settings</Link>
         <Link href="/talk">Open Lilt</Link>
       </footer>
     </main>

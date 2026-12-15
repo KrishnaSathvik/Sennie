@@ -52,6 +52,7 @@ export function PatternsApp() {
     <Shell>
       <main className="page">
         <div>
+          {example ? <ExampleNote /> : null}
           {view?.sample && !example ? null : <Periods options={PERIODS} chosen={period} onChoose={(item) => router.replace(`/patterns?period=${item}${example ? "&example" : ""}`, { scroll: false })} />}
           {failed ? (
             <>
@@ -79,14 +80,13 @@ export function PatternsApp() {
 function Nothing() {
   return (
     <div className="nothing">
-      <h1>See what unfolds.</h1>
-      <p className="lead">As you talk, practice, learn and create with Lilt, this space becomes a reflection of what you’ve been doing.</p>
-      <p className="lead">Start a conversation to begin your history.</p>
+      <h1>Nothing here yet.</h1>
+      <p className="lead">Once you’ve talked, practiced or made something with Lilt, this page shows what you did, when, and how it changed. Private conversations never count.</p>
       <Link className="btn" href="/talk">
         Start a conversation
       </Link>
       <Link className="link" href="/patterns?example">
-        See a made-up example
+        Preview an example
       </Link>
     </div>
   );
@@ -97,9 +97,12 @@ export const readPatterns = async (period: Period, example: boolean) =>
   (example ? null : await read<PatternsView>(`patterns?${new URLSearchParams({ period, zone: zone() })}`)) ?? samplePatterns(localMoment(zone()).day, period);
 
 export const ExampleNote = () => (
-  <p className="example">
-    This is a made-up example, not yours. <Link href="/patterns">Back to your Patterns</Link>
-  </p>
+  <div className="example" role="note">
+    <p>
+      <b>Example</b> Made-up data, not yours.
+    </p>
+    <Link href="/patterns">Exit example</Link>
+  </div>
 );
 
 export function Waiting({ title }: { title?: string }) {
@@ -128,14 +131,13 @@ export function Periods<T extends keyof typeof NAMES>({ options, chosen, onChoos
 
 function View({ view }: { view: PatternsView }) {
   const [only, setOnly] = useState<Family | null>(null);
-  const { overview, period, sample } = view;
+  const { overview, period } = view;
   const titles = new Map(
     view.sections.flatMap((section) => section.widgets.flatMap((widget) => (widget.type === "sessions" ? widget.items.map((item) => [item.turnId, `${item.title}, ${dateLabel(item.at)}`] as const) : []))),
   );
   const sections = view.sections.filter((section) => only === null || FAMILY_OF[section.kind] === only);
   return (
     <>
-      {sample ? <ExampleNote /> : null}
       <h1>{view.headline}</h1>
       {overview.conversations > 0 ? <Overview overview={overview} period={period} /> : <p className="lead">Talk to Lilt, or show it something, and it turns up here.</p>}
       <TimeChart view={view} today={localMoment(zone()).day} only={only} onOnly={setOnly} />
@@ -161,7 +163,7 @@ function View({ view }: { view: PatternsView }) {
       ) : null}
       {sections.length > 0 ? (
         <section>
-          <h2>What you did</h2>
+          <h2>Your activities</h2>
           <p className="lead">Open one for its charts, goals and recordings.</p>
           <ul className="cards">
             {sections.map((section) => (
@@ -174,7 +176,7 @@ function View({ view }: { view: PatternsView }) {
       ) : null}
       {view.practice && only === null ? <Practice practice={view.practice} /> : null}
       <p className="soft small foot">
-        Only you can see this. Turn it off or delete it any time in <Link href="/settings">Settings</Link>.
+        Only your account can open this page. Turn measuring off or delete your data any time in <Link href="/settings">Settings</Link>.
       </p>
     </>
   );
@@ -217,7 +219,7 @@ function Overview({ overview, period }: { overview: PatternsView["overview"]; pe
   const tiles: { label: string; value: string; by: keyof Totals; text: (value: number) => string }[] = [
     { label: period === "week" ? `of ${days.length} days with Lilt` : overview.activeDays === 1 ? "day with Lilt" : "days with Lilt", value: String(overview.activeDays), by: "activeDays", text: String },
     ...(seconds > 0 ? [{ label: "recorded", value: duration(seconds), by: "seconds" as const, text: duration }] : []),
-    { label: overview.conversations === 1 ? "talk" : "talks", value: String(overview.conversations), by: "conversations", text: String },
+    { label: overview.conversations === 1 ? "conversation" : "conversations", value: String(overview.conversations), by: "conversations", text: String },
     { label: overview.recordings === 1 ? "recording" : "recordings", value: String(overview.recordings), by: "recordings", text: String },
   ];
   return (

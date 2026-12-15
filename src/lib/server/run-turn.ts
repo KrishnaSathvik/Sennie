@@ -17,7 +17,7 @@ import { formatMetric, METRICS } from "@/lib/metrics";
 import { expected, noteName, sharpsIn } from "@/lib/score";
 import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
 
-export type MediaRow = Media & { path: string };
+export type MediaRow = Media & { path: string; /** From an earlier message. It stays where it is. */ again?: boolean };
 
 export type Job = {
   id: string;
@@ -29,7 +29,8 @@ export type Job = {
   hour: number;
   /** Where their phone's clock says they are. Only for help numbers. */
   country: string | null;
-  voice: VoiceId;
+  /** Null when nobody wants to hear it. Then no speech is made, and nothing is paid for it. */
+  voice: VoiceId | null;
   memoryOn: boolean;
   isPrivate: boolean;
   background: () => Promise<Background & { made: Creation[] }>;
@@ -88,7 +89,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
     if (!voice.spoken()) throw new Error("Astra wrote no reply");
     answer = { ...answer, reply: speakable(answer.reply) }; // Kept as it was spoken.
     // Astra sometimes copies what was typed. Without a recording nothing was said, and it would show twice.
-    if (!job.media.some((item) => item.kind !== "image")) answer.transcript = "";
+    if (!job.media.some((item) => item.kind !== "image" && !item.again)) answer.transcript = "";
     const shut = answer.danger !== null || answer.sensitive || background.afterDanger;
     // Two different counts of the same notes would only confuse.
     const written = writtenFor(answer, [...(attempt?.numbers ?? []), ...more.numbers.filter((item) => !attempt?.match || item.label !== METRICS.note_count.label)]);
@@ -108,7 +109,8 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       const row = payload(job, answer, more.visits, background.afterDanger);
       if (!must(await db().rpc("save_turn", { p: { ...row, memories: await worthKeeping(job.userId, row.memories) } }))) return null;
       kept = true;
-      if (written || making) must(await db().from("turns").update({ written, making }).eq("id", job.id).select("id"));
+      const looked = job.media.filter((item) => item.again).map((item) => item.id);
+      if (written || making || looked.length > 0) must(await db().from("turns").update({ written, making, looked }).eq("id", job.id).select("id"));
       // The reply is safe by now. If one of these fails, only the extra is missing.
       if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
       if (measured) {
@@ -133,23 +135,25 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
   }
 }
 
-/** Speaks the reply while it is still being written: the first sentence, then the rest, in order. */
-export function speaker(who: VoiceId, send: Send, means: Means) {
-  const voice = openVoice(who, means);
+/** Speaks the reply while it is still being written: the first sentence, then the rest, in order. Without a voice, each sentence goes out as words the moment it is whole. */
+export function speaker(who: VoiceId | null, send: Send, means: Means) {
+  const voice = who && openVoice(who, means);
   const parts: Promise<void>[] = [];
   let spoken = "";
   const say = (words: string, delivery: Delivery) => {
     spoken += words;
     const clean = speakable(words);
     if (!clean) return;
-    const ready = voice.say(clean, delivery);
-    parts.push(Promise.all([ready, parts.at(-1)]).then(([audio]) => send({ type: "voice", audio, text: clean })));
+    send({ type: "text", text: clean }); // To be read at once. Its sound follows, if they want to hear it.
+    const ready = voice ? voice.say(clean, delivery) : null;
+    parts.push(Promise.all([ready, parts.at(-1)]).then(([audio]) => void (voice && send({ type: "voice", audio: audio!, text: clean }))));
   };
   return {
     follow(json: string, known: Danger | null = null) {
       const reply = readStringField(json, "reply");
       if (!reply || spoken.length === reply.value.length) return;
-      const words = reply.done ? reply.value.slice(spoken.length) : spoken ? null : firstSentence(reply.value);
+      const rest = reply.value.slice(spoken.length);
+      const words = reply.done ? rest : spoken && voice ? null : firstSentence(rest);
       if (!words?.trim()) return;
       const delivery = (readStringField(json, "delivery")?.value ?? "even") as Delivery;
       // Hard or urgent: one sentence at a time, so that none is left out.
@@ -158,7 +162,7 @@ export function speaker(who: VoiceId, send: Send, means: Means) {
     },
     spoken: () => parts.length > 0,
     finished: () => Promise.all(parts),
-    close: voice.close,
+    close: () => voice?.close(),
   };
 }
 
@@ -173,7 +177,7 @@ function notesIn(json: string): string[] {
 
 async function fetchMedia(media: MediaRow): Promise<Attachment> {
   const blob = must(await db().storage.from("clips").download(media.path));
-  return { kind: media.kind as MediaKind, type: media.type, seconds: media.seconds, bytes: Buffer.from(await blob.arrayBuffer()) };
+  return { kind: media.kind as MediaKind, type: media.type, seconds: media.seconds, bytes: Buffer.from(await blob.arrayBuffer()), again: media.again };
 }
 
 /** A country they named themselves wins over their phone's clock. */
@@ -224,7 +228,10 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
   const { danger } = answer;
   const shut = danger !== null || answer.sensitive || afterDanger;
   if (shut) answer = { ...answer, activities: [], topics: [], goals: [], memories: danger ? [] : answer.memories.filter((item) => item.asked) };
-  const activities = partsOf(job, answer);
+  // What they shared before was counted then.
+  const now = job.media.filter((item) => !item.again);
+  const before = new Set(job.media.filter((item) => item.again).map((item) => item.id));
+  const activities = partsOf(job, answer).filter((part) => !part.media_id || !before.has(part.media_id));
   return {
     turn: {
       id: job.id,
@@ -232,7 +239,7 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
       user_id: job.userId,
       local_day: job.day,
       local_hour: job.hour,
-      seconds: job.media.reduce((sum, item) => sum + item.seconds, 0),
+      seconds: now.reduce((sum, item) => sum + item.seconds, 0),
       request_text: job.typed,
       transcript: answer.transcript,
       reply: answer.reply,
@@ -242,9 +249,9 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
       country: danger && countryIn(answer.country, job.country),
       sensitive: shut,
     },
-    media: job.media.map((item) => item.id),
+    media: now.map((item) => item.id),
     observations: danger ? [] : observations,
-    activities: activities.length > 0 ? activities : [{ media_id: job.media[0]?.id ?? null, kind: shut ? "personal_conversation" : "other", label: null, title: shut ? "A talk" : "", language: null, ...span(job.media[0], 0, job.media[0]?.seconds ?? null), project: null, target: null, measure: false }],
+    activities: activities.length > 0 ? activities : [{ media_id: now[0]?.id ?? null, kind: shut ? "personal_conversation" : "other", label: null, title: shut ? "A talk" : "", language: null, ...span(now[0], 0, now[0]?.seconds ?? null), project: null, target: null, measure: false }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
     memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ kind: item.kind, content: item.content.trim().slice(0, 300), asked: item.asked }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),
@@ -267,6 +274,7 @@ function privateTurn(job: Job, answer: Answer, visits: Visit[], written: Written
     danger: answer.danger,
     country: answer.danger && countryIn(answer.country, job.country),
     media: [],
+    looked: [],
     heard: observations.map((item) => ({ text: item.description, mediaId: null, startMs: null, endMs: null, uncertainty: item.uncertainty })),
     activities: [],
     sources: visits.flatMap((visit) => visit.found).map((item, index) => ({ ...item, id: `private-${index}`, saved: false })),
@@ -296,7 +304,7 @@ const share = ({ madeOut, written }: Held) => (madeOut / written) * 100;
 /** Holds a recorded try against the notes they were given, with what they had switched off left out. */
 async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promise<Attempt> {
   const what = `It is their try at "${piece.block.title}", which you made.`;
-  const media = job.media.find((item) => item.kind !== "image");
+  const media = job.media.find((item) => item.kind !== "image" && !item.again);
   const tempo = piece.state.tempo ?? piece.block.tempo;
   const reference = expected(piece.block, piece.state.muted ?? [], piece.state.loop, tempo);
   try {
@@ -459,8 +467,9 @@ async function measure(media: MediaRow[], parts: Part[], transcript: string, unt
 }
 
 /** A recording of a message that will not be kept. */
-export async function dropMedia(job: { userId: string; media: { id: string; path: string }[] }): Promise<void> {
-  if (job.media.length === 0) return;
-  await removeFiles(job.media.map((item) => item.path));
-  must(await db().from("media_assets").delete().eq("user_id", job.userId).in("id", job.media.map((item) => item.id)).select("id"));
+export async function dropMedia(job: { userId: string; media: { id: string; path: string; again?: boolean }[] }): Promise<void> {
+  const media = job.media.filter((item) => !item.again);
+  if (media.length === 0) return;
+  await removeFiles(media.map((item) => item.path));
+  must(await db().from("media_assets").delete().eq("user_id", job.userId).in("id", media.map((item) => item.id)).select("id"));
 }

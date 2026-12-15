@@ -72,7 +72,7 @@ export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activit
           <span>Project</span>
           <input value={project} maxLength={120} onChange={(event) => setProject(event.target.value)} />
         </label>
-        <Switch name="Leave out of my patterns" on={excluded} onChange={setExcluded} />
+        <Switch name="Leave out of my Patterns" on={excluded} onChange={setExcluded} />
         {problem ? <p className="problem" role="alert">{problem}</p> : null}
         <button className="btn" disabled={busy}>
           Save
@@ -82,9 +82,9 @@ export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activit
   );
 }
 
-type MoreProps = { turn: Turn; onClose: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type MoreProps = { turn: Turn; from: HTMLElement | null; onClose: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
 
-export function MoreSheet({ turn, onClose, onChange, onDelete }: MoreProps) {
+export function MoreSheet({ turn, from, onClose, onChange, onDelete }: MoreProps) {
   const [step, setStep] = useState<"list" | "moment" | "delete">("list");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -117,20 +117,22 @@ export function MoreSheet({ turn, onClose, onChange, onDelete }: MoreProps) {
   if (step === "moment" && clip) return <MomentSheet turnId={turn.id} media={clip} onClose={onClose} />;
   if (step === "delete") {
     return (
-      <Sheet key="delete" title="Delete this turn?" onClose={onClose}>
-        <p>What you sent, the answer, and everything made from them are removed. This can’t be undone.</p>
+      <Sheet key="delete" title="Delete this message?" onClose={onClose}>
+        <p>What you sent, Lilt’s reply, and everything made from them are removed. This can’t be undone.</p>
         {problem ? <p className="problem" role="alert">{problem}</p> : null}
-        <button className="btn" type="button" disabled={busy} onClick={() => void remove()}>
-          Delete it
-        </button>
-        <button className="btn quiet" type="button" onClick={onClose}>
-          Keep it
-        </button>
+        <div className="answers">
+          <button className="btn" type="button" disabled={busy} onClick={() => void remove()}>
+            Delete it
+          </button>
+          <button className="btn quiet" type="button" onClick={onClose}>
+            Keep it
+          </button>
+        </div>
       </Sheet>
     );
   }
   return (
-    <Sheet key="list" title="This turn" onClose={onClose}>
+    <Sheet key="list" title="Message options" from={from} onClose={onClose}>
       <div className="yesno" role="group" aria-label="Was this helpful?">
         <b>Was this helpful?</b>
         <div>
@@ -158,13 +160,10 @@ export function MoreSheet({ turn, onClose, onChange, onDelete }: MoreProps) {
         ) : null}
         <li>
           <button type="button" onClick={() => setStep("delete")}>
-            Delete this turn
+            Delete this message
           </button>
         </li>
       </ul>
-      <button className="btn quiet" type="button" onClick={onClose}>
-        Close
-      </button>
     </Sheet>
   );
 }
@@ -194,7 +193,7 @@ export function MomentSheet({ turnId, media, start, onClose, onSaved }: { turnId
   if (state === "saved") {
     return (
       <Sheet key="saved" title="Saved" onClose={onClose}>
-        <p role="status">You’ll find this moment on the recording and in your patterns.</p>
+        <p role="status">You’ll find this moment on the recording and in your Patterns.</p>
         <button className="btn" type="button" onClick={onClose}>
           Done
         </button>

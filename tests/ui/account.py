@@ -33,12 +33,12 @@ def phone(browser, words):
 
 def save(page, seen):
     page.goto(APP + "/settings")
-    page.get_by_role("button", name="Save my talks").click()
+    page.get_by_role("button", name="Save your conversations").click()
     page.get_by_label("Email").fill(EMAIL); page.get_by_role("button", name="Send the code").click()
-    box = page.get_by_label(re.compile("Code sent to")); expect(box).to_be_visible(timeout=15_000)
-    box.fill("000000"); page.get_by_role("button", name="Save my talks").last.click()
+    box = page.get_by_label("Code"); expect(box).to_be_visible(timeout=15_000)
+    box.fill("000000"); page.get_by_role("button", name="Confirm").click()
     expect(page.get_by_text("That code didn’t work")).to_be_visible(timeout=15_000)
-    box.fill(code(seen)); page.get_by_role("button", name="Save my talks").last.click()
+    box.fill(code(seen)); page.get_by_role("button", name="Confirm").click()
     expect(page.get_by_text(EMAIL).first).to_be_visible(timeout=20_000)
 
 
@@ -51,7 +51,7 @@ with sync_playwright() as p:
     for page in (first, second):
         page.goto(APP + "/talk"); page.get_by_role("button", name="Menu").click()
         for words in ("first phone", "second phone"):
-            page.get_by_label("Search your talks").fill(words); expect(page.locator(".side li, .side a").filter(has_text=re.compile("note", re.I)).first).to_be_visible(timeout=10_000)
+            page.get_by_label("Search your conversations").fill(words); expect(page.locator(".side li, .side a").filter(has_text=re.compile("note", re.I)).first).to_be_visible(timeout=10_000)
     print("ok both phones show both talks")
     second.goto(APP + "/settings"); second.get_by_role("button", name="Delete everything").click()
     second.get_by_role("dialog").get_by_role("button", name="Delete everything").click()

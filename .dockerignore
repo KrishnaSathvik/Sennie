@@ -3,6 +3,8 @@ node_modules
 .next-test
 .git
 .env*
+internal
+quality-results
+screenshots
+tests
 *.mp4
-design
-docs

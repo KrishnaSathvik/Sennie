@@ -4,28 +4,30 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import { Clip } from "@/components/Clip";
 import { Help } from "@/components/Help";
-import { DownIcon, EditIcon } from "@/components/icons";
+import { DownIcon, EditIcon, SpeakIcon, StopIcon } from "@/components/icons";
 import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
 import { nameOf } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { write } from "@/lib/client/session";
+import type { Saying } from "@/lib/client/spoken";
 import type { Making } from "@/lib/client/use-made";
 import { clock, timeLabel } from "@/lib/client/when";
-import type { Activity, Observation, Source, Turn, Written } from "@/lib/types";
+import type { Activity, Media, Observation, Source, Turn, Written } from "@/lib/types";
 
 // Most talks never need these, so they are fetched when the first one does.
 const Made = dynamic(() => import("@/components/made/Made").then((file) => file.Made));
 const Waiting = dynamic(() => import("@/components/made/Made").then((file) => file.Waiting));
 
 const LONG = 420;
+const NAMES = { image: "photo", video: "video", audio: "recording" };
 
-type Props = { turn: Turn; hidden: boolean; making?: Making; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Lilt looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
 
 /** One thing they said or showed, and what Lilt answered. Nothing of a private talk is stored, so there is nothing to change on it. */
-export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: Props) {
+export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake, onChange, onDelete }: Props) {
   const [shown, setShown] = useState<"heard" | "sources" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
-  const [more, setMore] = useState(false);
+  const [more, setMore] = useState<HTMLElement | null>(null);
   const toggle = (panel: "heard" | "sources") => setShown(shown === panel ? null : panel);
   const sound = turn.media.every((item) => item.kind === "audio");
 
@@ -33,7 +35,17 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
     <article className="turn" aria-label={`At ${timeLabel(turn.createdAt)}`}>
       <div className="you-said">
         {turn.media.map((item) => (
-          <Clip key={item.id} media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
+          <div key={item.id}>
+            <Clip media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
+            <button className="again" type="button" aria-label={`Ask about this ${NAMES[item.kind]} again`} onClick={() => onAgain(item)}>
+              Ask about this
+            </button>
+          </div>
+        ))}
+        {looked.map(({ item, at }) => (
+          <p className="soft small" key={item.id}>
+            With your {NAMES[item.kind]} from {timeLabel(at)}, for Lilt to {item.kind === "audio" ? "hear" : "look at"} again
+          </p>
         ))}
         {turn.request ? <p>{turn.request}</p> : null}
         {turn.transcript ? <LongText text={turn.transcript} /> : null}
@@ -51,6 +63,7 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
           </button>
         ) : null}
         <div className="under">
+          {listen}
           {turn.heard.length > 0 ? (
             <button type="button" aria-expanded={shown === "heard"} onClick={() => toggle("heard")}>
               {sound ? "What I heard" : "What I noticed"} <DownIcon />
@@ -64,12 +77,12 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
           {hidden
             ? null
             : turn.activities.map((activity) => (
-                <button key={activity.id} className="chip" type="button" data-out={activity.excluded} aria-label={`${chipName(activity)}${activity.excluded ? ", left out of your patterns" : ""}. Correct this`} onClick={() => setCorrecting(activity)}>
+                <button key={activity.id} className="chip" type="button" data-out={activity.excluded} aria-label={`${chipName(activity)}${activity.excluded ? ", left out of your Patterns" : ""}. Correct this`} onClick={() => setCorrecting(activity)}>
                   <span>{chipName(activity)} <EditIcon /></span>
                 </button>
               ))}
           {hidden ? null : (
-            <button type="button" aria-haspopup="dialog" onClick={() => setMore(true)}>
+            <button type="button" aria-haspopup="dialog" onClick={(event) => setMore(event.currentTarget)}>
               More
             </button>
           )}
@@ -85,13 +98,31 @@ export function TurnView({ turn, hidden, making, onMake, onChange, onDelete }: P
           onSaved={(saved) => onChange({ ...turn, activities: turn.activities.map((item) => (item.id === saved.id ? saved : item)) })}
         />
       ) : null}
-      {more ? <MoreSheet turn={turn} onClose={() => setMore(false)} onChange={onChange} onDelete={onDelete} /> : null}
+      {more ? <MoreSheet turn={turn} from={more} onClose={() => setMore(null)} onChange={onChange} onDelete={onDelete} /> : null}
     </article>
   );
 }
 
+/** Has one reply read out, or stops it. */
+export function Listen({ turn, saying, disabled, onSay, onStop }: { turn: Turn; saying: Saying | null; disabled: boolean; onSay: () => void; onStop: () => void }) {
+  const mine = saying?.turnId === turn.id ? saying.stage : null;
+  const on = mine === "getting" || mine === "speaking";
+  return (
+    <>
+      <button className="listen" type="button" disabled={disabled} aria-label={on ? "Stop reading this reply" : "Read this reply aloud"} onClick={on ? onStop : onSay}>
+        {on ? <StopIcon /> : <SpeakIcon />} {mine === "getting" ? "Getting the voice" : on ? "Stop" : "Listen"}
+      </button>
+      {mine === "limit" || mine === "failed" ? (
+        <span className="soft small" role="status">
+          {mine === "limit" ? "Today’s limit for speaking is reached." : "That could not be read aloud. Try again."}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
 /** What is easier to read than to hear: the steps, and numbers that were measured. */
-function Beside({ written: { title, items, numbers } }: { written: Written }) {
+export function Beside({ written: { title, items, numbers } }: { written: Written }) {
   return (
     <div className="beside">
       {numbers.length > 0 ? (

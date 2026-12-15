@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { ACTIVITY_KINDS } from "@/lib/activities";
 import { blockSchema } from "@/lib/blocks";
-import { astraMost, costOf, FILE_MOST, fileCost, MAKE_MOST, PICTURE_MOST, spokenSeconds } from "@/lib/budget";
+import { astraCost, astraMost, costOf, FILE_MOST, fileCost, MAKE_MOST, PICTURE_MOST, spokenSeconds } from "@/lib/budget";
 import { DANGERS } from "@/lib/help";
 import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
 import { within, type Means } from "@/lib/server/money";
@@ -68,7 +68,7 @@ export type Answer = z.infer<typeof answerSchema>;
 export type Making = z.infer<typeof makeSchema>;
 export type Delivery = z.infer<typeof delivery>;
 
-export type Attachment = { kind: MediaKind; type: string; seconds: number; bytes: Buffer };
+export type Attachment = { kind: MediaKind; type: string; seconds: number; bytes: Buffer; /** Shared earlier in this talk. They chose it to be looked at once more. */ again?: boolean };
 
 export type Background = {
   when: string;
@@ -78,6 +78,8 @@ export type Background = {
   sessions: string[];
   matches: string[];
   earlier: { you: string; lilt: string }[];
+  /** A few older messages of this talk that still matter: how it began, what they asked of Lilt, what is about the same thing. */
+  before: { you: string; lilt: string }[];
   /** Things Lilt made that are on their screen, one numbered line each. */
   shown: string[];
   /** Today's limits leave nothing for making things. */
@@ -90,8 +92,14 @@ export type Background = {
 
 const block = (title: string, lines: string[]) => lines.length > 0 && `${title}:\n- ${lines.join("\n- ")}`;
 
-const earlierTalk = (turns: Background["earlier"]) =>
-  turns.length > 0 && `Earlier in this talk:\n${turns.map((turn) => `Them: ${turn.you}\nYou: ${turn.lilt}`).join("\n")}`;
+const exchanges = (turns: Background["earlier"]) => turns.map((turn) => `Them: ${turn.you}\nYou: ${turn.lilt}`).join("\n");
+const earlierTalk = (turns: Background["earlier"], before: Background["before"] = []) =>
+  [
+    before.length > 0 && `From further back in this talk, picked because it may still matter (shortened, with gaps between):\n${exchanges(before)}`,
+    turns.length > 0 && `Earlier in this talk:\n${exchanges(turns)}`,
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 
 const onTheScreen = (shown: string[]) => shown.length > 0 && `On their screen, made by you:\n${shown.join("\n")}`;
 
@@ -115,11 +123,11 @@ export async function listen(
     block("Known names of topics, pieces and projects", background.names),
     block("Lately", background.sessions),
     block("Older talks that may matter", background.matches),
-    earlierTalk(background.earlier),
+    earlierTalk(background.earlier, background.before),
     onTheScreen(background.shown),
     nothingLeft(background.full),
     attempt && `They just recorded a try. ${attempt}`,
-    ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}`),
+    ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}${item.again ? `. Not new: they shared it earlier in this talk and want you to ${item.kind === "audio" ? "listen to" : "look at"} it again now. Answer from it, and leave it out of transcript and activities` : ""}`),
     typed ? `They typed: ${typed}` : "They typed nothing. Take it from the attachments.",
   ];
   const uploaded: string[] = [];
@@ -157,7 +165,7 @@ export function replyWith(
   const text = [
     background.help,
     block("What you remember about them", background.memories),
-    earlierTalk(background.earlier.slice(-3)),
+    earlierTalk(background.earlier.slice(-3), background.before),
     onTheScreen(background.shown),
     nothingLeft(background.full),
     `They typed: ${typed || "(nothing)"}`,
@@ -195,7 +203,7 @@ export function draw(describe: string, { purse, until }: Means): Promise<Buffer>
 /** One file, made by code that runs at OpenAI and never here. */
 export async function makeFile(name: string, task: string, { purse, until }: Means): Promise<Buffer> {
   type Cited = { type: string; container_id?: string; file_id?: string; filename?: string };
-  type Filed = { output?: { type: string; content?: { annotations?: Cited[] }[] }[]; usage?: { input_tokens: number; output_tokens: number } };
+  type Filed = { output?: { type: string; content?: { annotations?: Cited[] }[] }[]; usage?: Parameters<typeof astraCost>[0] };
   const text = `Name: ${name}\n\nTask: ${task}`;
   const service = `${MODEL} with a container`;
   const answer = await purse.pay(service, fileCost(Buffer.byteLength(FILE_PROMPT + text)), async (report) => {
@@ -214,7 +222,7 @@ export async function makeFile(name: string, task: string, { purse, until }: Mea
       { signal: within(until, PATIENCE) },
     );
     const filed = (await response.json()) as Filed;
-    if (filed.usage) report({ service, input: filed.usage.input_tokens, output: filed.usage.output_tokens, microUsd: filed.usage.input_tokens * 8 + filed.usage.output_tokens * 40 + FILE_MOST.container });
+    if (filed.usage) report({ service, input: filed.usage.input_tokens, output: filed.usage.output_tokens, microUsd: astraCost(filed.usage) + FILE_MOST.container });
     return filed;
   });
   const cited = (answer.output ?? []).flatMap((item) => item.content ?? []).flatMap((part) => part.annotations ?? []).filter((item) => item.type === "container_file_citation");
@@ -289,9 +297,8 @@ async function ask<T extends z.ZodType>(
       if (event.type === "response.output_text.delta") onText((json += event.delta));
       if (event.response?.usage) {
         // Also when it stopped early: those words were paid for too.
-        const { input_tokens: input, output_tokens: output } = event.response.usage;
-        // $8 and $40 per million tokens, so 8 and 40 millionths of a dollar each.
-        report({ service: MODEL, input, output, microUsd: input * 8 + output * 40 });
+        const { usage } = event.response;
+        report({ service: MODEL, input: usage.input_tokens, output: usage.output_tokens, microUsd: astraCost(usage) });
       }
       if (event.type === "response.completed") finished = true;
       else if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") {
@@ -303,7 +310,7 @@ async function ask<T extends z.ZodType>(
   });
 }
 
-type ServerEvent = { type: string; delta?: string; response?: { usage?: { input_tokens: number; output_tokens: number } | null } };
+type ServerEvent = { type: string; delta?: string; response?: { usage?: Parameters<typeof astraCost>[0] | null } };
 
 async function* serverEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<ServerEvent> {
   const decoder = new TextDecoder();

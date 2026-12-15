@@ -1,15 +1,28 @@
+# Secrets and local settings
 .env
-.env.local
-.env*.local
+.env.*
+!.env.example
+
+# Installed and built
 node_modules
 .next
 .next-test
-.lilt-spent.json
 out
 dist
 .vercel
 *.tsbuildinfo
+__pycache__
+
+# Local services and what they leave behind
 supabase/.temp
 supabase/.branches
-quality-results
-__pycache__
+.lilt-spent.json
+*.log
+
+# Notes, results and recordings that stay on this computer
+/internal
+/quality-results
+.playwright-mcp
+.claude
+.cursor
+.DS_Store

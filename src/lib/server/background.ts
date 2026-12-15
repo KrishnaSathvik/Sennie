@@ -6,6 +6,7 @@ import type { Creation } from "@/lib/blocks";
 import { countryOf, helpInWords } from "@/lib/help";
 import { claimFor, listed, onScreen } from "@/lib/server/creations";
 import { heardPart, notThere } from "@/lib/reply-stream";
+import { pickOlder, RECENT, type Older } from "@/lib/context";
 
 /** Words to search with, safe to put in a query. */
 const wordsIn = (text: string, shortest: number) => (text.match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => word.length >= shortest).slice(0, 8);
@@ -20,15 +21,19 @@ export async function gatherBackground(
   memoryOn: boolean,
   /** What a private talk says is on its screen. */
   shownHere: Creation[] = [],
+  /** What a private talk picked from its own older messages, on the screen. Nothing saved is read for it. */
+  privateBefore?: Background["before"],
 ): Promise<Background & { made: Creation[] }> {
   const when = new Intl.DateTimeFormat("en-US", { timeZone: zone, dateStyle: "full", timeStyle: "short" }).format(new Date());
   const mine = (table: string, fields: string) => db().from(table).select(fields).eq("user_id", userId);
-  const [talk, made] = earlier ? [earlier, shownHere] : await Promise.all([recent(userId, conversationId), onScreen(userId, conversationId, memoryOn)]);
+  const [{ talk, before }, made] = earlier
+    ? [{ talk: earlier, before: privateBefore ?? [] }, shownHere]
+    : await Promise.all([recent(userId, conversationId, typed), onScreen(userId, conversationId, memoryOn)]);
   const said = earlier ? null : must(await db().from("turns").select("id, crisis").eq("user_id", userId).eq("conversation_id", conversationId).limit(500));
   const here = said && new Set(said.map((row) => row.id as string));
   const always = { when, help: helpInWords(countryOf(zone)), afterDanger: said?.some((row) => row.crisis) ?? false };
   const shown = listed(made, here);
-  if (!memoryOn) return { ...always, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, shown, made };
+  if (!memoryOn) return { ...always, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, before, shown, made };
 
   // Only from talks that may come up by themselves: nothing painful, nothing they left out of their patterns, and
   // nothing whose note they deleted.
@@ -78,49 +83,73 @@ export async function gatherBackground(
       (row) => `${row.created_at.slice(0, 10)}: ${`${row.request_text} ${row.transcript}`.trim().slice(0, 300)} (you said: ${row.reply.slice(0, 200)})`,
     ),
     earlier: talk,
+    before,
     shown,
     made,
   };
 }
 
-async function recent(userId: string, conversationId: string): Promise<Background["earlier"]> {
-  const rows = must(
-    await db()
-      .from("turns")
-      .select("id, request_text, transcript, reply, heard_words, making, observations(description)")
-      .eq("user_id", userId)
-      .eq("conversation_id", conversationId)
-      .order("created_at", { ascending: false })
-      .limit(6),
-  );
+type Row = { id: string; created_at: string; request_text: string; transcript: string; reply: string; heard_words: number | null; making: string | null; observations: { description: string }[] };
+const FIELDS = "id, created_at, request_text, transcript, reply, heard_words, making, observations(description)";
+/** What they said, with what was noticed in it, so "how did I sound?" can be answered later. */
+const theirs = (row: Row) => {
+  const noticed = row.observations.map((item) => item.description).join("; ");
+  return `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`;
+};
+/** How many older messages of one talk are looked through. Enough for a long talk, and the database does the rest. */
+const LOOKED_THROUGH = 300;
+
+/** The last messages of this talk, whole, and a few older ones that still matter. Only this talk, only theirs. */
+async function recent(userId: string, conversationId: string, typed: string): Promise<{ talk: Background["earlier"]; before: Background["before"] }> {
+  const here = () => db().from("turns").select(FIELDS).eq("user_id", userId).eq("conversation_id", conversationId);
+  const rows = must(await here().order("created_at", { ascending: false }).limit(RECENT)) as Row[];
   const promised = rows.filter((row) => row.making).map((row) => claimFor(row.id));
   const working = new Set(promised.length > 0 ? must(await db().from("turn_claims").select("turn_id").in("turn_id", promised)).map((row) => row.turn_id as string) : []);
-  // What it noticed goes along, so "how did I sound?" can be answered a message later.
-  return rows.reverse().map((row) => {
-    const noticed = row.observations.map((item) => item.description).join("; ");
-    return { you: `${`${row.request_text} ${row.transcript}`.trim() || "(shared something)"}${noticed ? ` (you noticed: ${noticed})` : ""}`, lilt: heardPart(row.reply, row.heard_words) + (row.making ? notThere(working.has(claimFor(row.id)) ? "working" : "missing") : "") };
-  });
+  const talk = rows.reverse().map((row) => ({ you: theirs(row), lilt: heardPart(row.reply, row.heard_words) + (row.making ? notThere(working.has(claimFor(row.id)) ? "working" : "missing") : "") }));
+  if (rows.length < RECENT) return { talk, before: [] };
+
+  // Older than those. Nothing painful, nothing whose note they deleted and nothing they left out of their patterns: the same as
+  // for anything brought up by itself.
+  const older = () =>
+    db()
+      .from("turns")
+      .select(`${FIELDS}, activities(excluded)`)
+      .eq("user_id", userId)
+      .eq("conversation_id", conversationId)
+      .lt("created_at", rows[0].created_at) // The oldest of the last ones: rows are oldest first by now.
+      .eq("crisis", false)
+      .eq("sensitive", false)
+      .eq("let_be", false);
+  const [first, latest] = await Promise.all([older().order("created_at").limit(1), older().order("created_at", { ascending: false }).limit(LOOKED_THROUGH)]);
+  const seen = new Set<string>();
+  const all = [...(must(first) as (Row & { activities: { excluded: boolean }[] })[]), ...(must(latest) as (Row & { activities: { excluded: boolean }[] })[]).reverse()]
+    .filter((row) => !row.activities.some((item) => item.excluded) && !seen.has(row.id) && seen.add(row.id))
+    .map((row): Older => ({ id: row.id, you: theirs(row), lilt: heardPart(row.reply, row.heard_words) }));
+  const now = [typed, ...talk.slice(-2).map((turn) => turn.you), talk.at(-1)?.lilt ?? ""].join(" ");
+  return { talk, before: pickOlder(all, now).map(({ you, lilt }) => ({ you, lilt })) };
 }
 
-/** Their own earlier talks about something, for when they ask about it out loud. */
+/** Their own earlier talks about something, for when they ask about it out loud. Older parts of this talk too, but not its last messages: those are there already. */
 export async function recall(userId: string, conversationId: string, about: string): Promise<object[] | string> {
   const words = wordsIn(about, 3);
   // A painful talk could come up by a word it shares with another, so those are never searched.
   const none = "Nothing was found. Talks about something painful or private, or that they left out of their patterns, are never searched. They can open those themselves under earlier talks.";
   if (words.length === 0) return none;
-  const found = must(
-    await db()
+  const [found, last] = await Promise.all([
+    db()
       .from("turns")
-      .select("created_at, request_text, transcript, reply, observations(description), activities(excluded)")
+      .select("id, created_at, request_text, transcript, reply, observations(description), activities(excluded)")
       .eq("user_id", userId)
       .eq("crisis", false)
       .eq("sensitive", false)
-      .neq("conversation_id", conversationId)
       .textSearch("search", words.join(" | "), { config: "simple" })
       .order("created_at", { ascending: false })
-      .limit(20),
-  );
-  const rows = found.filter((row) => !row.activities.some((item) => item.excluded)).slice(0, 5);
+      .limit(20)
+      .then(must),
+    db().from("turns").select("id").eq("user_id", userId).eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(RECENT).then(must),
+  ]);
+  const here = new Set(last.map((row) => row.id as string));
+  const rows = found.filter((row) => !here.has(row.id) && !row.activities.some((item) => item.excluded)).slice(0, 5);
   if (rows.length === 0) return none;
   return rows.map((row) => ({
     date: row.created_at.slice(0, 10),
