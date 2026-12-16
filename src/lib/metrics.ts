@@ -37,11 +37,11 @@ type Rest = Pick<MetricDefinition, "aggregate" | "minimumSamples"> & Partial<Pic
 const define = (id: string, label: string, unit: MetricDefinition["unit"], kinds: readonly ActivityKind[], about: string, method: string, rest: Rest): MetricDefinition =>
   ({ id, label, unit, kinds, about, method, needsTarget: false, needsReference: false, ...rest });
 
-const sum = { aggregate: "sum", minimumSamples: 5 } as const;
-const ratio = { aggregate: "ratio", minimumSamples: 5 } as const;
-const median = { aggregate: "median", minimumSamples: 5 } as const;
-const piece = { aggregate: "median", minimumSamples: 5, needsTarget: true } as const;
-const matched = { aggregate: "mean", minimumSamples: 5, needsTarget: true, needsReference: true } as const;
+const sum = { aggregate: "sum", minimumSamples: 3 } as const;
+const ratio = { aggregate: "ratio", minimumSamples: 3 } as const;
+const median = { aggregate: "median", minimumSamples: 3 } as const;
+const piece = { aggregate: "median", minimumSamples: 3, needsTarget: true } as const;
+const matched = { aggregate: "mean", minimumSamples: 3, needsTarget: true, needsReference: true } as const;
 
 /** Nothing here says whether more or less is better, because we never claim that. */
 export const METRICS: Record<string, MetricDefinition> = Object.fromEntries([

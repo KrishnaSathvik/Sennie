@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Camera } from "@/components/Camera";
 import { Clip } from "@/components/Clip";
+import { Ribbon } from "@/components/Flow";
 import { Help, HelpLink } from "@/components/Help";
 import { AddSheet, ChatBar, countOf } from "@/components/Composer";
 import { BackIcon, CloseIcon, DownIcon, EndIcon, LockIcon, MicIcon, MutedIcon, OpenLockIcon } from "@/components/icons";
@@ -616,7 +617,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
                 {live.words.you || live.words.lilt ? (
                   <CallWords {...live.words} />
                 ) : live.state === "on" ? (
-                  <p className="say">{empty ? "Just start talking." : "Go on, I’m listening."}</p>
+                  <p className="say">{empty ? "I’m listening." : "Go on, I’m listening."}</p>
                 ) : null}
                 {last?.making || (made && !inDanger) ? (
                   <div className="next">
@@ -734,7 +735,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
       ) : sheet === "ask-photo" || sheet === "ask-video" ? (
         <Sheet title="Camera access" onClose={closeAdd}>
           <p>{sheet === "ask-photo" ? "Sennie uses the camera to take the photo you choose to share." : "Sennie uses the camera and microphone to record the video you choose to share."} Nothing is sent until you’ve looked at it and tapped Send.</p>
-          <p>What you send goes to OpenAI to be understood. {hidden ? "In a private conversation it’s deleted after the reply, or within about a day if the reply fails." : "It’s kept in your conversation until you delete it."}</p>
+          <p>What you send goes to OpenAI to be understood. {hidden ? "In a private conversation it’s deleted after the reply, or within about a day if the reply fails." : "It’s kept with your conversation."}</p>
           <div className="answers">
             <button className="btn" type="button" onClick={() => setSheet(sheet === "ask-photo" ? "photo" : "video")}>
               Allow camera
@@ -873,6 +874,7 @@ function newest(turns: Turn[]) {
 function Opener({ hidden }: { hidden: boolean }) {
   return (
     <div className="opener">
+      <Ribbon quiet={hidden} />
       <p className="say">What’s on your mind today?</p>
       {/* Both take their room, so nothing moves when switching. */}
       <div className="which" role="status">

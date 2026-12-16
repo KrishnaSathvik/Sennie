@@ -19,9 +19,10 @@ const screens = [
   ["Patterns, nothing yet", "/patterns"],
   ["Patterns, example week", "/patterns?example"],
   ["Patterns, example month", "/patterns?period=month&example"],
-  ["Patterns, example year", "/patterns?period=year&example"],
+  ["Patterns, example, all time", "/patterns?period=all&example"],
   ["One activity, example", "/patterns/instrument_practice?example"],
   ["Settings", "/settings"],
+  ["Settings, example memory", "/settings?example"],
   ["Privacy", "/privacy"],
   ["Terms", "/terms"],
 ] as const;

@@ -6,7 +6,7 @@ import { badRequest, idForName, notFound, readSection, requeue } from "@/lib/ser
 import { findTurn } from "@/lib/server/turns";
 import type { Period } from "@/lib/types";
 
-const PERIODS: Period[] = ["week", "month", "year"];
+const PERIODS: Period[] = ["week", "month", "all"];
 type Context = { params: Promise<{ id: string }> };
 
 /** Here the segment is a kind, such as singing. Something outside the kinds is other, with its name in ?called=. */
@@ -14,7 +14,7 @@ export const GET = withUser<Context>(async (request, user, { params }) => {
   const { id: kind } = await params;
   if (!isActivityKind(kind)) return notFound();
   const asked = new URL(request.url).searchParams;
-  const period = PERIODS.find((item) => item === asked.get("period")) ?? null;
+  const period = PERIODS.find((item) => item === asked.get("period")) ?? "all";
   const section = await readSection(user.id, kind, asked.get("called"), validZone(asked.get("zone")), period);
   return section ? Response.json(section) : notFound();
 });

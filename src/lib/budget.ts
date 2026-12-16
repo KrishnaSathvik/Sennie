@@ -8,11 +8,13 @@ import type { MediaKind } from "./types.ts";
 export const DAILY = { person: { turns: 40, usd: 0.5 }, network: { turns: 200, usd: 4 }, app: { turns: 2000, usd: 10 } };
 /** At the same time: messages for one person, and everything that asks the AI for everyone. */
 export const AT_ONCE = { person: 1, app: 5 };
+/** Photos, videos and recordings in one message. */
+export const MOST_MEDIA = 4;
 /** Video is shorter: OpenAI publishes no most for what watching it costs, and by our own estimate five minutes would be more than a person's day. */
 export const MEDIA_SECONDS: Record<MediaKind, number> = { audio: 5 * 60, video: 60, image: 0 };
 
 // Astra: $8 for a million tokens in, $10 for those it also writes to its cache, $0.40 for those it reads back, $40 out.
-// Held back as if everything in were written to the cache, which is the dearest it can be.
+// Held back as if everything in were written to the cache, which is the dearest it can be: that something is read back is only known after.
 const ASTRA_IN = 10;
 const ASTRA_OUT = 40;
 // Sound is 20 tokens a second. A photo is at most 3,000 tokens as we send it. Video is our own estimate, not a published most.

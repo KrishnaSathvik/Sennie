@@ -73,14 +73,17 @@ def new(p):
     expect(button("Playful")).to_have_attribute("aria-pressed", "true"); expect(memory).to_have_attribute("aria-checked", "false")
     assert not page.evaluate(key), "looking at Settings made an account"
     page.goto(APP); expect(page.get_by_role("heading", name="See. Listen. Create. Together.")).to_be_visible(); page.wait_for_load_state("networkidle")
-    button("About Sennie").click(); expect(page.get_by_role("link", name="Privacy policy")).to_be_visible(); expect(page.get_by_role("link", name="Terms")).to_be_visible(); page.keyboard.press("Escape")
+    button("About Sennie").click(); about = page.get_by_role("dialog", name="About Sennie")
+    for name, title in (("Privacy policy", "Your privacy"), ("Terms of use", "Terms of use")):
+        about.get_by_role("button", name=name).click(); legal = page.get_by_role("dialog", name=title); expect(legal).to_be_visible(); legal.get_by_role("button", name="Done").click(); expect(legal).to_have_count(0); expect(about).to_be_visible()
+    page.keyboard.press("Escape"); expect(about).to_have_count(0)
     page.get_by_role("link", name="Get started").click(); page.wait_for_url("**/talk"); step("the landing page leads straight to the conversation")
 
     # Nothing moves between the two kinds, and what private means is one tap away.
     place = lambda: [page.locator(where).bounding_box() for where in (".opener", ".say", ".typing")]
     expect(page.locator(".opener")).to_be_visible(); page.wait_for_timeout(500); before = place(); button(TO_PRIVATE).click(); page.wait_for_timeout(400); assert place() == before, "switching moves the screen"; button(TO_NORMAL).click()
-    expect(page.locator(".opener button")).to_have_count(0); page.goto(APP + "/settings"); more = button("How private conversations work"); more.click(); sheet = page.get_by_role("dialog", name="How private conversations work")
-    expect(sheet).to_contain_text("within about a day"); expect(sheet).to_contain_text("OpenAI")
+    expect(page.locator(".opener button")).to_have_count(0); page.goto(APP + "/settings"); more = button("Private conversations", exact=True); more.click(); sheet = page.get_by_role("dialog", name="Private conversations")
+    expect(sheet).to_contain_text("up to about a day"); expect(sheet).to_contain_text("OpenAI")
     for _ in range(6):  # The browser's own controls may have a turn, the page behind may not.
         page.keyboard.press("Tab"); assert page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog')"), "focus left the dialog"
     page.keyboard.press("Escape"); expect(sheet).to_have_count(0); expect(more).to_be_focused(); page.goto(APP + "/talk"); step("a dialog keeps focus inside, closes on Escape and gives focus back")
@@ -301,9 +304,9 @@ def call(p):
             if found: print("look", name, theme, width, found)
 
     # One tap, and it listens. Mute and End are all there is, besides the menu.
-    page.goto(APP + "/talk"); expect(box).to_be_visible(timeout=60_000); start.click(); expect(page.get_by_text("Just start talking.")).to_be_visible(timeout=90_000)
+    page.goto(APP + "/talk"); expect(box).to_be_visible(timeout=60_000); start.click(); expect(page.get_by_text("I’m listening.", exact=True)).to_be_visible(timeout=90_000)
     assert page.locator(".foot button").all_inner_texts() == ["Mute", "End"] or [x.strip() for x in page.locator(".foot button").all_inner_texts()] == ["Mute", "End"], page.locator(".foot button").all_inner_texts()
-    expect(page.get_by_role("button", name=re.compile("Send"))).to_have_count(0); expect(box).to_have_count(0); assert page.evaluate("microphones[0].wanted.audio.echoCancellation") is True
+    expect(page.get_by_role("button", name=re.compile("Send"))).to_have_count(0); expect(box).to_have_count(0); assert page.evaluate("microphones[0].wanted.audio.echoCancellation") is True and page.evaluate("microphones[0].wanted.audio.noiseSuppression") is False
     pictures("ready"); say("Hello I just got home"); expect(page.locator(".rest .yours")).to_have_text(re.compile("Hello I just got home")); expect(page.locator(".rest .say")).to_contain_text("Tell me more"); pictures("words")
     expect(turns).to_have_count(0); page.wait_for_timeout(2000); say("It rained all the way"); expect(turns).to_have_count(1, timeout=20_000); step("one tap and they talk, with only Mute and End")
 
@@ -673,7 +676,7 @@ def tried(p):
     expect(piece.locator(".tries li")).to_have_count(1, timeout=20_000); heard = piece.locator(".tries li").inner_text()
     assert "%" not in heard, heard; made_out = turns.last.locator("dt", has_text="make out").locator("xpath=following-sibling::dd").inner_text(); expect(turns.last.get_by_text("Sounded like")).to_have_count(0)
     step(f"a perfect try is held against the piece: {made_out} made out, and nothing called wrong")
-    page.goto(APP + "/patterns"); expect(page.get_by_role("heading", name="Made with Sennie")).to_be_visible(timeout=20_000); print("  ", page.locator(".practice").locator("xpath=..").inner_text().replace("\n", " | ")); step("it shows on Patterns")
+    page.goto(APP + "/patterns"); expect(page.get_by_role("heading", name="Things you’ve made")).to_be_visible(timeout=20_000); print("  ", page.locator(".practice").locator("xpath=..").inner_text().replace("\n", " | ")); step("it shows on Patterns")
 
     for theme, width in (("light", 320), ("dark", 390), ("light", 390), ("light", 820), ("dark", 1440), ("light", 1440)):
         page.set_viewport_size({"width": width, "height": 900}); page.emulate_media(color_scheme=theme)
@@ -693,7 +696,7 @@ def tried(p):
 SCREENS = [
     ("landing", "/"), ("home", "/talk"), ("chat", "TALK"), ("connecting", "/talk?state=connecting"), ("listening", "/talk?state=listening"), ("thinking", "/talk?state=thinking"), ("replying", "/talk?state=replying"), ("private", "/talk?private"),
     ("permission", "/talk?state=permission"), ("offline", "/talk?state=offline"), ("save", "/talk?state=save"), ("recording", "RECORDING"),
-    ("week", "/patterns"), ("month", "/patterns?period=month"), ("year", "/patterns?period=year"), ("activity", "/patterns/instrument_practice"), ("example", "/patterns?example"), ("example-activity", "/patterns/instrument_practice?example"),
+    ("week", "/patterns"), ("month", "/patterns?period=month"), ("all", "/patterns?period=all"), ("activity", "/patterns/instrument_practice"), ("example", "/patterns?example"), ("example-activity", "/patterns/instrument_practice?example"),
     ("settings", "/settings"), ("privacy", "/privacy"), ("terms", "/terms"),
 ]
 # Sideways scrolling, small targets and controls with no name.
@@ -703,7 +706,7 @@ CHECK = """() => {
   const all = [...document.querySelectorAll('button,a[href],input,select,textarea,summary')].filter(seen);
   const name = e => e.getAttribute('aria-label') || e.labels?.[0]?.innerText || e.innerText || '';
   // Seven days across a 320 wide phone can only be 40 each.
-  const small = all.filter(e => !e.closest('.days, .keys') && !(e.type === 'checkbox' && e.closest('label')?.getBoundingClientRect().height >= 43.5) && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
+  const small = all.filter(e => !e.closest('.days, .weeks, .keys') && !(e.type === 'checkbox' && e.closest('label')?.getBoundingClientRect().height >= 43.5) && !(e.tagName === 'A' && getComputedStyle(e).display === 'inline')).filter(e => { const r = e.getBoundingClientRect(); return r.height < 43.5 || r.width < 43.5 });
   const wide = [...document.querySelectorAll('.page,.thread,.side,.foot,.voice,.sheet,html')].filter(e => e.scrollWidth > e.clientWidth + 1);
   return { wide: wide.map(e => e.className || e.tagName), small: small.map(e => name(e).slice(0, 30) + ' ' + Math.round(e.getBoundingClientRect().width) + 'x' + Math.round(e.getBoundingClientRect().height)), nameless: all.filter(e => !name(e).trim()).map(e => e.outerHTML.slice(0, 90)) } }"""
 
@@ -792,11 +795,9 @@ def drawn(p):
         page.unroute("**/api/activities/*")
         page.goto(APP + "/patterns")
         expect(page.locator(".daycard .rows li").first).to_be_visible()
-        page.locator(".legend button", has_text="Music").click()
-        expect(page.locator(".card")).to_have_count(page.locator('.card[data-family="music"]').count())
         page.locator(".card").first.click(); page.wait_for_url("**/patterns/*period=week")
         expect(page.locator(".stats")).to_be_visible(); page.get_by_role("button", name="All time").click(); page.wait_for_url("**period=all")
-        page.get_by_role("link", name="Patterns", exact=True).last.click(); page.wait_for_url("**/patterns")
+        page.get_by_role("link", name="Patterns", exact=True).last.click(); page.wait_for_url("**/patterns?period=all")
     step("pitch, notes, waiting for measurements, comparing, sliding along a trend, choosing a kind, unknown widgets left out"); browser.close()
 
 

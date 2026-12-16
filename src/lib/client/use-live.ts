@@ -29,6 +29,8 @@ const GATHER_PATIENCE = 2_000;
 const LOST_PATIENCE = 10_000;
 /** Louder than this on the meter is someone talking. */
 const LOUD = 0.14;
+/** Echo removal, so that Sennie does not hear its own voice. No noise removal: it takes away crying, animals and music along with the noise. */
+const CALL_SOUND: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: false, autoGainControl: true };
 /** The pause between two words is not silence yet. */
 const PAUSE = 650;
 
@@ -104,7 +106,7 @@ export function useLive(options: Options) {
     try {
       mine.letGo.push(holdQuiet());
       const audio = await wakeAudio();
-      const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }).catch((error) => {
+      const microphone = await navigator.mediaDevices.getUserMedia({ audio: CALL_SOUND }).catch((error) => {
         console.error("mic", error);
         why = "denied";
         throw error;

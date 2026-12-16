@@ -1,6 +1,7 @@
 import "server-only";
 import { OverLimit, voiceCost, voiceMost } from "@/lib/budget";
 import type { Delivery } from "@/lib/server/astra";
+import { MODELS } from "@/lib/server/models";
 import type { Means } from "@/lib/server/money";
 import { openaiLine } from "@/lib/server/services";
 import { saidAs } from "@/lib/spoken-check";
@@ -8,7 +9,7 @@ import type { VoiceId } from "@/lib/types";
 
 // Only this file knows which voice service is used. The model could hold a conversation of its own. Here it only reads
 // aloud: every piece goes to it without any history, and what it says it said must be what Sennie wrote, or it is not played.
-const VOICE_MODEL = "gpt-realtime-2.1-mini";
+const VOICE_MODEL = MODELS.voice;
 const RATE = 24_000;
 
 const VOICES: Record<VoiceId, { voice: string; manner: string }> = {

@@ -3,7 +3,8 @@ import { localMoment, validZone } from "@/lib/dates";
 import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { countryOf } from "@/lib/help";
-import { holdFor } from "@/lib/budget";
+import { holdFor, MOST_MEDIA } from "@/lib/budget";
+import { appNow } from "@/lib/server/app-now";
 import { networkOf } from "@/lib/server/limits";
 import { claim } from "@/lib/server/money";
 import { roomToMake } from "@/lib/server/make";
@@ -21,7 +22,6 @@ export const maxDuration = 300;
 const DEADLINE = 270_000;
 /** How long a message waits for the one before it, for something being made, or for a place when many people talk at once: 90 seconds. */
 const IN_LINE = 120;
-const MOST_MEDIA = 4;
 
 const bodySchema = z.object({
   id: z.uuid(),
@@ -62,8 +62,8 @@ export const POST = withUser(async (request, user) => {
   const network = networkOf(request);
   const zone = validZone(body.zone);
   const { day, hour } = localMoment(zone);
-  const profile: { voice: VoiceId; memory_enabled: boolean } = must(
-    await db().from("users").upsert({ id: user.id, time_zone: zone }).select("voice, memory_enabled").single(),
+  const profile: { voice: VoiceId; memory_enabled: boolean; insights_enabled: boolean } = must(
+    await db().from("users").upsert({ id: user.id, time_zone: zone }).select("voice, memory_enabled, insights_enabled").single(),
   );
 
   // A retry of a turn that did get through: speak the saved reply again.
@@ -153,11 +153,15 @@ export const POST = withUser(async (request, user) => {
         means: { purse, until },
         background: async () => {
           if (body.cut && !body.private) await markCut(user.id, body.conversation, body.cut);
-          const [known, room] = await Promise.all([
+          const [known, room, now] = await Promise.all([
             gatherBackground(user.id, body.conversation, body.text, zone, body.private ? (body.earlier ?? []) : null, profile.memory_enabled && !body.private, shown as Creation[], body.private ? body.before : undefined),
             roomToMake(user.id, network, holdFor(timed)),
+            appNow(
+              { memory: profile.memory_enabled, measuring: profile.insights_enabled, guest: user.is_anonymous ?? false },
+              { userId: user.id, isPrivate: body.private, message: { typed: body.text !== "", kinds: [...rows, ...kept].map(({ kind }) => kind) }, zone, held: holdFor(timed) },
+            ),
           ]);
-          return { ...known, full: !room };
+          return { ...known, full: !room, now };
         },
       },
       send,

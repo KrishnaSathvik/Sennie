@@ -3,11 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CloseIcon, LockIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
+import { CloseIcon, LockIcon, LogOutIcon, MenuIcon, NewIcon, PatternsIcon, SettingsIcon, SideIcon } from "@/components/icons";
 import { Confirm } from "@/components/Sheet";
 import { privateNow } from "@/lib/client/drafts";
 import { beforeLeaving, type Question } from "@/lib/client/leaving";
-import { announceChange, CHANGED, read, write } from "@/lib/client/session";
+import { logOutAndLeave } from "@/lib/client/log-out";
+import { announceChange, auth, CHANGED, read, write } from "@/lib/client/session";
 import { onTheme, paintBar } from "@/lib/client/theme";
 import { dayLabel } from "@/lib/client/when";
 import type { ConversationSummary } from "@/lib/types";
@@ -21,6 +22,9 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
   const hidden = useSearchParams().has("private") && pathname === "/talk";
   const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState<(Question & { go: () => void }) | null>(null);
+  /** Only with an email. A guest who logged out could never get back in. */
+  const [email, setEmail] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState<{ from: string; busy: boolean } | null>(null);
   // The menu has it too, so only a recording offers it up here.
   const offerNew = pathname.startsWith("/recordings");
 
@@ -28,6 +32,10 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
   useEffect(() => {
     paintBar();
     return onTheme(() => {});
+  }, []);
+  useEffect(() => {
+    const { data } = auth().onAuthStateChange((_event, session) => setEmail((!session?.user.is_anonymous && session?.user.email) || null));
+    return () => data.subscription.unsubscribe();
   }, []);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
@@ -47,6 +55,11 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
     event.preventDefault();
     leave(() => router.push(to));
   };
+  function logOut() {
+    setLeaving((now) => now && { ...now, busy: true });
+    beforeLeaving()?.onYes?.(); // A call or a recording ends first.
+    void logOutAndLeave();
+  }
   const fresh = () => leave(() => void (onNew?.() || router.push("/talk")));
 
   return (
@@ -71,6 +84,11 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
         <Link className="go last" href="/settings" onClick={follow} aria-current={pathname === "/settings" ? "page" : undefined}>
           <SettingsIcon /> Settings
         </Link>
+        {email ? (
+          <button className="go" type="button" aria-haspopup="dialog" onClick={() => setLeaving({ from: email, busy: false })}>
+            <LogOutIcon /> Log out
+          </button>
+        ) : null}
       </aside>
       {open ? <div className="scrim" onClick={() => setOpen(false)} /> : null}
       <div className="main" inert={open}>
@@ -99,6 +117,18 @@ export function Shell({ middle, onNew, children }: { middle?: React.ReactNode; /
             asking.go();
           }}
           onClose={() => setAsking(null)}
+        />
+      ) : null}
+      {leaving ? (
+        <Confirm
+          title="Log out?"
+          text={`Your saved conversations stay in your account. Log back in any time with a code sent to ${leaving.from}. Anything you haven’t sent, and any private conversation, is cleared from this browser.`}
+          yes="Log out"
+          no="Stay logged in"
+          busy={leaving.busy}
+          problem=""
+          onYes={logOut}
+          onClose={() => setLeaving(null)}
         />
       ) : null}
     </div>

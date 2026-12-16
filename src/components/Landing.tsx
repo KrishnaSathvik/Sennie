@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Frequency } from "@/components/Frequency";
 import { InfoIcon } from "@/components/icons";
+import { LegalSheet, type LegalId } from "@/components/Legal";
 import { Sheet } from "@/components/Sheet";
 
 export function Landing() {
   const router = useRouter();
   const info = useRef<HTMLButtonElement>(null);
   const [about, setAbout] = useState(false);
+  const [legal, setLegal] = useState<LegalId | null>(null);
   const [leaving, setLeaving] = useState(false);
 
   function begin(event: React.MouseEvent) {
@@ -44,14 +46,19 @@ export function Landing() {
           <p>Sennie is an AI, and so is its voice. What you share goes to OpenAI to be understood. You choose what is kept.</p>
           <ul className="options">
             <li>
-              <Link href="/privacy">Privacy policy</Link>
+              <button type="button" aria-haspopup="dialog" onClick={() => setLegal("privacy")}>
+                Privacy policy
+              </button>
             </li>
             <li>
-              <Link href="/terms">Terms</Link>
+              <button type="button" aria-haspopup="dialog" onClick={() => setLegal("terms")}>
+                Terms of use
+              </button>
             </li>
           </ul>
         </Sheet>
       ) : null}
+      {legal ? <LegalSheet id={legal} onClose={() => setLegal(null)} /> : null}
     </main>
   );
 }

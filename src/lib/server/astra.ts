@@ -4,16 +4,16 @@ import { ACTIVITY_KINDS } from "@/lib/activities";
 import { blockSchema } from "@/lib/blocks";
 import { astraCost, astraMost, costOf, FILE_MOST, fileCost, MAKE_MOST, PICTURE_MOST, spokenSeconds } from "@/lib/budget";
 import { DANGERS } from "@/lib/help";
+import { MODELS, UNCACHED } from "@/lib/server/models";
 import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
 import { within, type Means } from "@/lib/server/money";
-import { followUpPrompt, listenPrompt, REFLECT } from "@/lib/server/prompts/tasks";
+import { followUpPrompt, listenPrompt } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
 import type { MediaKind } from "@/lib/types";
 
-const MODEL = "gpt-6.3-astra";
+const MODEL = MODELS.astra;
 /** One answer at most. The whole request has a deadline of its own, see src/lib/server/money.ts. */
 const PATIENCE = 150_000;
-const REFLECT_MOST = 1500;
 type Effort = "low" | "medium";
 
 const seconds = z.number().nullable();
@@ -82,6 +82,8 @@ export type Background = {
   before: { you: string; lilt: string }[];
   /** Things Sennie made that are on their screen, one numbered line each. */
   shown: string[];
+  /** How things are in the app now, already in words. */
+  now?: string;
   /** They are talking in a live call, and another voice says the reply to them. */
   live?: boolean;
   /** Today's limits leave nothing for making things. */
@@ -122,6 +124,7 @@ export async function listen(
 ): Promise<Answer> {
   const known = [
     `It is ${background.when} for them.`,
+    background.now,
     background.help,
     block("What you remember about them", background.memories),
     block("Goals they set", background.goals),
@@ -169,6 +172,7 @@ export function replyWith(
   const { observations, intent, transcript, activities, look_up, recall, adjust, make, danger, sensitive } = answer;
   const asked = { open_link: answer.open_link, compare: answer.compare, measure: answer.measure };
   const text = [
+    background.now,
     background.help,
     block("What you remember about them", background.memories),
     earlierTalk(background.earlier.slice(-3), background.before),
@@ -196,7 +200,7 @@ export function make(known: (string | false | null | undefined)[], photos: Attac
 
 /** One picture from words, as PNG. */
 export function draw(describe: string, { purse, until }: Means): Promise<Buffer> {
-  const model = "gpt-image-2.6-flare";
+  const model = MODELS.picture;
   return purse.pay(model, PICTURE_MOST, async (report) => {
     const response = await openai("images/generations", { model, prompt: describe, size: "1024x1024", quality: "medium", n: 1 }, { signal: within(until, 120_000) });
     const { data, usage } = (await response.json()) as { data?: { b64_json?: string }[]; usage?: { input_tokens: number; output_tokens: number } };
@@ -221,6 +225,7 @@ export async function makeFile(name: string, task: string, { purse, until }: Mea
         store: false,
         reasoning: { effort: "low" },
         max_output_tokens: FILE_MOST.tokens,
+        prompt_cache_options: UNCACHED,
         instructions: FILE_PROMPT,
         tools: [{ type: "code_interpreter", container: { type: "auto", memory_limit: "1g" } }],
         tool_choice: "required",
@@ -240,20 +245,6 @@ export async function makeFile(name: string, task: string, { purse, until }: Mea
   return Buffer.from(await file.arrayBuffer());
 }
 
-/** A few sentences about a week or month, from counted facts only. */
-export async function reflect(facts: object, means: Means): Promise<string> {
-  const answer = await ask(
-    "reflection",
-    REFLECT,
-    [{ type: "input_text", text: JSON.stringify(facts) }],
-    z.object({ text: z.string() }),
-    () => {},
-    means,
-    { effort: "low", most: REFLECT_MOST },
-  );
-  return answer.text;
-}
-
 // Detail is named so that a photo has a known most. Left out, one large photo may be ten times as much.
 const photo = (image_url: string) => ({ type: "input_image", image_url, detail: "high" });
 
@@ -266,6 +257,12 @@ async function upload(item: Attachment, until: AbortSignal): Promise<string> {
   const response = await openai("files", form, { signal: within(until, 60_000) });
   return ((await response.json()) as { id: string }).id;
 }
+
+// What never changes goes first, in a message of its own, and is the only thing OpenAI's cache keeps for the next request, whoever
+// that is from. As `instructions` it would come after everything else and be paid in full each time. What people say, send or have
+// saved comes after the mark, so it is never written to the cache. Nothing that changes may go into `instructions` here.
+const fixed = (instructions: string) => ({ role: "developer", content: [{ type: "input_text", text: instructions, prompt_cache_breakpoint: { mode: "explicit" } }] });
+const CACHE = { mode: "explicit", ttl: "30m" };
 
 async function ask<T extends z.ZodType>(
   name: string,
@@ -291,8 +288,8 @@ async function ask<T extends z.ZodType>(
         stream: true,
         reasoning: { effort },
         max_output_tokens: most,
-        instructions,
-        input: [{ role: "user", content }],
+        prompt_cache_options: CACHE,
+        input: [fixed(instructions), { role: "user", content }],
         ...(video ? { tools: [{ type: "video_read", execution: "server" }] } : {}),
         text: { format: { type: "json_schema", name, strict: true, schema } },
       },

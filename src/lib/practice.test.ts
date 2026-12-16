@@ -6,7 +6,7 @@ import { practiceIn, type MadeRecord } from "./practice.ts";
 const quiz: Block = { type: "quiz", title: "Notes", questions: [{ question: "a", choices: ["1", "2"], answer: 0, why: "" }, { question: "b", choices: ["1", "2"], answer: 1, why: "" }] };
 const list: Block = { type: "table", title: "Table", columns: ["a"], rows: [["b"]] };
 const item = (more: Partial<MadeRecord>): MadeRecord => ({
-  root: "r", version: 1, block: quiz, state: {}, used: false, finished: false, conversationId: "c", day: "2026-12-10", usedDay: null, finishedDay: null, tries: [], ...more,
+  root: "r", version: 1, block: quiz, state: {}, used: false, finished: false, turnId: "t", conversationId: "c", day: "2026-12-10", usedDay: null, finishedDay: null, tries: [], ...more,
 });
 const week = (records: MadeRecord[], measured = true) => practiceIn(records, "2026-12-07", "2026-12-13", measured);
 

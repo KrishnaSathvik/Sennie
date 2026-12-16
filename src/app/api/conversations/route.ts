@@ -1,3 +1,4 @@
+import { readTitles } from "@/lib/server/titles";
 import { db, must, withUser } from "@/lib/server/db";
 import type { ConversationSummary } from "@/lib/types";
 
@@ -25,17 +26,13 @@ export const GET = withUser(async (request, user) => {
   }
   let query = db()
     .from("conversations")
-    .select("id, created_at, turns(request_text, transcript, activities(title))")
+    .select("id, created_at")
     .eq("user_id", user.id)
     .order("created_at", { ascending: false })
-    .order("created_at", { referencedTable: "turns" })
-    .limit(1, { referencedTable: "turns" })
     .limit(PAGE);
   if (ids) query = query.in("id", ids.slice(0, 100));
   if (before && !Number.isNaN(Date.parse(before))) query = query.lt("created_at", before);
-  const list: ConversationSummary[] = must(await query).map((row) => {
-    const first = row.turns[0];
-    return { id: row.id, createdAt: row.created_at, title: (first?.activities[0]?.title || first?.request_text || first?.transcript || "A talk").slice(0, 120) };
-  });
-  return Response.json(list);
+  const rows = must(await query);
+  const titles = await readTitles(user.id, rows.map((row) => row.id));
+  return Response.json(rows.map((row): ConversationSummary => ({ id: row.id, createdAt: row.created_at, title: titles.get(row.id) ?? "Conversation" })));
 });

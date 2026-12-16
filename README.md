@@ -57,7 +57,7 @@ It is all the same conversation. A call begins with what was said before it, and
 
 **Pick up where you left off.** With memory on, Sennie keeps short notes about what you tell it across conversations, and you can read, correct or delete each one.
 
-**See your patterns.** The Patterns page shows what you have spent time on and how measured things, such as tempo or speaking pace, have changed. It has no mood scores, no streaks and no verdicts. A trend only appears after enough recordings of the same kind.
+**See your patterns.** The Patterns page shows what you have spent time on, how you use Sennie, what you have made together, and how measured things, such as tempo or speaking pace, have changed. Everything on it is counted from what was saved. No AI writes it, and opening it costs nothing. It has no mood scores, no streaks and no verdicts. A trend only appears after three recordings of the same piece, measured the same way.
 
 ![Talking with Sennie on a phone, in the dark theme](screenshots/phone-voice.png)
 
@@ -65,7 +65,7 @@ It is all the same conversation. A call begins with what was said before it, and
 
 ## Privacy controls
 
-Four things are kept apart, in the app and in the privacy policy:
+Four things are kept apart:
 
 - **Conversation context** is what Sennie uses to follow the conversation you're having: the last few messages and a few relevant earlier ones from the same conversation. It works whether memory is on or off.
 - **Memory** is useful details remembered across conversations. You can see, edit and delete each note, or turn memory off.
@@ -81,7 +81,7 @@ Four things are kept apart, in the app and in the privacy policy:
 | Patterns | When measuring is on | When measuring is on | No |
 | Sent to OpenAI to be answered | Yes | Yes | Yes |
 
-A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.
+A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Without an account, everything saved is deleted after 90 days without a visit. With an email it stays until you delete it. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.
 
 Sennie has no ads and no analytics trackers.
 
@@ -170,7 +170,7 @@ What happens in a live call:
 1. The browser sends its side of a WebRTC connection to the server. The server opens the call with your recent messages, a few relevant earlier ones and, when memory is on, relevant notes. From then on the sound goes directly between the browser and OpenAI. API keys stay on the server.
 2. The server has its own line into the call. It reads the words, sends what matters to Astra, and gives the answer back to the voice to say.
 3. A small model checks each thing you say for danger. If there is any, help numbers appear at once and Astra's careful answer is read word for word. OpenAI may end a call by itself when someone talks about suicide. Then the numbers stay, the answer is finished in writing, and the Realtime API reads it out.
-4. Each exchange is saved as text, unless the conversation is private. The sound is not kept.
+4. Each exchange is saved as text, with how long the call lasted, unless the conversation is private. The sound is not kept.
 5. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes move from one server request to the next without a break.
 
 Why each part exists:
@@ -237,6 +237,7 @@ node --env-file=.env.development.local tests/live.mjs            # live calls, a
 node --env-file=.env.development.local tests/measure.mjs         # with the worker running
 python3 tests/ui/run.py /tmp/sennie-pictures                       # needs Playwright for Python, and the worker
 python3 tests/ui/account.py
+python3 tests/ui/patterns.py /tmp/sennie-patterns                # Patterns for nine different people
 ```
 
 ## Deploy
@@ -269,7 +270,7 @@ Sennie is an early version, and not everything has had the same amount of testin
 - It has been tested in desktop and phone-sized browsers, not yet on real phones.
 - Picking earlier messages in a long conversation works by matching words, so it can miss something said in other words.
 - A file you added but had not sent is lost if the page reloads. Sennie says so, and you add it again.
-- A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.05. The default daily limit of $0.50 a person is used up in well under ten minutes.
+- A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.015 to $0.02, or $0.065 when nobody has used Sennie for half an hour and its instructions have to be read in full. The default daily limit of $0.50 a person is used up in well under ten minutes.
 - In a call, only what is handed to Astra can become a memory, an activity or something on screen. Small talk is kept as text only. The saved text of those answers is what Astra wrote, and the voice may say it in slightly different words.
 - Music belongs in a recording, not in a call. Sound in a call is cleaned up for speech.
 - It can mishear, misread and be wrong. Check anything that matters.

@@ -7,10 +7,12 @@ import { RECENT } from "@/lib/context";
 import { localMoment } from "@/lib/dates";
 import { Exchanges, tidy, voiced, type Exchange, type Piece } from "@/lib/exchanges";
 import { countryOf, DANGERS, PLAIN_HELP, type Danger } from "@/lib/help";
+import { appNow, type Settings } from "@/lib/server/app-now";
 import type { Background } from "@/lib/server/astra";
 import { gatherBackground } from "@/lib/server/background";
 import { db, must } from "@/lib/server/db";
 import { roomToMake } from "@/lib/server/make";
+import { MODELS, UNCACHED } from "@/lib/server/models";
 import { livePrompt, WATCH } from "@/lib/server/prompts/live";
 import { runTurn } from "@/lib/server/run-turn";
 import { openai, openaiCall } from "@/lib/server/services";
@@ -19,8 +21,8 @@ import type { CallEvent, Turn, TurnEvent, VoiceId } from "@/lib/types";
 
 // A live call. The browser talks with the voice model directly. This side has a line of its own into the same call: it reads
 // along, has Astra answer what the voice hands over, watches for danger, saves what was said, pays, and hangs up.
-const MODEL = "gpt-live-1.1";
-const WATCHER = "gpt-5.6-luna";
+const MODEL = MODELS.live;
+const WATCHER = MODELS.watcher;
 const VOICES: Record<VoiceId, string> = { calm: "marin", playful: "coral", neutral: "cedar" };
 
 const SECOND = 1000;
@@ -37,9 +39,12 @@ const SETTLE = 450;
 const ANSWER_PATIENCE = 120 * SECOND;
 
 export type Talk = {
+  /** The whole call, over all its stretches, and when its line was opened. */
+  call: { id: string; began: number };
   /** The claim that pays for this stretch of the call. */
   id: string;
   userId: string;
+  settings: Settings;
   network: string;
   conversationId: string;
   isPrivate: boolean;
@@ -54,6 +59,7 @@ export type Talk = {
 
 /** Where a call is when it moves to the next request. Signed, so that nobody can take over a call that is not theirs. */
 const passSchema = z.object({ session: z.string(), user: z.string(), conversation: z.string(), private: z.boolean(), claim: z.uuid(), seconds: z.number(), you: z.number(), lilt: z.number(), danger: z.boolean(), until: z.number(),
+  call: z.object({ id: z.uuid(), began: z.number() }),
   /** What came in while the call was moving: the next request begins with it. */
   tail: z.array(z.object({ who: z.enum(["you", "lilt"]), text: z.string(), start: z.number(), end: z.number() })),
   asked: z.string().nullable(),
@@ -78,7 +84,9 @@ export function readPass(given: string, userId: string): Pass | null {
 const gather = (talk: Talk, words: string) =>
   gatherBackground(talk.userId, talk.conversationId, words, talk.zone, talk.isPrivate ? talk.earlier.slice(-RECENT) : null, talk.memoryOn, talk.made, talk.isPrivate ? talk.before : undefined);
 
-const MOST_KNOWN = 9000;
+const nowIn = ({ settings, userId, isPrivate, zone }: Talk) => appNow(settings, { userId, isPrivate, message: null, zone, held: LIVE_AHEAD * LIVE_SECOND });
+
+const MOST_KNOWN = 10_000;
 const MOST_SAID = 700;
 /** What the voice knows when the call begins: the same as Astra, but short, because it carries it through the whole call. */
 function openingOf(background: Background): object[] {
@@ -86,13 +94,14 @@ function openingOf(background: Background): object[] {
   const told = background.before.map(({ you, lilt }) => `Them: ${you}\nYou: ${lilt}`).join("\n");
   const known = [
     `It is ${background.when} for them.`,
+    background.now,
     background.help,
     part("What you remember about them", background.memories),
     part("Goals they set", background.goals),
     part("Lately", background.sessions.slice(0, 4)),
     told && `From further back in this talk:\n${told}`,
     background.shown.length > 0 && `On their screen, made by you:\n${background.shown.join("\n")}`,
-    background.earlier.length > 0 ? "The talk so far follows. Go on from it, and do not greet them as if it were new." : "The talk starts now. Wait for them to speak first.",
+    background.earlier.length > 0 ? "The talk so far follows. Go on from it, and do not greet them as if it were new." : "The talk starts now. Let them begin, with words or with any other sound.",
   ];
   const message = (role: string, text: string) => ({ type: "message", role, content: [{ type: role === "assistant" ? "output_text" : "input_text", text }] });
   return [
@@ -103,7 +112,8 @@ function openingOf(background: Background): object[] {
 
 /** Opens a call and gives back what the browser needs to connect to it. From here on it costs money. */
 export async function openCall(talk: Talk, voice: VoiceId, offer: string): Promise<{ session: string; answer: string }> {
-  const background = await gather(talk, "");
+  const [known, now] = await Promise.all([gather(talk, ""), nowIn(talk)]);
+  const background = { ...known, now };
   const response = await openai(
     "live/sessions",
     {
@@ -153,7 +163,7 @@ async function watch(said: string, before: string, purse: Purse): Promise<Watche
     purse.pay(WATCHER, Math.ceil(watchCost((WATCH.length + text.length + 800) / 2, WATCH_MOST)), async (report) => {
       const response = await openai(
         "responses",
-        { model: WATCHER, store: false, reasoning: { effort: "low" }, max_output_tokens: WATCH_MOST, instructions: WATCH, input: [{ role: "user", content: [{ type: "input_text", text }] }], text: { format: { type: "json_schema", name: "watch", strict: true, schema } } },
+        { model: WATCHER, store: false, reasoning: { effort: "low" }, max_output_tokens: WATCH_MOST, prompt_cache_options: UNCACHED, instructions: WATCH, input: [{ role: "user", content: [{ type: "input_text", text }] }], text: { format: { type: "json_schema", name: "watch", strict: true, schema } } },
         { signal: AbortSignal.timeout(8 * SECOND) },
       );
       const { output = [], usage } = (await response.json()) as { output?: { type: string; content?: { text?: string }[] }[]; usage?: { input_tokens: number; output_tokens: number } };
@@ -164,6 +174,9 @@ async function watch(said: string, before: string, purse: Purse): Promise<Watche
     .catch(once)
     .catch((error) => (console.error("watch", String(error)), null));
 }
+
+/** Seconds since the line was opened. Not what is paid for: that has a least of its own. */
+const connected = (talk: Talk) => Math.max(0, (Date.now() - talk.call.began) / SECOND);
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -287,11 +300,11 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
           memoryOn: talk.memoryOn,
           isPrivate: talk.isPrivate,
           practice: null,
-          call: talk.id,
+          call: { claim: talk.id, id: talk.call.id, seconds: () => connected(talk) },
           means: { purse, until: AbortSignal.timeout(ANSWER_PATIENCE) },
           background: async () => {
-            const [known, room] = await Promise.all([gather(talk, words), roomToMake(talk.userId, talk.network, holdFor([]))]);
-            return { ...known, live: true, full: !room };
+            const [known, room, now] = await Promise.all([gather(talk, words), roomToMake(talk.userId, talk.network, holdFor([])), nowIn(talk)]);
+            return { ...known, live: true, full: !room, now };
           },
         },
         pass,
@@ -345,11 +358,12 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
       clearTimeout(opening);
       left.removeEventListener("abort", gone);
       count();
+      const lasted = connected(talk); // Not the time it takes to write everything down.
       if (line.readyState <= WebSocket.OPEN) line.close();
       tail.splice(0).forEach((piece) => exchanges.add(piece));
       exchanges.finish();
       // What is still being worked out is finished and kept: they asked for it.
-      void settled().then(() => (error ? reject(error) : resolve({ why, seconds: base + time.output })));
+      void settled().then(() => writeLength(talk, lasted)).then(() => (error ? reject(error) : resolve({ why, seconds: base + time.output })));
     };
     const settled = async () => {
       for (let seen; seen !== saves; ) await (seen = saves);
@@ -374,7 +388,7 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
       if ((state as string) !== "moving") return; // It ended meanwhile.
       state = "done";
       count();
-      const next: Pass = { session, user: talk.userId, conversation: talk.conversationId, private: talk.isPrivate, claim: crypto.randomUUID(), seconds: Math.max(reported, base + time.output), you, lilt, danger: dangerous, until: Date.now() + 60 * SECOND, tail, asked, seen: [...handed].slice(-5) };
+      const next: Pass = { session, user: talk.userId, conversation: talk.conversationId, private: talk.isPrivate, claim: crypto.randomUUID(), seconds: Math.max(reported, base + time.output), you, lilt, danger: dangerous, until: Date.now() + 60 * SECOND, call: talk.call, tail, asked, seen: [...handed].slice(-5) };
       resolve({ why: "again", pass: next, moved: handOver(next.claim) });
     };
     /** Nobody may keep a call that nobody looks after. */
@@ -464,6 +478,13 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
   });
 }
 
+/** The final length. There is nothing to write it on when nothing was saved, as in every private call. */
+async function writeLength(talk: Talk, seconds: number): Promise<void> {
+  if (talk.isPrivate) return;
+  const { error } = await db().from("calls").update({ seconds }).eq("id", talk.call.id).eq("user_id", talk.userId);
+  if (error) console.error("call length", error.message);
+}
+
 /** Ends a call that nobody is going to follow. */
 export async function hangUp(session: string): Promise<void> {
   const line = openaiCall(session);
@@ -505,6 +526,6 @@ async function saveSaid(talk: Talk, { you, lilt }: Exchange, seen: Watched | nul
     // When nobody could say, it is left alone: never brought up again by itself.
     sensitive: seen?.sensitive !== false || dangerous,
   };
-  const saved = must(await db().rpc("save_said", { p_call: talk.id, p: { turn, media: [], observations: [], activities: [], topics: [], memories: [], goals: [], research: [] } })) as unknown as boolean;
+  const saved = must(await db().rpc("save_said", { p_call: talk.id, p_talk: talk.call.id, p_seconds: connected(talk), p: { turn, media: [], observations: [], activities: [], topics: [], memories: [], goals: [], research: [] } })) as unknown as boolean;
   return saved ? (await findTurn(id, talk.userId))!.turn : null;
 }

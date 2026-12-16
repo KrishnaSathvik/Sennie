@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { db, must, withUser } from "@/lib/server/db";
-import { removeFiles } from "@/lib/server/turns";
+import { removeFiles, removeFilesOf } from "@/lib/server/turns";
 import type { Me } from "@/lib/types";
 
 const bodySchema = z
@@ -28,18 +28,7 @@ export const PATCH = withUser(async (request, user) => {
 /** Removes every file, then the account, which takes every row with it. */
 export const DELETE = withUser(async (_request, user) => {
   // Files brought over from another phone's account sit in that account's folder, so go by the rows first.
-  for (;;) {
-    const rows = must(await db().from("media_assets").select("id, path").eq("user_id", user.id).limit(100));
-    if (rows.length === 0) break;
-    await removeFiles(rows.map((row) => row.path));
-    must(await db().from("media_assets").delete().in("id", rows.map((row) => row.id)).select("id"));
-  }
-  for (;;) {
-    const rows = must(await db().from("creations").select("id, path").eq("user_id", user.id).not("path", "is", null).limit(100));
-    if (rows.length === 0) break;
-    await removeFiles(rows.map((row) => row.path));
-    must(await db().from("creations").delete().in("id", rows.map((row) => row.id)).select("id"));
-  }
+  await removeFilesOf(user.id);
   // Then anything left in the person's own folder.
   for (;;) {
     const files = must(await db().storage.from("clips").list(user.id, { limit: 100 }));

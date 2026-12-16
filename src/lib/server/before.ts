@@ -83,7 +83,7 @@ export async function sinceBefore(
     db().from("observations").select("description").eq("turn_id", last.turn_id).order("created_at").then(must),
   ]);
   if (!before) return none;
-  const current: HistoryTurn = { id: turn.id, conversationId: "", at: new Date().toISOString(), day: "", topics: [], media: turn.media, activities: now, moments: [], sources: [] };
+  const current: HistoryTurn = { id: turn.id, conversationId: "", at: new Date().toISOString(), day: "", typed: false, call: null, apart: false, topics: [], media: turn.media, activities: now, moments: [], sources: [] };
   const rough = new Set([...now, ...before.activities].flatMap((activity) => activity.measurements.filter((item) => item.quality === "estimated").map((item) => item.metric)));
   const numbers = (compare(before, current)?.rows ?? [])
     .filter((row) => row.metric !== "activity_seconds")

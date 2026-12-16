@@ -74,7 +74,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
               What I looked at <DownIcon />
             </button>
           ) : null}
-          {hidden
+          {hidden || turn.danger // Such a talk is never counted, so there is nothing to correct.
             ? null
             : turn.activities.map((activity) => (
                 <button key={activity.id} className="chip" type="button" data-out={activity.excluded} aria-label={`${chipName(activity)}${activity.excluded ? ", left out of your Patterns" : ""}. Correct this`} onClick={() => setCorrecting(activity)}>

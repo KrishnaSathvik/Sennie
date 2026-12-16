@@ -23,7 +23,7 @@ export const ACTIVITY_KINDS = [
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 export const ACTIVITY_LABELS: Record<ActivityKind, string> = {
-  personal_conversation: "Conversations",
+  personal_conversation: "Everyday talk",
   speaking_practice: "Speaking practice",
   interview_practice: "Interview practice",
   language_learning: "Language practice",
@@ -41,14 +41,7 @@ export const ACTIVITY_LABELS: Record<ActivityKind, string> = {
 };
 
 /** Fifteen kinds are too many colors to tell apart, so charts color these five groups. A group always keeps its color. */
-export const FAMILIES = {
-  music: "Music",
-  speaking: "Speaking",
-  talks: "Conversations",
-  making: "Making",
-  asking: "Questions and more",
-} as const;
-export type Family = keyof typeof FAMILIES;
+export type Family = "music" | "speaking" | "talks" | "making" | "asking";
 export const FAMILY_OF: Record<ActivityKind, Family> = {
   singing: "music",
   instrument_practice: "music",

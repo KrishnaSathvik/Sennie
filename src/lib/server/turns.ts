@@ -114,3 +114,19 @@ export async function deleteTurns(userId: string, ids: string[]): Promise<void> 
 export async function removeFiles(paths: string[]): Promise<void> {
   for (let at = 0; at < paths.length; at += 100) must(await db().storage.from("clips").remove(paths.slice(at, at + 100)));
 }
+
+/** Every file that belongs to them by its row, wherever it lies. Not their folder: what moved to another account can still be in there. */
+export async function removeFilesOf(userId: string): Promise<void> {
+  for (;;) {
+    const rows = must(await db().from("media_assets").select("id, path").eq("user_id", userId).limit(100));
+    if (rows.length === 0) break;
+    await removeFiles(rows.map((row) => row.path));
+    must(await db().from("media_assets").delete().in("id", rows.map((row) => row.id)).select("id"));
+  }
+  for (;;) {
+    const rows = must(await db().from("creations").select("id, path").eq("user_id", userId).not("path", "is", null).limit(100));
+    if (rows.length === 0) break;
+    await removeFiles(rows.map((row) => row.path));
+    must(await db().from("creations").delete().in("id", rows.map((row) => row.id)).select("id"));
+  }
+}

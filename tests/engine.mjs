@@ -146,6 +146,49 @@ test("cancel: not saved, recording gone", async () => {
   assert.equal((await a.call(`media/${media.id}`)).status, 404);
   assert.equal(sql(`select count(*) from storage.objects where name='${media.path}'`), "0");
 });
+test("it knows itself and how the app is set, also in private, with memory off and when it replies in a second step", async () => {
+  const last = async () => (await astraCalls()).at(-1);
+  await turn(a, { text: "hello again" });
+  const open = await last();
+  assert.match(open.instructions, /What you know about yourself and this app/);
+  assert.match(open.text, /with typed words\. It is not a live call/);
+  assert.match(open.text, /conversation is normal/);
+  assert.match(open.text, /Memory is on/);
+  assert.match(open.text, /without an account/);
+  const used = Number(/Uses counted today: (\d+)/.exec(open.text)[1]);
+  assert.equal(used, Number(sql(`select turns from daily_usage where user_id='${a.id}'`)));
+  await a.call("me", { method: "PATCH", json: { memoryEnabled: false, insightsEnabled: false } });
+  try {
+    await turn(a, { text: "look up the weather" });
+    const second = await last();
+    assert.equal(second.name, "reply");
+    assert.match(second.instructions, /What you know about yourself and this app/);
+    assert.match(second.text, /Memory is off/);
+    assert.match(second.text, /Patterns is off/);
+  } finally {
+    await a.call("me", { method: "PATCH", json: { memoryEnabled: true, insightsEnabled: true } });
+  }
+  await turn(a, { text: "hello in private", private: true });
+  assert.match((await last()).text, /conversation is private/);
+});
+
+test("the fixed words are the same for everyone and are read back from the cache; nobody's own words are ever kept there", async () => {
+  const last = async () => (await astraCalls()).at(-1);
+  await turn(a, { text: "hello zebra" });
+  const first = await last();
+  await turn(b, { text: "hello walrus", private: true });
+  const second = await last();
+  assert.equal(second.wrong, null); // The stand-in refuses any other order, and any mark on what they sent.
+  assert.equal(first.instructions, second.instructions);
+  assert.doesNotMatch(second.instructions, /walrus|zebra|In the app right now/);
+  assert.match(second.text, /walrus/);
+  assert.deepEqual(second.cache, { cached_tokens: 1200, cache_write_tokens: 0 });
+  // 1,200 read back at $0.40, the other 300 at $8, and what came out at $40, for a million each.
+  const [input, output, cost] = sql(`select input_units, output_units, micro_usd from usage_ledger where user_id='${a.id}' and service='gpt-6.3-astra' order by id desc limit 1`).split("|").map(Number);
+  assert.equal(input, 1500);
+  assert.equal(cost, 1200 * 0.4 + 300 * 8 + output * 40);
+});
+
 test("private talk: replies, then nothing is left", async () => {
   const media = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   const before = sql(`select (select count(*) from turns), (select count(*) from memories), (select count(*) from activities)`);
@@ -312,7 +355,7 @@ test("something painful stays in its talk, and only what they asked to be rememb
     await turn(c, { text: "remember when carry" });
     assert.match((await astraCalls()).at(-1).text, /never searched/);
     const view = await c.json("patterns?period=week&zone=America/Chicago");
-    assert.deepEqual([view.overview.recordings, view.practice], [0, null]);
+    assert.deepEqual([view.counts.audios, view.made], [0, null]);
     // Not later, and not by calling it something else.
     assert.equal((await c.json("analysis", { method: "POST", json: { turnId: said.id } })).queued, false);
     await c.call(`activities/${said.activities[0].id}`, { method: "PATCH", json: { kind: "singing", excluded: false } });
@@ -422,7 +465,8 @@ test("a comparison uses the last one of the same piece, and says when there is n
   const same = await turn(a, { text: "compare", media: [media.id] });
   assert.match(same.kinds, /comparing/);
   const { text } = (await astraCalls()).at(-1);
-  assert.match(text, /"earlier_one":\{"date":"[\d-]+","noticed":\["The opening is soft and even/);
+  // Both were written in the same moment, so either can come first.
+  assert.match(text, /"earlier_one":\{"date":"[\d-]+","noticed":\[[^\]]*"The opening is soft and even/);
   const other = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   const fresh = await turn(a, { text: "compare new piece", media: [other.id] });
   assert.match(fresh.turn.reply, /don't have an earlier one/);
@@ -741,26 +785,48 @@ test("feedback, memory edits, export, cleanup", async () => {
   assert.equal(sql(`select count(*) from storage.objects where name='${lost.path}'`), "0", "a file whose row is gone");
   assert.equal(sql(`select count(*) from storage.objects o where exists (select 1 from media_assets m where m.path = o.name and m.turn_id is not null) or exists (select 1 from creations c where c.path = o.name)`), kept, "nothing that belongs to a talk");
 });
-test("a reflection is written once, only from enough history, and not with insights off", async () => {
-  const c = await guest();
-  const count = async () => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.name === "reflection").length;
-  const look = async () => { const view = await c.json("patterns?period=week&zone=America/Chicago"); await new Promise((done) => setTimeout(done, 1500)); return view; };
-  const before = await count();
+test("a guest who has been away for 90 days is deleted with everything; nobody else is", async () => {
+  const people = {};
+  for (const name of ["away", "nearly", "visited", "email", "stale"]) people[name] = await guest();
+  const { away, nearly, visited, email, stale } = people;
+  const back = (who, days) => sql(`update auth.users set created_at = now() - interval '${days} days', last_sign_in_at = now() - interval '${days} days' where id='${who.id}';
+    update auth.sessions set created_at = now() - interval '${days} days', updated_at = now() - interval '${days} days', refreshed_at = now() - interval '${days} days' where user_id='${who.id}';
+    update turns set created_at = now() - interval '${days} days' where user_id='${who.id}'`);
+  const files = (path) => sql(`select count(*) from storage.objects where name='${path}'`);
+  const there = (who) => sql(`select count(*) from auth.users where id='${who.id}'`);
   try {
-    for (let at = 0; at < 4; at++) assert.equal((await turn(c, { text: "hello" })).status, 200);
-    await look();
-    assert.equal(await count(), before, "four talks are not enough");
-    await turn(c, { text: "hello" });
-    assert.equal((await c.call("me", { method: "PATCH", json: { insightsEnabled: false } })).status, 200);
-    await look();
-    assert.equal(await count(), before, "insights are off");
-    await c.call("me", { method: "PATCH", json: { insightsEnabled: true } });
-    assert.equal((await look()).reflection, null);
-    assert.equal(await count(), before + 1);
-    assert.ok((await look()).reflection.text);
-    await look();
-    assert.equal(await count(), before + 1, "paid for once");
-    assert.equal(sql(`select turns from daily_usage where user_id='${c.id}'`), "5", "not counted as a talk");
+    const media = {};
+    for (const who of [away, visited, email]) {
+      media[who.id] = await upload(who, "a.m4a", "audio", "audio/mp4", 4);
+      assert.equal((await turn(who, { text: "piano", media: [media[who.id].id] })).status, 200);
+    }
+    // What a merge leaves when its last step fails: a guest with nothing, whose folder holds a recording that now belongs to an account.
+    const moved = await upload(stale, "a.m4a", "audio", "audio/mp4", 4);
+    assert.equal((await turn(stale, { text: "piano", media: [moved.id] })).status, 200);
+    sql(`select merge_user('${stale.id}', '${email.id}')`);
+    for (const who of [away, visited, email, stale]) back(who, 200);
+    back(nearly, 89);
+    sql(`update auth.users set is_anonymous = false, email = 'kept-${email.id}@example.com' where id='${email.id}'; update auth.sessions set refreshed_at = now() - interval '2 days' where user_id='${visited.id}'`);
+    const said = await (await fetch(`${APP}/api/cleanup`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json();
+    assert.equal(said.guests, 2);
+    assert.deepEqual([away, stale, nearly, visited, email].map(there), ["0", "0", "1", "1", "1"]);
+    assert.equal(files(media[away.id].path), "0");
+    const tables = sql("select table_name from information_schema.columns where table_schema='public' and column_name='user_id'").split("\n");
+    assert.equal(sql(tables.map((table) => `select '${table}' where exists (select 1 from ${table} where user_id='${away.id}')`).join(" union all ")), "");
+    for (const kept of [media[visited.id], media[email.id], moved]) assert.equal(files(kept.path), "1");
+    assert.equal((await away.call("me")).status, 401);
+  } finally {
+    for (const who of [nearly, visited, email]) await who.call("me", { method: "DELETE" });
+  }
+});
+test("opening Patterns asks no AI anything and costs nothing", async () => {
+  const c = await guest();
+  try {
+    for (let at = 0; at < 6; at++) assert.equal((await turn(c, { text: "hello" })).status, 200);
+    const before = [(await (await fetch(`${STAND_IN}/calls`)).json()).length, sql(`select micro_usd from daily_usage where user_id='${c.id}'`)];
+    for (const path of ["patterns?period=week", "patterns?period=month", "patterns?period=all", "activities/personal_conversation?period=all"]) assert.ok([200, 404].includes((await c.call(path)).status), path);
+    await new Promise((done) => setTimeout(done, 1500));
+    assert.deepEqual([(await (await fetch(`${STAND_IN}/calls`)).json()).length, sql(`select micro_usd from daily_usage where user_id='${c.id}'`)], before);
   } finally {
     await c.call("me", { method: "DELETE" });
   }

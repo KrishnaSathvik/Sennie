@@ -23,7 +23,7 @@ async function guest() {
     const text = await answer.text();
     try { return { status: answer.status, body: JSON.parse(text) }; } catch { throw new Error(`${method} ${path}: ${answer.status} ${text.slice(0, 200)}`); }
   };
-  return { id: body.user.id, call };
+  return { id: body.user.id, call, token: body.access_token };
 }
 
 /** One saved turn with one recording and one activity, finished measuring. */
@@ -66,11 +66,11 @@ const s = {};
 // The worker would take the jobs these tests look for.
 if (await fetch("http://127.0.0.1:4020/health").then(() => true, () => false)) throw new Error("Stop the worker (npm run worker) first.");
 
-test("someone new sees the marked example for every period", async () => {
-  for (const period of ["week", "month", "year"]) {
+test("someone new has an empty page for every period, and never the example", async () => {
+  for (const period of ["week", "month", "all"]) {
     const { status: code, body } = await a.call(`patterns?period=${period}&zone=UTC`);
     assert.equal(code, 200);
-    assert.equal(body.sample, true);
+    assert.deepEqual([body.sample, body.empty, body.sections, body.made], [false, true, [], null]);
     assert.equal(body.period, period);
   }
   assert.equal((await a.call("patterns?period=decade")).status, 400);
@@ -90,10 +90,8 @@ test("numbers are right and only what was done is there", async () => {
   const { body } = await a.call("patterns?period=week&zone=UTC");
   assert.equal(body.sample, false);
   assert.deepEqual(body.sections.map((item) => item.kind).sort(), ["creative_project", "instrument_practice", "personal_conversation"]);
-  const { days, before, ...counts } = body.overview;
-  assert.equal(before, null);
-  assert.deepEqual(counts, { conversations: 5, recordings: 5, seconds: 1020, activeDays: 4 });
-  assert.equal(days.length, 7);
+  assert.deepEqual(body.counts, { activeDays: 4, conversations: 5, calls: 0, liveSeconds: 0, texts: 0, audios: 5, audioSeconds: 1020, videos: 0, videoSeconds: 0, photos: 1, practice: 3, made: 0 });
+  assert.equal(body.chart.slots.length, 7);
   assert.equal(stat(section(body, "personal_conversation"), "Speaking pace"), "109 words a minute");
   assert.deepEqual(widget(section(body, "personal_conversation"), "topics").items, [{ name: "Work", count: 2 }]);
   const music = section(body, "instrument_practice");
@@ -101,16 +99,15 @@ test("numbers are right and only what was done is there", async () => {
   assert.deepEqual(widget(music, "compare").comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 60, latest: 66 }]);
   assert.equal(widget(section(body, "creative_project"), "projects").items[0].name, "Harbor");
   assert.ok(!JSON.stringify(body).includes("987654321"));
-  assert.equal(body.headline, "You practiced on 3 days in the last 7 days, most often Clair de Lune.");
-  assert.equal(body.reflection, null);
+  assert.equal(body.lookingBack.join(" "), "You came back to music practice on 3 days in the last 7 days, most often to Clair de Lune. Work came up more than once.");
 });
 
 test("another person's page holds only their own, and a busy week is not cut off at 1,000", async () => {
   s.own = seed(b, today, { kind: "cooking" });
   sql(`with made as (insert into conversations (id, user_id) select gen_random_uuid(), '${b.id}' from generate_series(1, 1249) returning id)
-    insert into turns (id, conversation_id, user_id, local_day, local_hour, transcript, reply, delivery) select gen_random_uuid(), id, '${b.id}', '${today}', 1, '', '', '' from made`);
+    insert into turns (id, conversation_id, user_id, local_day, local_hour, request_text, transcript, reply, delivery) select gen_random_uuid(), id, '${b.id}', '${today}', 1, 'hello', '', '', '' from made`);
   const { body } = await b.call("patterns?period=week&zone=UTC");
-  assert.equal(body.overview.conversations, 1250);
+  assert.equal(body.counts.conversations, 1250);
   assert.deepEqual(body.sections.map((item) => item.kind), ["cooking"]);
 });
 
@@ -211,16 +208,58 @@ test("goals, and suggested ones wait for a yes", async () => {
   assert.equal((await a.call(`goals/${added.body.id}`, "DELETE")).body.deleted, true);
 });
 
-test("a reflection is shown only while it matches the page", async () => {
-  const { fingerprint } = await import("../src/lib/patterns.ts");
-  const { body: view } = await a.call("patterns?period=week&zone=UTC");
-  await new Promise((done) => setTimeout(done, 2500)); // The app writes its own one after the page is sent.
-  sql(`insert into insight_snapshots (user_id, period, starts, fingerprint, reflection, turn_ids) values ('${a.id}', 'week', '${view.starts}', '${fingerprint(view)}', 'A note', array['${s.first.turn}']::uuid[])
-    on conflict (user_id, period, starts) do update set fingerprint = excluded.fingerprint, reflection = excluded.reflection, turn_ids = excluded.turn_ids, created_at = now()`);
-  const read = async () => (await a.call("patterns?period=week&zone=UTC")).body.reflection;
-  assert.deepEqual(await read(), { text: "A note", turnIds: [s.first.turn] });
-  seed(a, today, { kind: "cooking" });
-  assert.equal(await read(), null);
+/** Something said in a live call, the way the server saves it. */
+function said(who, conversation, call, { seconds = 0, day = today, transcript = "I want to learn the violin this winter", sensitive = false, crisis = false } = {}) {
+  const id = uuid();
+  sql(`insert into conversations (id, user_id) values ('${conversation}', '${who.id}') on conflict do nothing;
+    insert into calls (id, user_id, conversation_id, local_day, seconds) values ('${call}', '${who.id}', '${conversation}', '${day}', ${seconds}) on conflict do nothing;
+    insert into turns (id, conversation_id, user_id, local_day, local_hour, transcript, reply, delivery, sensitive, crisis, call_id) values ('${id}', '${conversation}', '${who.id}', '${day}', 1, ${q(transcript)}, 'a reply', '', ${sensitive}, ${crisis}, '${call}')`);
+  return id;
+}
+
+test("live calls: each once, with their own time, and gone when they are deleted", async () => {
+  const c = await guest();
+  s.more = [c];
+  sql(`insert into users (id) values ('${c.id}') on conflict do nothing`);
+  const [talk, first, second, dark] = [uuid(), uuid(), uuid(), uuid()];
+  for (const transcript of ["...mm-hmm", "I want to learn the violin this winter", "Yeah"]) said(c, talk, first, { seconds: 120, transcript });
+  said(c, talk, second, { seconds: 45 });
+  said(c, uuid(), dark, { seconds: 900, sensitive: true });
+  said(c, uuid(), uuid(), { seconds: 900, sensitive: true, crisis: true });
+  const page = async () => (await c.call("patterns?period=week&zone=UTC")).body;
+  const { counts, sections } = await page();
+  assert.deepEqual([counts.conversations, counts.calls, counts.liveSeconds, counts.texts, counts.audios], [1, 2, 165, 0, 0]);
+  assert.deepEqual(sections.map((item) => [item.kind, item.sessions]), [["personal_conversation", 1]]);
+  const detail = (await c.call("activities/personal_conversation?zone=UTC")).body;
+  assert.deepEqual(widget(detail, "sessions").items.map((item) => [item.conversationId, item.title]), [[talk, "I want to learn the violin this winter"]]);
+  assert.equal((await c.call("conversations")).body.find((item) => item.id === talk).title, "I want to learn the violin this winter");
+  // Memory and measuring are not what counts a conversation.
+  sql(`update users set memory_enabled = false, insights_enabled = false where id='${c.id}'`);
+  assert.deepEqual((await page()).counts, counts);
+  const moved = JSON.parse((await (await fetch(`${APP}/api/me/export`, { headers: { authorization: `Bearer ${c.token}` } })).text()));
+  assert.equal(moved.calls.length, 4);
+  await c.call(`conversations/${talk}`, "DELETE");
+  assert.equal((await page()).empty, true);
+  assert.equal(sql(`select count(*) from calls where conversation_id='${talk}'`), "0");
+});
+
+test("what was made is counted once, and never from something painful", async () => {
+  const d = await guest();
+  s.more.push(d);
+  sql(`insert into users (id) values ('${d.id}') on conflict do nothing`);
+  const make = (who, { sensitive = false, versions = 1, excluded = false } = {}) => {
+    const { turn } = seed(who, today, { kind: "learning", excluded });
+    sql(`update turns set sensitive=${sensitive} where id='${turn}'`);
+    const root = uuid();
+    for (let version = 1; version <= versions; version++)
+      sql(`insert into creations (id, user_id, turn_id, position, root, version, block, state) values (${version === 1 ? `'${root}'` : "gen_random_uuid()"}, '${who.id}', '${turn}', ${version - 1}, '${root}', ${version}, '{"type":"quiz","title":"Notes","questions":[{"question":"a","choices":["1","2"],"answer":0,"why":""}]}', '{"answers":[0]}')`);
+  };
+  make(d, { versions: 3 });
+  make(d, { sensitive: true });
+  make(d, { excluded: true });
+  const { body } = await d.call("patterns?period=all&zone=UTC");
+  assert.deepEqual([body.counts.made, body.made.items.length, body.made.items[0].status], [1, 1, "1 of 1 right"]);
+  assert.equal(section(body, "learning").made.length, 1);
 });
 
 test("one person can never read or change another's things", async () => {
@@ -248,7 +287,7 @@ test("one person can never read or change another's things", async () => {
   await b.call(`activities/${s.own.activity}`, "PATCH", { kind: "instrument_practice", target: "Clair de Lune", project: "Harbor" });
   assert.equal(sql(`select t.user_id = '${b.id}' and p.user_id = '${b.id}' from activities a join practice_targets t on t.id = a.target_id join projects p on p.id = a.project_id where a.id='${s.own.activity}'`), "t");
   await b.call("targets/reference", "PUT", { turnId: s.own.turn });
-  for (const path of ["patterns?period=year", "activities/instrument_practice", `recordings/${s.own.turn}`, "moments", "goals"]) {
+  for (const path of ["patterns?period=all", "activities/instrument_practice", `recordings/${s.own.turn}`, "moments", "goals"]) {
     const text = JSON.stringify((await b.call(path)).body);
     for (const id of [s.first.turn, s.second.turn, s.first.media, s.moment.id, s.goal]) assert.ok(!text.includes(id), path);
   }
@@ -275,7 +314,7 @@ try {
     try { await work(); console.log(`ok    ${name}`); } catch (error) { failed++; console.log(`FAIL  ${name}\n${error.stack}`); }
   }
 } finally {
-  for (const who of [a, b].filter(Boolean)) {
+  for (const who of [a, b, ...(s.more ?? [])].filter(Boolean)) {
     sql(`delete from pgmq.q_media where message->>'run' in (select id::text from analysis_runs where user_id='${who.id}'); delete from auth.users where id='${who.id}'`);
     assert.equal(sql(`select count(*) from turns where user_id='${who.id}'`), "0");
   }

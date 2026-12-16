@@ -47,7 +47,7 @@ export const POST = withUser(async (request, user) => {
     let moved: Promise<void> | null = null;
     let why: Extract<CallEvent, { type: "over" }>["why"] = "failed";
     try {
-      const me: { voice: VoiceId; memory_enabled: boolean } = must(await db().from("users").upsert({ id: user.id, time_zone: zone }).select("voice, memory_enabled").single());
+      const me: { voice: VoiceId; memory_enabled: boolean; insights_enabled: boolean } = must(await db().from("users").upsert({ id: user.id, time_zone: zone }).select("voice, memory_enabled, insights_enabled").single());
       const ask = () => claim({ id, userId: user.id, network, work: "talk", hold: Math.ceil(LIVE_AHEAD * LIVE_SECOND) });
       let started = await ask();
       for (let tries = 0; started.answer === "busy" && tries < IN_LINE && !left.signal.aborted; tries++) {
@@ -56,10 +56,11 @@ export const POST = withUser(async (request, user) => {
       }
       if (started.answer !== "go") why = started.answer === "limit" ? "limit" : "busy";
       else {
-        talk = { id, userId: user.id, network, conversationId: body.conversation, isPrivate: body.private, memoryOn: me.memory_enabled && !body.private, zone, purse: started.purse, earlier: body.earlier, before: body.before, made: body.made as Creation[] };
+        talk = { call: from?.call ?? { id, began: Date.now() }, id, userId: user.id, settings: { memory: me.memory_enabled, measuring: me.insights_enabled, guest: user.is_anonymous ?? false }, network, conversationId: body.conversation, isPrivate: body.private, memoryOn: me.memory_enabled && !body.private, zone, purse: started.purse, earlier: body.earlier, before: body.before, made: body.made as Creation[] };
         if (!session) {
           const opened = await openCall(talk, me.voice, body.offer!);
           session = opened.session;
+          talk.call.began = Date.now();
           send({ type: "answer", answer: opened.answer });
         }
         const end = await followCall(talk, session, from, send, left.signal);

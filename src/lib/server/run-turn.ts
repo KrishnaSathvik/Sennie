@@ -38,7 +38,7 @@ export type Job = {
   practice: (Creation & { block: Music }) | null;
   means: Means;
   /** The live call this was said in. The call pays for it, and `typed` is what it heard them say. */
-  call?: string;
+  call?: { claim: string; id: string; seconds: () => number };
 };
 
 /** What they wrote. In a call nobody writes. */
@@ -113,7 +113,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       const row = payload(job, answer, more.visits, background.afterDanger);
       const p = { ...row, memories: await worthKeeping(job.userId, row.memories) };
-      if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call, p }) : db().rpc("save_turn", { p })))) return null;
+      if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call.claim, p, p_talk: job.call.id, p_seconds: job.call.seconds() }) : db().rpc("save_turn", { p })))) return null;
       kept = true;
       const looked = job.media.filter((item) => item.again).map((item) => item.id);
       if (written || making || looked.length > 0) must(await db().from("turns").update({ written, making, looked }).eq("id", job.id).select("id"));

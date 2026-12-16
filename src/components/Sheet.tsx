@@ -9,7 +9,7 @@ const ROOMY = 600; // From here up there is room beside the thing that opened it
  * Every dialog: from the bottom edge on a phone, in the middle on anything wider, or beside the button it came from when given one.
  * The browser keeps focus inside, closes it on Escape and puts focus back after.
  */
-export function Sheet({ title, from, onClose, children }: { title: string; from?: HTMLElement | null; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, from, foot, onClose, children }: { title: string; from?: HTMLElement | null; /** Stays in sight while the rest scrolls. */ foot?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<EventTarget | null>(null);
@@ -66,7 +66,11 @@ export function Sheet({ title, from, onClose, children }: { title: string; from?
           <CloseIcon />
         </button>
       </div>
-      <div className="sheet-in">{children}</div>
+      {/* With only words in it, the keyboard needs a way in to scroll. */}
+      <div className="sheet-in" {...(foot ? { tabIndex: 0, role: "group", "aria-labelledby": id } : {})}>
+        {children}
+      </div>
+      {foot ? <div className="sheet-foot">{foot}</div> : null}
     </dialog>
   );
 }

@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { isActivityKind } from "../src/lib/activities.ts";
-import { analyze, type Segment } from "./analyze.ts";
+import { analyze, VERSION, type Segment } from "./analyze.ts";
 import { lengthOf, Unmeasurable } from "./audio.ts";
 import { holdAgainst, type Note } from "./notes.ts";
 import { withRecording } from "./store.ts";
@@ -82,8 +82,9 @@ async function answer(request: IncomingMessage, secret: Buffer): Promise<[number
       return [200, { notes: notes.slice(0, MOST_NOTES), match }];
     }
     if (!body) return [400, { error: "bad-request" }];
+    // With the version, as readTurnsById writes it: only numbers measured the same way are compared.
     const { measurements, artifacts } = await withRecording(body.path, (file) => analyze(file, body.segments, body.transcript, null));
-    return [200, { measurements: measurements.flatMap((items, segment) => items.map((item) => ({ ...item, segment }))), notes: (artifacts.notes ?? []).slice(0, MOST_NOTES) }];
+    return [200, { measurements: measurements.flatMap((items, segment) => items.map((item) => ({ ...item, method: `${item.method} ${VERSION}`, segment }))), notes: (artifacts.notes ?? []).slice(0, MOST_NOTES) }];
   } catch (error) {
     if (error instanceof Unmeasurable) return [422, { error: error.message }];
     console.error("measure", error instanceof Error ? error.message : "unknown error");

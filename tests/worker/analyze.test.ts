@@ -37,7 +37,7 @@ function near(t: TestContext, what: string, got: number, want: number, within: n
 }
 
 test("the registry is complete and reads well", () => {
-  for (const [id, metric] of Object.entries(METRICS)) assert.ok(metric.id === id && metric.label && metric.method && metric.minimumSamples >= 5, id);
+  for (const [id, metric] of Object.entries(METRICS)) assert.ok(metric.id === id && metric.label && metric.method && metric.minimumSamples >= 3, id);
   assert.deepEqual(["C4", "A4", "F♯3", "C-1"], [60, 69, 54, 0].map((midi) => formatMetric("lowest_note", midi)));
   assert.deepEqual(["4.2 s", "1 min", "2 min 5 s"], [4.2, 59.96, 125].map((value) => formatMetric("longest_pause", value)));
   assert.ok(!eligible("singing").some((metric) => metric.id === "speaking_pace"));

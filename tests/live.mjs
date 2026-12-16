@@ -72,8 +72,27 @@ async function ring(who, more = {}) {
 }
 const told = async () => (await calls("live told")).map((call) => call.content).join("\n");
 
+/** The calls that were kept, with how many messages each has. */
+const callsOf = (who) => JSON.parse(sql(`select coalesce(json_agg(json_build_object('id', c.id, 'seconds', c.seconds, 'messages', (select count(*) from turns where call_id = c.id)) order by c.created_at), '[]') from calls c where user_id='${who.id}'`));
+
 const tests = [];
 const test = (name, work) => tests.push([name, work]);
+
+test("the voice and Astra behind it know the same about the app, and how it is set", async () => {
+  const a = await guest();
+  const talk = await ring(a, { private: true });
+  const voice = (await calls("live")).at(-1);
+  assert.match(voice.instructions, /What you know about yourself and this app/);
+  assert.match(voice.input[0].content[0].text, /This is a live voice call/);
+  assert.match(voice.input[0].content[0].text, /conversation is private/);
+  await talk.say("Please look up the tide times");
+  await talk.saved(1);
+  const behind = (await calls("astra")).filter((call) => call.name === "turn").at(-1);
+  assert.match(behind.text, /This is a live voice call/);
+  const known = (text) => /What you know about yourself[^]*?in this conversation\./.exec(text)[0];
+  assert.equal(known(behind.instructions), known(voice.instructions));
+  await talk.end();
+});
 
 test("small talk is answered by the voice and saved in order, as text", async () => {
   const a = await guest();
@@ -90,6 +109,9 @@ test("small talk is answered by the voice and saved in order, as text", async ()
   assert.equal(sql(`select count(*) from turn_claims where user_id='${a.id}'`), "0", "nothing is left held");
   const seconds = Number(sql(`select coalesce(sum(micro_usd), 0) from usage_ledger where user_id='${a.id}'`));
   assert.ok(seconds >= 12_500 && seconds < 40_000, `${seconds}`); // At least 15 seconds are paid for.
+  const [call] = callsOf(a);
+  assert.equal(call.messages, 2);
+  assert.ok(call.seconds > 2 && call.seconds < 40, `${call.seconds} is how long it lasted, not what was paid for`);
 });
 
 test("Astra answers what matters, knows the talk, and makes things", async () => {
@@ -186,7 +208,7 @@ test("a private call keeps nothing, and knows what the page brought", async () =
   await talk.saved(2);
   await talk.end();
   assert.equal(talk.of("saved").length, 2);
-  for (const table of ["turns", "memories", "activities", "goals"]) assert.equal(sql(`select count(*) from ${table} where user_id='${a.id}'`), "0", table);
+  for (const table of ["turns", "memories", "activities", "goals", "calls"]) assert.equal(sql(`select count(*) from ${table} where user_id='${a.id}'`), "0", table);
 });
 
 test("the line breaks, or the page is closed: what was said is saved and nothing goes on costing", async () => {
@@ -207,6 +229,9 @@ test("the line breaks, or the page is closed: what was said is saved and nothing
   assert.equal((await calls("live end")).at(-1).reason, "close_requested");
   for (let tries = 0; tries < 50 && sql(`select count(*) from turn_claims where user_id='${a.id}'`) !== "0"; tries++) await wait(200);
   assert.equal(sql(`select count(*) from turns where conversation_id='${gone.about.conversation}'`), "1");
+  const kept = callsOf(a);
+  assert.equal(kept.length, 2);
+  assert.ok(kept.every((call) => call.seconds > 1 && call.seconds < 30), JSON.stringify(kept));
 });
 
 test("today's money: no call without it, and a goodbye when it runs out on the way", async () => {
@@ -257,6 +282,9 @@ test("a long call moves to another request without anyone noticing", async () =>
   await wait(2500);
   assert.equal((await talk.end()).why, "ended");
   assert.deepEqual(talk.of("saved").map(({ turn }) => turn.transcript), said, "nothing is lost or saved twice");
+  const [call, ...more] = callsOf(a);
+  assert.deepEqual([more.length, call.messages], [0, said.length], "still one call");
+  assert.ok(call.seconds > 225 && call.seconds < 310, `${call.seconds}`);
   const paid = Number(sql(`select coalesce(sum(micro_usd), 0) from usage_ledger where user_id='${a.id}' and service='gpt-live-1.1'`));
   assert.ok(paid > 190_000 && paid < 260_000, `${paid}`);
 });

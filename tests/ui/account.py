@@ -52,6 +52,15 @@ with sync_playwright() as p:
         for words in ("first phone", "second phone"):
             page.get_by_label("Search your conversations").fill(words); expect(page.locator(".side li, .side a").filter(has_text=re.compile("note", re.I)).first).to_be_visible(timeout=10_000)
     print("ok both phones show both talks")
+    # Logging out from the menu, with words and a file not sent yet: none of it stays, the other phone is not touched, and the account opens again.
+    first.goto(APP + "/talk"); first.get_by_label("Type to Sennie").fill("never sent")
+    first.get_by_role("button", name="Add", exact=True).click(); first.locator("input[type=file]").set_input_files({"name": "note.png", "mimeType": "image/png", "buffer": first.screenshot()}); expect(first.locator(".added li")).to_have_count(1)
+    first.get_by_role("button", name="Menu").click(); first.locator(".side").get_by_role("button", name="Log out").click()
+    ask = first.get_by_role("dialog", name="Log out?"); expect(ask).to_contain_text(EMAIL)
+    ask.get_by_role("button", name="Log out").click(); first.wait_for_url(APP + "/")
+    first.goto(APP + "/talk"); expect(first.get_by_label("Type to Sennie")).to_have_value(""); first.get_by_role("button", name="Menu").click()
+    expect(first.get_by_text("No saved conversations yet.")).to_be_visible(); expect(first.get_by_role("button", name="Log out")).to_have_count(0)
+    second.reload(); second.get_by_role("button", name="Menu").click(); expect(second.locator(".side").get_by_role("button", name="Log out")).to_be_visible(); print("ok logging out clears this browser only")
     second.goto(APP + "/settings"); second.get_by_role("button", name="Delete everything").click()
     second.get_by_role("dialog").get_by_role("button", name="Delete everything").click()
     expect(second.get_by_text("Everything is gone")).to_be_visible(timeout=20_000); print("ok account deleted")

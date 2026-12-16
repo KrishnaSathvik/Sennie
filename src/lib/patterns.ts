@@ -1,7 +1,8 @@
-import { ACTIVITY_KINDS, nameOf, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
+import { ACTIVITY_KINDS, ACTIVITY_LABELS, nameOf, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
 import { addDays } from "./dates.ts";
 import { eligible, formatMetric, METRICS, showFirst, type MetricDefinition } from "./metrics.ts";
-import type { Comparison, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Source, Totals, Widget } from "./types.ts";
+import { madeIn, MANY, practiceIn, type MadeRecord } from "./practice.ts";
+import type { Comparison, Counts, Goal, Measurement, MediaKind, Moment, PatternSection, PatternsView, Period, Quality, Slot, Source, Widget } from "./types.ts";
 
 // What the database knows, before anything is counted.
 export type HistoryActivity = {
@@ -23,6 +24,12 @@ export type HistoryTurn = {
   conversationId: string;
   at: string;
   day: string;
+  /** They wrote something. */
+  typed: boolean;
+  /** The live call it was said in. Without a length when that was never kept. */
+  call: { id: string; day: string; seconds: number } | null;
+  /** Danger, or something painful they did not put back in themselves. It counts nowhere. */
+  apart: boolean;
   topics: string[];
   media: { id: string; kind: MediaKind; seconds: number }[];
   activities: HistoryActivity[];
@@ -30,25 +37,29 @@ export type HistoryTurn = {
   sources: Source[];
 };
 export type HistoryGoal = Goal & { turnId: string | null; doneDay: string | null };
-export type History = { turns: HistoryTurn[]; goals: HistoryGoal[] };
+export type History = { turns: HistoryTurn[]; goals: HistoryGoal[]; made: MadeRecord[] };
 
 type Item = { turn: HistoryTurn; activity: HistoryActivity; media: HistoryTurn["media"][number] | null };
 type Span = { mediaId: string; start: number; end: number };
 type Basis = { type: "target" | "project" | "language"; key: string; name: string };
 
 /** These only count when there is a recording. Asking about the piano is not playing it. */
-const RECORDED_KINDS: readonly ActivityKind[] = [...PRACTICE_KINDS, "music_creation"];
+const RECORDED_KINDS: readonly ActivityKind[] = ["singing", "instrument_practice", "physical_activity", "music_creation"];
+/** These are spoken, so a live call will do as well. */
+const SPOKEN_KINDS: readonly ActivityKind[] = ["speaking_practice", "interview_practice"];
 const TOPIC_KINDS: readonly ActivityKind[] = ["personal_conversation", "learning", "general_question", "other"];
 const SESSIONS_SHOWN = 10;
 const GROUPS_SHOWN = 3;
 const TRENDS_SHOWN = 4;
 
-const PERIOD_WORDS: Record<Period, string> = { week: "in the last 7 days", month: "this month", year: "this year" };
+const PERIOD_WORDS: Record<Period, string> = { week: "in the last 7 days", month: "in the last 30 days", all: "so far" };
+const CALENDAR_DAYS = 84;
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const count = (amount: number, one: string, many = `${one}s`) => `${amount} ${amount === 1 ? one : many}`;
 const distinct = <T>(values: T[]) => new Set(values).size;
 const total = (values: number[]) => values.reduce((sum, value) => sum + value, 0);
+const list = (names: string[]) => new Intl.ListFormat("en").format(names);
 const round = (value: number) => Math.round(value * 10) / 10;
 const byTime = (a: { at: string; id: string }, b: { at: string; id: string }) => Date.parse(a.at) - Date.parse(b.at) || a.id.localeCompare(b.id);
 
@@ -70,22 +81,13 @@ export function duration(seconds: number): string {
   return minutes % 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes / 60} h`;
 }
 
-export function periodDays(today: string, period: Period): { starts: string; ends: string } {
-  if (period === "week") return { starts: addDays(today, -6), ends: today };
-  if (period === "year") return { starts: `${today.slice(0, 4)}-01-01`, ends: `${today.slice(0, 4)}-12-31` };
-  const starts = `${today.slice(0, 7)}-01`;
-  return { starts, ends: addDays(`${addDays(starts, 31).slice(0, 7)}-01`, -1) };
+/** `first` is the first day anything was shared, for all of it. */
+export function periodDays(today: string, period: Period, first = today): { starts: string; ends: string } {
+  return { starts: period === "all" ? (first < today ? first : today) : addDays(today, period === "week" ? -6 : -29), ends: today };
 }
 
-/** The same stretch of days one period earlier. Part of a month is set against the same part of the month before. */
-export function daysBefore(today: string, period: Period): { starts: string; ends: string } {
-  const { starts } = periodDays(today, period);
-  if (period === "week") return { starts: addDays(starts, -7), ends: addDays(starts, -1) };
-  const last = addDays(starts, -1);
-  const from = period === "month" ? `${last.slice(0, 7)}-01` : `${last.slice(0, 4)}-01-01`;
-  const ends = addDays(from, Math.round((Date.parse(today) - Date.parse(starts)) / 86_400_000));
-  return { starts: from, ends: ends < last ? ends : last };
-}
+/** The days the page needs: the calendar goes back further than a week or a month. Null is all of them. */
+export const daysNeeded = (today: string, period: Period) => (period === "all" ? null : { starts: addDays(today, 1 - CALENDAR_DAYS), ends: today });
 
 // Counting -------------------------------------------------------------------
 
@@ -96,16 +98,16 @@ function itemsOf(turn: HistoryTurn): Item[] {
   return turn.activities
     .filter((activity) => !activity.excluded)
     .map((activity) => ({ turn, activity, media: turn.media.find((media) => media.id === activity.mediaId) ?? null }))
-    .filter((item) => !RECORDED_KINDS.includes(item.activity.kind) || timed(item.media));
+    .filter((item) => timed(item.media) || !(RECORDED_KINDS.includes(item.activity.kind) || (SPOKEN_KINDS.includes(item.activity.kind) && !turn.call)));
 }
 
 /** A turn where everything was left out counts nowhere. */
-const counts = (turn: HistoryTurn) => turn.activities.length === 0 || turn.activities.some((activity) => !activity.excluded);
+export const counts = (turn: HistoryTurn) => !turn.apart && (turn.activities.length === 0 || turn.activities.some((activity) => !activity.excluded));
 
-function recordingsOf(turn: HistoryTurn) {
+function sharedIn(turn: HistoryTurn) {
   return turn.media.filter((media) => {
     const about = turn.activities.filter((activity) => activity.mediaId === media.id);
-    return timed(media) && (about.length === 0 || about.some((activity) => !activity.excluded));
+    return (about.length === 0 || about.some((activity) => !activity.excluded));
   });
 }
 
@@ -132,45 +134,43 @@ function covered(spans: (Span | null)[]): number {
 
 const secondsOf = (items: Item[]) => Math.round(covered(items.map(spanOf)));
 
-function turnSpans(turn: HistoryTurn): (Span | null)[] {
-  const live = turn.activities.filter((activity) => !activity.excluded);
-  return recordingsOf(turn).flatMap((media): (Span | null)[] => {
-    const about = live.filter((activity) => activity.mediaId === media.id);
-    return about.length
-      ? about.map((activity) => spanOf({ turn, activity, media }))
-      : [{ mediaId: media.id, start: 0, end: media.seconds * 1000 }];
-  });
+/** How much of the recordings of one sort was not left out. */
+function recorded(turns: HistoryTurn[], kind: MediaKind): number {
+  return covered(
+    turns.flatMap((turn) =>
+      sharedIn(turn).filter((media) => media.kind === kind).flatMap((media): (Span | null)[] => {
+        const about = turn.activities.filter((activity) => !activity.excluded && activity.mediaId === media.id);
+        return about.length ? about.map((activity) => spanOf({ turn, activity, media })) : [{ mediaId: media.id, start: 0, end: media.seconds * 1000 }];
+      }),
+    ),
+  );
 }
 
-/** A day's time by kind. Where two kinds overlap, the one that was practice or music has the time. */
-function partsOf(turns: HistoryTurn[]): { kind: ActivityKind; seconds: number }[] {
-  const spans = turns.flatMap((turn) => {
-    const live = turn.activities.filter((activity) => !activity.excluded);
-    return recordingsOf(turn).flatMap((media) => {
-      const about = live.filter((activity) => activity.mediaId === media.id);
-      return about.length
-        ? about.map((activity) => ({ kind: activity.kind, span: spanOf({ turn, activity, media }) }))
-        : [{ kind: "other" as const, span: { mediaId: media.id, start: 0, end: media.seconds * 1000 } }];
-    });
-  });
-  const order = [...RECORDED_KINDS, ...ACTIVITY_KINDS.filter((kind) => !RECORDED_KINDS.includes(kind))];
-  const taken: (Span | null)[] = [];
-  return order.flatMap((kind) => {
-    const before = covered(taken);
-    taken.push(...spans.filter((item) => item.kind === kind).map((item) => item.span));
-    const seconds = round(covered(taken) - before);
-    return seconds > 0 ? [{ kind, seconds }] : [];
-  });
-}
-
-function totals(turns: HistoryTurn[]): Totals {
+/** Everything that is counted about some days. `turns` may hold more, and only those that count are used. */
+function countsIn(all: HistoryTurn[], made: MadeRecord[], starts: string, ends: string): Counts {
+  const inside = (day: string) => day >= starts && day <= ends;
+  const turns = all.filter((turn) => inside(turn.day) && counts(turn));
+  // A call belongs to the day it began.
+  const calls = [...new Map(turns.flatMap((turn) => (turn.call && inside(turn.call.day) ? [[turn.call.id, turn.call] as const] : []))).values()];
+  const shared = (kind: MediaKind) => total(turns.map((turn) => sharedIn(turn).filter((media) => media.kind === kind).length));
   return {
-    conversations: distinct(turns.map((turn) => turn.conversationId)),
-    recordings: total(turns.map((turn) => recordingsOf(turn).length)),
-    seconds: Math.round(covered(turns.flatMap(turnSpans))),
     activeDays: distinct(turns.map((turn) => turn.day)),
+    conversations: distinct(turns.map((turn) => turn.conversationId)),
+    calls: calls.length,
+    liveSeconds: Math.round(total(calls.map((call) => call.seconds))),
+    texts: turns.filter((turn) => turn.typed).length,
+    audios: shared("audio"),
+    audioSeconds: Math.round(recorded(turns, "audio")),
+    videos: shared("video"),
+    videoSeconds: Math.round(recorded(turns, "video")),
+    photos: shared("image"),
+    practice: distinct(turns.flatMap(itemsOf).filter((item) => PRACTICE_KINDS.includes(item.activity.kind)).map((item) => `${sessionOf(item)} ${groupOf(item.activity)}`)),
+    made: madeIn(made, starts, ends),
   };
 }
+
+/** One conversation on one day is one sitting. */
+const sessionOf = ({ turn }: Item) => `${turn.conversationId} ${turn.day}`;
 
 // Measurements ---------------------------------------------------------------
 
@@ -196,7 +196,7 @@ function withoutOverlaps(items: Item[]): Item[] {
   return kept.map(({ item }) => item);
 }
 
-function combine(metric: MetricDefinition, items: Item[]): { value: number; quality: Quality } | null {
+function combine(metric: MetricDefinition, items: Item[]): { value: number; quality: Quality; method: string } | null {
   const found = withoutOverlaps(items).flatMap(({ activity }) => {
     const all = usable(activity);
     const item = all.find((measurement) => measurement.metric === metric.id);
@@ -205,25 +205,26 @@ function combine(metric: MetricDefinition, items: Item[]): { value: number; qual
       metric.id === "articulation_rate"
         ? (all.find((measurement) => measurement.metric === "speech_seconds")?.value ?? 0)
         : (item.endMs ?? 0) - (item.startMs ?? 0);
-    return [{ value: item.value, quality: item.quality, weight }];
+    return [{ value: item.value, quality: item.quality, method: item.method, weight }];
   });
   if (!found.length) return null;
   const quality = found.some((item) => item.quality === "estimated") ? "estimated" : "valid";
+  const { method } = found[0];
   const values = found.map((item) => item.value).sort((a, b) => a - b);
-  if (found.length === 1) return { value: values[0], quality };
+  if (found.length === 1) return { value: values[0], quality, method };
   switch (metric.aggregate) {
     case "sum":
-      return { value: total(values), quality };
+      return { value: total(values), quality, method };
     case "mean":
-      return { value: total(values) / values.length, quality };
+      return { value: total(values) / values.length, quality, method };
     case "median": {
       const middle = Math.floor(values.length / 2);
-      return { value: values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2, quality };
+      return { value: values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2, quality, method };
     }
     case "ratio": {
       // Words over time: each rate times its own time gives the words back.
       const time = total(found.map((item) => item.weight));
-      return time > 0 ? { value: total(found.map((item) => item.value * item.weight)) / time, quality } : null;
+      return time > 0 ? { value: total(found.map((item) => item.value * item.weight)) / time, quality, method } : null;
     }
   }
 }
@@ -271,7 +272,8 @@ const byTurn = (items: Item[]) =>
 function compareTurns(kind: ActivityKind, basis: Basis, first: Item[], latest: Item[]): Comparison | null {
   const rows = comparableMetrics(kind, basis).sort((a, b) => showFirst(a) - showFirst(b)).flatMap((metric) => {
     const [before, after] = [combine(metric, first), combine(metric, latest)];
-    return before && after
+    // Two ways of measuring can differ where the playing did not.
+    return before && after && before.method === after.method
       ? [{ metric: metric.id, label: metric.label, unit: metric.unit, first: round(before.value), latest: round(after.value) }]
       : [];
   });
@@ -311,10 +313,13 @@ export function comparableTurns(turn: HistoryTurn, others: HistoryTurn[]): { tur
 
 function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
   const possible = comparableMetrics(kind, basis).flatMap((metric) => {
-    const points = turns.flatMap((items) => {
-      const found = combine(metric, items);
-      return found ? [{ turnId: items[0].turn.id, mediaId: heardIn(items), at: items[0].turn.at, value: round(found.value), quality: found.quality }] : [];
+    const found = turns.flatMap((items) => {
+      const one = combine(metric, items);
+      return one ? [{ items, one }] : [];
     });
+    const points = found
+      .filter(({ one }) => one.method === found[found.length - 1].one.method)
+      .map(({ items, one }) => ({ turnId: items[0].turn.id, mediaId: heardIn(items), at: items[0].turn.at, value: round(one.value), quality: one.quality }));
     return points.length >= metric.minimumSamples ? [{ metric, points }] : [];
   });
   // A flat line says nothing.
@@ -335,7 +340,11 @@ function trends(kind: ActivityKind, basis: Basis, turns: Item[][]): Widget[] {
 // Sections -------------------------------------------------------------------
 
 /** Something outside the listed kinds is its own thing, so it gets its own section instead of a shared pile. */
-const groupOf = ({ kind, label }: Pick<HistoryActivity, "kind" | "label">): string => (kind === "other" && label ? `other:${label.toLowerCase()}` : kind);
+function groupOf({ kind, label }: Pick<HistoryActivity, "kind" | "label">): string {
+  return kind === "other" && label ? `other:${labelKey(label)}` : kind;
+}
+/** "Card tricks", "card trick" and "Card-tricks" are one thing. */
+export const labelKey = (label: string | null) => (label ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/(?<=\p{L}{3})s$/u, "");
 const placeOf = (group: string) => ACTIVITY_KINDS.findIndex((kind) => group.split(":")[0] === kind);
 
 const titleOf = (activity: HistoryActivity) => activity.title || activity.target?.name || activity.project?.name || nameOf(activity);
@@ -433,31 +442,73 @@ function goalGroup(goal: HistoryGoal, groups: string[], items: Item[]): string |
   return groups.includes("personal_conversation") ? "personal_conversation" : groups[0];
 }
 
+const COUNTED: Partial<Record<ActivityKind, string>> = Object.fromEntries(PRACTICE_KINDS.map((kind) => [kind, "session"]));
+
+/** Practice comes in sessions. Anything else is so many conversations it came up in. */
+const sessionsIn = (kind: ActivityKind, items: Item[]) => distinct(items.map((item) => (COUNTED[kind] ? sessionOf(item) : item.turn.conversationId)));
+
 function stats(kind: ActivityKind, sessions: number, items: Item[]): Stat[] {
   const days = distinct(items.map((item) => item.turn.day));
   const seconds = secondsOf(items);
-  const label = `${kind === "personal_conversation" ? "Conversation" : RECORDED_KINDS.includes(kind) ? "Recording" : "Time"}${sessions === 1 ? "" : "s"}`;
+  const recordings = byTurn(items.filter((item) => timed(item.media))).length;
   return [
-    { label, value: String(sessions) },
+    { label: `${COUNTED[kind] ? "Session" : "Conversation"}${sessions === 1 ? "" : "s"}`, value: String(sessions) },
     { label: `${days === 1 ? "Day" : "Days"}${PRACTICE_KINDS.includes(kind) ? " practiced" : ""}`, value: String(days) },
-    ...(seconds ? [{ label: "In all", value: duration(seconds) }] : []),
+    ...(recordings ? [{ label: recordings === 1 ? "Recording" : "Recordings", value: String(recordings) }] : []),
+    ...(seconds ? [{ label: "Recorded", value: duration(seconds) }] : []),
     ...measuredStats(kind, items),
   ];
 }
 
 function summary(kind: ActivityKind, sessions: number, items: Item[]): string {
-  const days = count(distinct(items.map((item) => item.turn.day)), "day");
+  const days = distinct(items.map((item) => item.turn.day));
   const seconds = secondsOf(items);
-  if (sessions === 1 && !RECORDED_KINDS.includes(kind) && kind !== "personal_conversation") return seconds ? `Once, ${duration(seconds)}.` : "Once.";
-  const what =
-    kind === "personal_conversation" ? count(sessions, "conversation") : RECORDED_KINDS.includes(kind) ? count(sessions, "recording") : count(sessions, "time");
-  if (sessions === 1) return `${what}${seconds ? `, ${duration(seconds)}` : ""}.`;
-  return `${what} on ${days}${seconds ? `, ${duration(seconds)} in all` : ""}.`;
+  return `${count(sessions, COUNTED[kind] ?? "conversation")}${days > 1 ? ` on ${days} days` : ""}${seconds ? `, ${duration(seconds)} recorded` : ""}`;
 }
 
+/** The name they gave it or the language, when it is the same one all along. Otherwise what they have in common. */
+function sectionTitle(kind: ActivityKind, label: string | null, items: Item[]): string {
+  const named = items.map((item) => item.activity.label);
+  if (label === null && named.every((name) => name && labelKey(name) === labelKey(named[0]))) return capital(named[named.length - 1]!);
+  const languages = new Set(items.map((item) => item.activity.language?.trim() && languageName(item.activity.language)));
+  if (kind === "language_learning" && languages.size === 1 && [...languages][0]) return `${[...languages][0]} practice`;
+  return capital(nameOf({ kind, label }));
+}
+
+/** Small talk in a call is answered without working out what it was. It was a conversation, and that is all it is called. */
+function smallTalk(turns: HistoryTurn[], items: Item[]): Item[] {
+  const known = new Set(items.map((item) => item.turn.conversationId));
+  return turns
+    .filter((turn) => turn.call && turn.activities.length === 0 && !known.has(turn.conversationId))
+    .map((turn) => ({
+      turn,
+      media: null,
+      activity: { id: turn.id, kind: "personal_conversation", label: null, title: "", language: null, mediaId: null, startMs: null, endMs: null, project: null, target: null, excluded: false, measurements: [] },
+    }));
+}
+
+/** Each recording by itself, because it can be played. Everything else once for each conversation and day. Newest first. */
+const entriesOf = (items: Item[]) =>
+  [...groupBy(items, (item) => sessionOf(item)).values()]
+    .flatMap((group) => {
+      const played = byTurn(group.filter((item) => timed(item.media)));
+      return played.length ? played : [group];
+    })
+    .sort((a, b) => byTime(b[0].turn, a[0].turn))
+    .map((parts) => ({
+      turnId: parts[0].turn.id,
+      conversationId: parts[0].turn.conversationId,
+      mediaId: heardIn(parts),
+      title: parts.map((item) => item.activity.title || item.activity.target?.name || item.activity.project?.name).find(Boolean) ?? "",
+      at: parts[0].turn.at,
+      seconds: secondsOf(parts),
+    }));
+
 /** Only kinds that were really used get a section, the most used first. */
-export function buildSections({ turns, goals }: History, sessionsShown = SESSIONS_SHOWN): PatternSection[] {
-  const items = [...turns].sort(byTime).flatMap(itemsOf);
+export function buildSections({ turns: all, goals, made }: History, starts: string, ends: string, measured = true, sessionsShown = SESSIONS_SHOWN): PatternSection[] {
+  const turns = all.filter((turn) => turn.day >= starts && turn.day <= ends && counts(turn)).sort(byTime);
+  const named = turns.flatMap(itemsOf);
+  const items = [...named, ...smallTalk(turns, named)].sort((a, b) => byTime(a.turn, b.turn));
   const groups = groupBy(items, (item) => groupOf(item.activity));
   const names = [...groups.keys()].sort((a, b) => placeOf(a) - placeOf(b) || a.localeCompare(b));
   const itemsIn = groupBy(items, (item) => item.turn.id);
@@ -471,7 +522,7 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
       // As it was written last.
       const label = kind === "other" ? mine[mine.length - 1].activity.label : null;
       const inTurns = byTurn(mine).reverse();
-      const sessions = kind === "personal_conversation" ? distinct(mine.map((item) => item.turn.conversationId)) : inTurns.length;
+      const sessions = sessionsIn(kind, mine);
       const lists: Widget[] = [
         { type: "projects", items: projectsOf(mine) },
         { type: "topics", items: TOPIC_KINDS.includes(kind) ? topicsOf(inTurns.map(([{ turn }]) => turn)) : [] },
@@ -493,22 +544,18 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
         },
         {
           type: "sessions",
-          items: inTurns.slice(0, sessionsShown).map((parts) => ({
-            turnId: parts[0].turn.id,
-            mediaId: heardIn(parts),
-            title: titleOf(parts[0].activity),
-            at: parts[0].turn.at,
-            seconds: secondsOf(parts),
-          })),
+          items: entriesOf(mine).slice(0, sessionsShown),
         },
       ];
       return {
         kind,
         label,
-        title: nameOf({ kind, label }),
+        title: sectionTitle(kind, label, mine),
         summary: summary(kind, sessions, mine),
         seconds: secondsOf(mine),
         sessions,
+        latest: inTurns[0][0].turn.at,
+        made: practiceIn(made.filter((item) => placed(item.turnId)[0] && groupOf(placed(item.turnId)[0].activity) === group), starts, ends, measured)?.items ?? [],
         widgets: [
           { type: "stats", items: stats(kind, sessions, mine) },
           ...evidence(kind, mine),
@@ -519,109 +566,97 @@ export function buildSections({ turns, goals }: History, sessionsShown = SESSION
     .sort((a, b) => b.sessions - a.sessions || b.seconds - a.seconds);
 }
 
-function headline(turns: HistoryTurn[], overview: Totals, period: Period): string {
+// The whole page --------------------------------------------------------------
+
+/** In the middle of a sentence. The name of a language keeps its capital. */
+const plainName = ({ kind, title }: PatternSection) => (kind === "language_learning" && title !== ACTIVITY_LABELS[kind] ? title : title.charAt(0).toLowerCase() + title.slice(1));
+
+/** Only what was counted, put into words. It never says what it means or whether it went well. */
+function lookBack(turns: HistoryTurn[], sections: PatternSection[], made: PatternsView["made"], counted: Counts, period: Period): string[] | null {
   const when = PERIOD_WORDS[period];
-  if (!turns.length) return `Nothing shared ${when} yet.`;
-  const practice = turns.flatMap(itemsOf).filter((item) => PRACTICE_KINDS.includes(item.activity.kind));
+  const items = turns.flatMap(itemsOf);
+  const daysOf = (section: PatternSection) => distinct(items.filter((item) => groupOf(item.activity) === groupOf(section)).map((item) => item.turn.day));
+  const sentences: string[] = [];
+
+  const practice = sections.filter((section) => PRACTICE_KINDS.includes(section.kind)).map((section) => ({ section, days: daysOf(section) })).filter((item) => item.days > 1).sort((a, b) => b.days - a.days);
   if (practice.length) {
-    const practiced = distinct(practice.map((item) => item.turn.day));
-    const days = period === "week" && practiced === 7 ? "every day" : `on ${count(practiced, "day")}`;
-    const targets = [...groupBy(practice.filter((item) => item.activity.target), (item) => item.activity.target!.id).values()]
+    const [{ section, days }, next] = practice;
+    const targets = [...groupBy(items.filter((item) => groupOf(item.activity) === groupOf(section) && item.activity.target), (item) => item.activity.target!.id).values()]
       .map((group) => ({ name: group[0].activity.target!.name, times: byTurn(group).length }))
       .sort((a, b) => b.times - a.times);
-    const most = targets[0]?.times >= 2 && targets[0].times > (targets[1]?.times ?? 0) ? `, most often ${targets[0].name}` : "";
-    return `You practiced ${days} ${when}${most}.`;
+    const most = targets[0]?.times > 1 && targets[0].times > (targets[1]?.times ?? 0) ? `, most often to ${targets[0].name}` : "";
+    sentences.push(`You came back to ${plainName(section)} on ${days} days ${when}${most}.`);
+    if (next) sentences.push(`You also came back to ${plainName(next.section)} on ${next.days} days.`);
   }
-  const recordings = overview.recordings ? ` and shared ${count(overview.recordings, "recording")}` : "";
-  return `You had ${count(overview.conversations, "conversation")}${recordings} on ${count(overview.activeDays, "day")} ${when}.`;
+  const other = sections.find((section) => !PRACTICE_KINDS.includes(section.kind) && !["personal_conversation", "general_question", "other"].includes(section.kind) && section.sessions > 1);
+  if (other) sentences.push(`${other.sessions} conversations${sentences.length ? "" : ` ${when}`} were about ${plainName(other)}.`);
+  if (made && made.made > 1) {
+    const kinds = [...groupBy(made.items, (item) => item.kind)].sort((a, b) => b[1].length - a[1].length);
+    const [kind, same] = kinds[0];
+    const whole = made.items.length === made.made && same.length > 1;
+    sentences.push(whole && same.length === made.made ? `You made ${same.length} ${MANY[kind]} with Sennie.` : `You made ${made.made} things with Sennie${whole ? `, ${same.length} of them ${MANY[kind]}` : ""}.`);
+  }
+  const topics = topicsOf(turns).slice(0, 3).map((topic) => topic.name);
+  if (topics.length) sentences.push(`${list(topics)} came up more than once.`);
+  if (!sentences.length && counted.calls > 1) sentences.push(`You talked with Sennie live ${counted.calls} times ${when}${counted.liveSeconds ? `, ${duration(counted.liveSeconds)} in all` : ""}.`);
+  return sentences.length ? sentences.slice(0, 3) : null;
 }
 
-export function buildPatterns(history: History, today: string, period: Period): PatternsView {
-  const { starts, ends } = periodDays(today, period);
-  const turns = history.turns.filter((turn) => turn.day >= starts && turn.day <= ends && counts(turn));
-  const goals = history.goals.filter((goal) => goal.status !== "done" || (goal.doneDay !== null && goal.doneDay >= starts && goal.doneDay <= ends));
-  const onDay = groupBy(turns, (turn) => turn.day);
-  const days: PatternsView["overview"]["days"] = [];
-  for (let date = starts; date <= ends; date = addDays(date, 1)) {
-    const those = onDay.get(date) ?? [];
-    days.push({ date, seconds: Math.round(covered(those.flatMap(turnSpans))), talks: distinct(those.map((turn) => turn.conversationId)), parts: partsOf(those) });
+const DAYS_AS_DAYS = 31;
+const DAYS_AS_WEEKS = 182;
+
+/** A bar for each day, then for each 7 days, then for each month, so there are never too many. */
+function stretches(starts: string, ends: string): { unit: PatternsView["chart"]["unit"]; parts: { starts: string; ends: string }[] } {
+  const length = Math.round((Date.parse(ends) - Date.parse(starts)) / 86_400_000) + 1;
+  const parts: { starts: string; ends: string }[] = [];
+  if (length > DAYS_AS_WEEKS) {
+    for (let from = `${starts.slice(0, 7)}-01`; from <= ends; from = `${addDays(from, 31).slice(0, 7)}-01`) parts.push({ starts: from, ends: addDays(`${addDays(from, 31).slice(0, 7)}-01`, -1) });
+    return { unit: "month", parts };
   }
-  const past = daysBefore(today, period);
-  const earlier = history.turns.filter((turn) => turn.day >= past.starts && turn.day <= past.ends && counts(turn));
-  const overview = {
-    ...totals(turns),
-    days,
-    before: earlier.length ? totals(earlier) : null,
-  };
+  const step = length > DAYS_AS_DAYS ? 7 : 1;
+  // Counted back from today, so the last one is whole.
+  for (let last = ends; last >= starts; last = addDays(last, -step)) parts.unshift({ starts: addDays(last, 1 - step), ends: last });
+  return { unit: step === 7 ? "week" : "day", parts };
+}
+
+function slotOf(turns: HistoryTurn[], made: MadeRecord[], starts: string, ends: string): Slot {
+  const did = buildSections({ turns, goals: [], made: [] }, starts, ends);
+  return { starts, ends, counts: countsIn(turns, made, starts, ends), did: did.map(({ kind, label, title, sessions }) => ({ kind, label, title, sessions })) };
+}
+
+const CALENDAR_LEAST = 4;
+
+/** Only once there are some weeks to look back on. A few days in a row are in the chart already. */
+function calendarOf(turns: HistoryTurn[], made: MadeRecord[], today: string): Slot[] | null {
+  const from = addDays(today, 1 - CALENDAR_DAYS);
+  const days = [...groupBy(turns.filter((turn) => turn.day >= from && turn.day <= today), (turn) => turn.day)].sort(([a], [b]) => a.localeCompare(b));
+  if (days.length < CALENDAR_LEAST || days[0][0] > addDays(days[days.length - 1][0], -13)) return null;
+  return days.map(([day, those]) => slotOf(those, made, day, day));
+}
+
+/** `measured`: whether measuring is on. Off, the measurements are not in the history either. */
+export function buildPatterns(history: History, today: string, period: Period, measured = true): PatternsView {
+  const all = history.turns.filter(counts);
+  const first = all.reduce((least, turn) => (turn.day < least ? turn.day : least), today);
+  const { starts, ends } = periodDays(today, period, first);
+  const turns = all.filter((turn) => turn.day >= starts && turn.day <= ends);
+  const goals = history.goals.filter((goal) => goal.status !== "done" || (goal.doneDay !== null && goal.doneDay >= starts && goal.doneDay <= ends));
+  const sections = buildSections({ ...history, turns, goals }, starts, ends, measured);
+  const counted = countsIn(turns, history.made, starts, ends);
+  const made = practiceIn(history.made, starts, ends, measured);
+  const { unit, parts } = stretches(starts, ends);
+  const inPart = (part: { starts: string; ends: string }) => turns.filter((turn) => turn.day >= part.starts && turn.day <= part.ends);
   return {
     period,
     starts,
     ends,
     sample: false,
-    headline: headline(turns, overview, period),
-    reflection: null,
-    overview,
-    sections: buildSections({ turns, goals }),
-    practice: null,
-  };
-}
-
-// Reflection -----------------------------------------------------------------
-
-/** The facts a written reflection may use, and the turns it may point to. */
-export function reflectionInput(view: PatternsView) {
-  const turnIds = new Set<string>();
-  const sections = view.sections.map(({ title, summary, widgets }) => ({
-    title,
-    summary,
-    facts: widgets.flatMap((widget): unknown[] => {
-      switch (widget.type) {
-        case "stats":
-          return [{ type: "stats", items: widget.items.map(({ label, value }) => ({ label, value })) }];
-        case "topics":
-          return [widget];
-        case "trend":
-          widget.points.forEach((point) => turnIds.add(point.turnId));
-          return [{ ...widget, points: widget.points.map(({ turnId, at, value, quality }) => ({ turnId, at, value, quality })) }];
-        case "compare":
-          turnIds.add(widget.comparison.first.turnId).add(widget.comparison.latest.turnId);
-          return [widget];
-        case "sessions":
-          widget.items.forEach((item) => turnIds.add(item.turnId));
-          return [widget];
-        case "projects":
-          widget.items.forEach((item) => item.turnIds.forEach((id) => turnIds.add(id)));
-          return [widget];
-        case "goals":
-          return [{ type: "goals", items: widget.items.filter((goal) => goal.status !== "suggested").map(({ content, status }) => ({ content, status })) }];
-        default:
-          return [];
-      }
-    }),
-  }));
-  const { conversations, recordings, seconds, activeDays } = view.overview;
-  return {
-    period: view.period,
-    starts: view.starts,
-    ends: view.ends,
-    headline: view.headline,
-    overview: { conversations, recordings, seconds, activeDays },
+    empty: all.length === 0,
+    counts: counted,
+    chart: { unit, slots: parts.map((part) => slotOf(inPart(part), history.made, part.starts, part.ends)) },
+    calendar: period === "week" ? null : calendarOf(all, history.made, today),
     sections,
-    turnIds: [...turnIds],
+    made,
+    lookingBack: lookBack(turns, sections, made, counted, period),
   };
-}
-
-/** Changes whenever anything on the page does. Not for security, only for spotting a change (cyrb53). */
-export function fingerprint(view: PatternsView): string {
-  const text = JSON.stringify({ ...view, reflection: null, practice: null });
-  let a = 0xdeadbeef;
-  let b = 0x41c6ce57;
-  for (let at = 0; at < text.length; at++) {
-    const code = text.charCodeAt(at);
-    a = Math.imul(a ^ code, 2654435761);
-    b = Math.imul(b ^ code, 1597334677);
-  }
-  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(16).padStart(14, "0");
 }

@@ -210,3 +210,68 @@ export const EndIcon = () => (
     <path d="m8 8 12 12M20 8 8 20" {...stroke} strokeWidth={2.4} />
   </Icon>
 );
+
+export const ChatIcon = () => (
+  <Icon size={20}>
+    <path d="M4 4h12a1.500 1.500 0 0 1 1.500 1.500v7A1.500 1.500 0 0 1 16 14h-5.500L6.500 17v-3H4a1.500 1.500 0 0 1-1.500-1.500v-7A1.500 1.500 0 0 1 4 4Z" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const MailIcon = () => (
+  <Icon size={20}>
+    <path d="M4 5h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3.4 6.2 10 11l6.6-4.8" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const ClockIcon = () => (
+  <Icon size={20}>
+    <path d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM10 6v4l2.600 1.600" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const AlertIcon = () => (
+  <Icon size={20}>
+    <path d="M10 3.500 17.500 16.500h-15ZM10 8.500v3.500M10 14.300v.1" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const PersonIcon = () => (
+  <Icon size={20}>
+    <path d="M10 9.500a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM4 17a6 6 0 0 1 12 0" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const SparkIcon = () => (
+  <Icon size={20}>
+    <path d="M10 2.800c.6 4.600 2.600 6.600 7.200 7.200-4.600.6-6.600 2.600-7.200 7.200-.6-4.600-2.600-6.600-7.200-7.200 4.600-.6 6.600-2.600 7.200-7.200Z" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const LogOutIcon = () => (
+  <Icon size={20}>
+    <path d="M8 3.500H5a1.500 1.500 0 0 0-1.500 1.500v10A1.500 1.500 0 0 0 5 16.500h3M12.500 13.500 16 10l-3.500-3.500M16 10H8" {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+const Thin = ({ d }: { d: string }) => (
+  <Icon size={20}>
+    <path d={d} {...stroke} strokeWidth={1.6} />
+  </Icon>
+);
+
+export const CalendarIcon = () => <Thin d="M4 5h12a1 1 0 0 1 1 1v9.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM3 9h14M7 3v3.5M13 3v3.5" />;
+export const NoteIcon = () => <Thin d="M8 14.5V4.5l8-1.5v10M8 14.5a2.3 2 0 1 1-4.6 0 2.3 2 0 0 1 4.6 0ZM16 13a2.3 2 0 1 1-4.6 0 2.3 2 0 0 1 4.6 0Z" />;
+export const BookIcon = () => <Thin d="M10 5.5C8.5 4.2 6 3.8 3 4v11c3-.2 5.5.2 7 1.5 1.5-1.3 4-1.7 7-1.5V4c-3-.2-5.5.2-7 1.5ZM10 5.5v11" />;
+export const GlobeIcon = () => <Thin d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM3 10h14M10 3c4 4.2 4 9.8 0 14M10 3c-4 4.2-4 9.8 0 14" />;
+export const BrushIcon = () => <Thin d="M16.8 3.2c-4 1.6-6.8 4.2-8.6 7.6l1.8 1.6c3.4-2 5.8-5 6.8-9.2ZM8 11.2c-2.2 0-2.8 1.6-2.9 3.2 0 1-.8 1.7-1.9 2 3.4.9 6.7-.4 6.6-3.5" />;
+export const PotIcon = () => <Thin d="M4.5 8.5h11V14a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 14ZM2.5 8.5h15M8 5.5c-.8-1 .8-1.6 0-2.7M12 5.5c-.8-1 .8-1.6 0-2.7" />;
+export const PulseIcon = () => <Thin d="M2.5 10.5h3.3l2.2-6 3.8 11 2.3-5h3.4" />;
+export const AskIcon = () => <Thin d="M10 17a7 7 0 1 0 0-14 7 7 0 0 0 0 14ZM8 8.2a2 2 0 1 1 2.9 1.8c-.6.3-.9.7-.9 1.4M10 13.8v.1" />;
+export const QuizIcon = () => <Thin d="M4 3.5h12a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1ZM6.5 10.2l2.4 2.4 4.8-5" />;
+export const CardsIcon = () => <Thin d="M3.5 7h9.5a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM6 4h10.5a1 1 0 0 1 1 1v8" />;
+export const ListIcon = () => <Thin d="m3 5.5 1.2 1.2L6.5 4.3M3 13.5l1.2 1.2 2.3-2.4M10 5.5h7M10 13.5h7" />;
+export const TableIcon = () => <Thin d="M4 4h12a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM3 8.3h14M8.5 8.3V16" />;
+export const ImageIcon = () => <Thin d="M4 4h12a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM3.5 14l3.8-4 3.2 3.2 2.2-2 3.8 3.6M13 7.6v.1" />;
+export const NodesIcon = () => <Thin d="M7.5 3.5h5V7h-5ZM2.8 13h5v3.5h-5ZM12.2 13h5v3.5h-5ZM10 7v3M5.3 13v-3h9.4v3" />;
+export const FileIcon = () => <Thin d="M5 3h6.5L15.5 7v10H5ZM11.5 3v4h4" />;
+export const TrendIcon = () => <Thin d="M3 14.5 7.5 9.5l3 3L17 5.5M12.5 5.5H17V10" />;

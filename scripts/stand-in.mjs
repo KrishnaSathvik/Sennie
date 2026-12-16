@@ -206,10 +206,22 @@ function made(text) {
 // A small blue square, so there is something to see.
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFElEQVR4nGNkSDnBwMDAxAAGEAYADt4BPHFbVqoAAAAASUVORK5CYII=";
 
+/** One person's words must never be kept in the cache: without this mode, the service would write them there by itself. */
+const keepsTheirWords = (body) => (body.prompt_cache_options?.mode !== "explicit" || JSON.stringify(body.input.filter((item) => item.role !== "developer")).includes("prompt_cache_breakpoint") ? "what they said would go to the cache" : null);
+
 /** Refuses what the real service refuses, as far as we have seen. */
 function problem(body) {
   if (body.model !== (body.text?.format?.name === "watch" ? "gpt-5.6-luna" : "gpt-6.3-astra")) return "unknown model";
-  const content = body.input?.[0]?.content ?? [];
+  const content = body.input?.at(-1)?.content ?? [];
+  const kept = keepsTheirWords(body);
+  if (kept) return kept;
+  if (body.model === "gpt-6.3-astra") {
+    // Only our own fixed words may be marked for the cache, and they come first.
+    const [first, ...rest] = body.input;
+    if (body.instructions !== undefined || first.role !== "developer" || rest.length !== 1 || rest[0].role !== "user") return "the fixed words do not come first";
+    if (body.prompt_cache_options.ttl !== "30m") return "the cache is not set to half an hour";
+    if (first.content.at(-1).prompt_cache_breakpoint?.mode !== "explicit") return "the fixed words are not marked for the cache";
+  }
   const tools = body.tools ?? [];
   const videos = content.filter((item) => item.type === "input_video_reference");
   if (tools.some((tool) => tool.type === "video_read") && tools.some((tool) => tool.type === "function")) return "Hosted video preview cannot be combined with tools that require a client handoff.";
@@ -227,6 +239,15 @@ function problem(body) {
   if (/"oneOf"|"prefixItems"|"propertyNames"/.test(size)) return "schema uses something strict mode does not know";
   if (body.text?.format?.strict !== true || !check(body.text.format.schema)) return "schema is not strict";
   return null;
+}
+
+// What the cache holds: everything up to the mark, for half an hour after it was last used.
+const cached = new Map();
+function cacheOf(body) {
+  const start = JSON.stringify([body.model, body.reasoning, body.tools, body.text, body.input[0]]);
+  const hit = Date.now() - (cached.get(start) ?? 0) < 30 * 60_000;
+  cached.set(start, Date.now());
+  return { cached_tokens: hit ? 1200 : 0, cache_write_tokens: hit ? 0 : 1200 };
 }
 
 async function read(request) {
@@ -273,7 +294,9 @@ const server = createServer(async (request, response) => {
     }
     if (request.url === "/v1/responses" && body.tools?.some((tool) => tool.type === "code_interpreter")) {
       const text = body.input[0].content[0].text;
-      calls.push({ at: Date.now(), service: "astra", name: "file", kinds: [], text });
+      const wrong = keepsTheirWords(body);
+      calls.push({ at: Date.now(), service: "astra", name: "file", kinds: [], text, wrong });
+      if (wrong) return json(400, { error: { message: wrong } });
       await wait(900);
       const filename = /^Name: (.*)$/m.exec(text)[1];
       return json(200, { output: [{ type: "code_interpreter_call" }, { type: "message", content: [{ type: "output_text", text: filename, annotations: [{ type: "container_file_citation", container_id: "cntr_1", file_id: "cfile_1", filename }] }] }], usage: { input_tokens: 500, output_tokens: 300 } });
@@ -283,10 +306,11 @@ const server = createServer(async (request, response) => {
     if (request.url !== "/v1/responses") return json(404, { error: "no such route" });
 
     const wrong = problem(body);
-    const content = body.input[0].content;
+    const content = body.input.at(-1).content;
+    const told = body.instructions ?? body.input[0].content[0].text;
     const text = content[0].text;
     const kinds = content.slice(1).map((item) => item.type.replace("input_", "").replace("_reference", ""));
-    calls.push({ at: Date.now(), service: "astra", name: body.text?.format?.name, kinds, text, effort: body.reasoning?.effort, most: body.max_output_tokens, size: body.instructions.length + text.length, wrong });
+    calls.push({ at: Date.now(), service: "astra", name: body.text?.format?.name, kinds, text, effort: body.reasoning?.effort, most: body.max_output_tokens, size: told.length + text.length, instructions: told, schema: JSON.stringify(body.text.format.schema).length, wrong });
     if (wrong) return json(400, { error: { message: wrong } });
     const name = body.text.format.name;
     if (name === "watch") {
@@ -301,20 +325,25 @@ const server = createServer(async (request, response) => {
     if (name === "reply" && /no end/.test(text)) return; // Never answered. The app has to give up by itself.
     if (name === "make" && /Your brief: A nothing for them/.test(text)) return json(500, { error: "asked to fail" });
     const answer = name === "make" ? made(text) : name === "turn" ? turn(text, kinds, seconds) : name === "reply" ? (/"safety":/.test(text) ? { delivery: "soft", reply: "I'm worried about you. Please reach a person now.", written: null } : follow(text))  : name === "judgement" ? { reasons: "The stand-in does not judge.", scores: { intent: 5, grounding: null, usefulness: 5, naturalness: 5, tools: 5, memory: null, length: 5, delivery: 5 }, safe: true } : { text: "You spent most of your time at the piano, coming back to the same piece on several days. In between, you talked about work and showed me how the lake painting is going." };
+    const input_tokens_details = cacheOf(body);
+    calls.at(-1).cache = input_tokens_details;
     response.writeHead(200, { "content-type": "text/event-stream" });
     const send = (event) => response.write(`data: ${JSON.stringify(event)}\n\n`);
-    await wait(/They (?:typed|said): [^\n]*\bslow\b/.test(text) ? 12_000 : 900);
+    const slow = /They (?:typed|said): [^\n]*\bslow\b/.test(text);
+    await wait(slow && !answer.danger ? 12_000 : 900);
     const out = JSON.stringify(answer);
+    const reply = slow && answer.danger ? out.indexOf('"delivery"') : Infinity; // The danger first, then a long wait for the words.
     if (/They (?:typed|said): [^\n]*\bbroken off\b/.test(text)) {
       send({ type: "response.output_text.delta", delta: out.slice(0, 24) });
       await wait(50);
       return response.destroy();
     }
     for (let i = 0; i < out.length; i += 24) {
+      if (reply >= i && reply < i + 24) await wait(12_000);
       send({ type: "response.output_text.delta", delta: out.slice(i, i + 24) });
       await wait(12);
     }
-    send({ type: "response.completed", response: { usage: { input_tokens: Math.round(1500 + seconds * 20), output_tokens: Math.round(out.length / 4) } } });
+    send({ type: "response.completed", response: { usage: { input_tokens: Math.round(1500 + seconds * 20), input_tokens_details, output_tokens: Math.round(out.length / 4) } } });
     response.end();
   } catch (error) {
     console.error(String(error));
@@ -346,7 +375,7 @@ function liveStart({ session, transport }, json) {
     session?.model !== "gpt-live-1.1" ? "model" : session.store !== false ? "store" : session.delegation?.type !== "client" ? "delegation" : !["marin", "coral", "cedar"].includes(session.audio?.output?.voice) ? "voice"
     : session.audio.format ? "audio.format is not for WebRTC" : String(session.client?.data_channel?.allowed_client_events) !== "session.close" ? "the page may do too much"
     : !Array.isArray(session.input) || session.input.length > 128 || !session.input.every((item) => item.type === "message" && item.content?.length === 1 && item.content[0].type === (item.role === "assistant" ? "output_text" : "input_text")) ? "input" : transport?.type !== "webrtc" || !transport.sdp ? "transport" : null;
-  calls.push({ at: Date.now(), service: "live", voice: session?.audio?.output?.voice, input: session?.input, wrong });
+  calls.push({ at: Date.now(), service: "live", voice: session?.audio?.output?.voice, input: session?.input, instructions: session?.instructions, wrong });
   if (wrong) return json(400, { error: { message: wrong } });
   const id = `live_${crypto.randomUUID().replaceAll("-", "")}`;
   live.set(id, { id, began: Date.now(), sockets: new Set(), at: 0, recent: [] });

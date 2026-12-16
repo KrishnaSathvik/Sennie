@@ -3,7 +3,7 @@ import { db, must, withUser } from "@/lib/server/db";
 const TABLES = [
   "conversations", "turns", "media_assets", "activities", "observations", "measurements", "analysis_runs", "projects", "practice_targets",
   "moments", "memories", "goals", "research_runs", "research_sources", "feedback", "consent_records", "usage_ledger", "insight_snapshots",
-  "creations", "creation_tries", "turn_topics", "daily_usage", "forgotten_notes",
+  "creations", "creation_tries", "turn_topics", "daily_usage", "forgotten_notes", "calls",
 ] as const;
 // These have no id of their own to put them in order by.
 const ORDER: Record<string, string> = { insight_snapshots: "created_at", feedback: "created_at", daily_usage: "day", turn_topics: "name" };

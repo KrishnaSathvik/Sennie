@@ -15,6 +15,7 @@ import { usePlayer } from "@/lib/client/player";
 import { api, write } from "@/lib/client/session";
 import { clock, dateLabel, dayLabel, timeLabel } from "@/lib/client/when";
 import { formatMetric, METRICS, showFirst } from "@/lib/metrics";
+import { shorten } from "@/lib/titles";
 import type { Activity, Artifacts, Comparison, Measurement, Media, Moment, RecordingView, Turn } from "@/lib/types";
 
 const POLL = 4000;
@@ -65,7 +66,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
 
   const { turn, analysis, artifacts, measurements, moments, comparable } = found;
   const change = (next: Turn) => setView({ ...found, turn: next });
-  const title = turn.activities[0]?.title || turn.request.slice(0, 80) || "A recording";
+  const title = turn.activities[0]?.title || shorten(turn.request, 80) || "A recording";
   const piece = turn.activities.find((item) => item.target && !item.excluded);
   return (
     <Shell>

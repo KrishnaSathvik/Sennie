@@ -183,46 +183,77 @@ export type Comparison = {
 
 // Patterns -------------------------------------------------------------------
 
-export type Period = "week" | "month" | "year";
+/** The last 7 days, the last 30 days, or everything. */
+export type Period = "week" | "month" | "all";
 
 /** The page can only draw these. Nothing a model writes can add another. */
 export type Widget =
   | { type: "stats"; items: { label: string; value: string; about?: string }[] }
   | { type: "trend"; label: string; about: string; unit: string; basis: string; points: { turnId: string; mediaId: string | null; at: string; value: number; quality: Quality }[] }
   | { type: "compare"; comparison: Comparison }
-  | { type: "sessions"; items: { turnId: string; mediaId: string | null; title: string; at: string; seconds: number }[] }
+  | { type: "sessions"; items: { turnId: string; conversationId: string; mediaId: string | null; title: string; at: string; seconds: number }[] }
   | { type: "topics"; items: { name: string; count: number }[] }
   | { type: "moments"; items: Moment[] }
   | { type: "sources"; items: Source[] }
   | { type: "projects"; items: { id: string; name: string; sessions: number; seconds: number; turnIds: string[] }[] }
   | { type: "goals"; items: Goal[] };
 
-export type Totals = { conversations: number; recordings: number; seconds: number; activeDays: number };
+/** What was counted in some days. Calls and recordings have their own time, and neither is ever part of the other. */
+export type Counts = {
+  activeDays: number;
+  conversations: number;
+  calls: number;
+  /** How long the calls were connected. */
+  liveSeconds: number;
+  /** Messages with something written. */
+  texts: number;
+  audios: number;
+  audioSeconds: number;
+  videos: number;
+  videoSeconds: number;
+  photos: number;
+  /** Practice in one conversation on one day is one session, however many messages it took. */
+  practice: number;
+  made: number;
+};
 
-export type PatternSection = { kind: ActivityKind; /** Set when something outside the listed kinds has its own section. */ label: string | null; title: string; summary: string; seconds: number; sessions: number; widgets: Widget[] };
+/** A day, a week or a month, with what was done in it. */
+export type Slot = { starts: string; ends: string; counts: Counts; did: { kind: ActivityKind; label: string | null; title: string; sessions: number }[] };
+
+export type MadeItem = { root: string; title: string; kind: string; conversationId: string; status: string; tries: number };
+export type MadeSummary = { made: number; used: number; finished: number; items: MadeItem[] };
+
+export type PatternSection = {
+  kind: ActivityKind;
+  /** Set when something outside the listed kinds has its own section. */
+  label: string | null;
+  title: string;
+  summary: string;
+  /** Recorded, not talked live. */
+  seconds: number;
+  sessions: number;
+  latest: string;
+  made: MadeItem[];
+  widgets: Widget[];
+};
 
 export type PatternsView = {
   period: Period;
   starts: string;
   ends: string;
-  /** True when nothing has been shared yet. The page then shows a clearly marked example. */
+  /** Made up, to show what the page can look like. */
   sample: boolean;
-  headline: string;
-  reflection: { text: string; turnIds: string[] } | null;
-  overview: Totals & {
-    /** The time of a day split by kind. No second is in two parts, so they add up to the day. */
-    days: { date: string; seconds: number; talks: number; parts: { kind: ActivityKind; seconds: number }[] }[];
-    /** The same number of days one period earlier, or null when nothing was shared then. */
-    before: Totals | null;
-  };
+  /** Nothing that counts has ever been shared. */
+  empty: boolean;
+  counts: Counts;
+  chart: { unit: "day" | "week" | "month"; slots: Slot[] };
+  /** The days of the last 12 weeks with something in them, once there are enough to look at. */
+  calendar: Slot[] | null;
   sections: PatternSection[];
   /** What Sennie made for them and what they did with it. Null when there was none. */
-  practice: {
-    made: number;
-    used: number;
-    finished: number;
-    items: { title: string; kind: string; conversationId: string; status: string; tries: number }[];
-  } | null;
+  made: MadeSummary | null;
+  /** A few sentences put together from the counts. No AI writes them. */
+  lookingBack: string[] | null;
 };
 
 // Kept in mind ----------------------------------------------------------------

@@ -11,8 +11,17 @@ import { WebSocketServer } from "ws";
 
 const LIMIT = Number(process.env.GATE_USD);
 if (!(LIMIT > 0)) throw new Error("Set GATE_USD to the most you want to spend, in dollars.");
-// Dollars for a million tokens. Astra is $8 and $40, and $10 covers input it writes to its cache.
-const PRICE = { input: 10, output: 40 };
+// Dollars for a million tokens of Astra: new, written to its cache, read back from it, and out. Its thinking is part of what comes out.
+const PRICE = { input: 8, written: 10, read: 0.4, output: 40 };
+/** The tokens an answer says it took, or null. What it does not say about the cache counts as written, the dearest. */
+function usageIn(text) {
+  const found = /"usage":\s*(\{[^{}]*(?:\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}[^{}]*)*\})/.exec(text);
+  if (!found) return null;
+  const { input_tokens: input, output_tokens: output, input_tokens_details: parts, output_tokens_details: out } = JSON.parse(found[1]);
+  const read = parts?.cached_tokens ?? 0;
+  const written = parts?.cache_write_tokens ?? input - read;
+  return { input, output, read, written, thinking: out?.reasoning_tokens ?? 0 };
+}
 // Answers are cut off here, so a lower one lets the last of the money be used.
 const MOST_OUTPUT = Number(process.env.GATE_MOST_OUTPUT ?? 16_000);
 // Nothing but video has come near 5,000 tokens, so these allow for twice that and more.
@@ -28,6 +37,8 @@ const kindOf = (path) =>
   ({ responses: "astra", "web/search": "web", "web/scrape": "web", "images/generations": "picture", "live/sessions": "live" })[path] ??
   (/^(files(\/[\w-]+)?|containers\/[\w-]+\/files\/[\w-]+\/content)$/.test(path) ? "file" : null);
 
+// What each call to Astra took, for measuring. Numbers only, nothing anyone said.
+const taken = [];
 const count = { astra: 0, live: 0, voice: 0, web: 0, picture: 0, file: 0, refused: 0 };
 const today = () => (process.env.GATE_DAILY ? new Date().toLocaleDateString("en-CA") : null);
 let day = today();
@@ -41,7 +52,7 @@ const keep = () => FILE && writeFileSync(FILE, JSON.stringify({ limit: LIMIT, da
 
 const server = createServer(async (request, response) => {
   if (day !== today()) [day, spent] = [today(), 0];
-  if (request.url === "/spent") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ limit: LIMIT, spent, held, ...count }));
+  if (request.url === "/spent") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ limit: LIMIT, spent, held, ...count, taken }));
   if (request.url === "/break" || request.url === "/mend") {
     breaking = request.url === "/break";
     return response.writeHead(200).end();
@@ -61,10 +72,12 @@ const server = createServer(async (request, response) => {
   let most = 0;
   let extra = 0;
   let cut = false;
+  let name = null;
   if (kind === "astra") {
     const asked = JSON.parse(body);
     asked.max_output_tokens = Math.min(asked.max_output_tokens ?? MOST_OUTPUT, MOST_OUTPUT);
     body = Buffer.from(JSON.stringify(asked));
+    name = asked.text?.format?.name ?? "file";
     cut = breaking && asked.text?.format?.name === "make";
     extra = asked.tools?.some((tool) => tool.type === "code_interpreter") ? CONTAINER : 0;
     most = extra + MOST_INPUT_USD[asked.tools?.length ? "video" : "other"] + (asked.max_output_tokens * PRICE.output) / 1e6;
@@ -101,8 +114,13 @@ const server = createServer(async (request, response) => {
       follow(JSON.parse(Buffer.concat(parts).toString()).session.id, request.headers.authorization);
     }
     else if (kind === "astra" || kind === "picture") {
-      const usage = /"usage":\s*\{[^]*?"input_tokens":\s*(\d+)[^]*?"output_tokens":\s*(\d+)/.exec(Buffer.concat(parts).toString());
-      if (usage) cost = (usage[1] * PRICE.input + usage[2] * PRICE.output) / 1e6 + extra;
+      const usage = usageIn(Buffer.concat(parts).toString());
+      if (usage) {
+        const { input, output, read, written, thinking } = usage;
+        cost = ((input - read - written) * PRICE.input + written * PRICE.written + read * PRICE.read + output * PRICE.output) / 1e6 + extra;
+        if (name) taken.push({ name, model: JSON.parse(body).model, id: /"id":\s*"(resp_\w+)"/.exec(Buffer.concat(parts).toString())?.[1], input, read, written, output, thinking, ms: Date.now() - started, usd: cost });
+        console.log(`  ${name ?? kind}, in ${input}: ${read} read from the cache, ${written} written to it. out ${output}, ${thinking} of it thinking`);
+      }
     }
     console.log(`${kind} ${answer.status} ${Date.now() - started} ms, ${dollars(cost)}, ${dollars(spent + cost)} in all`);
   } catch (error) {

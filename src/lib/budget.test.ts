@@ -52,7 +52,7 @@ test("a call the service refused costs nothing", async () => {
   assert.equal(purse.spent.length, 0);
 });
 test("the longest things that can be sent still fit in a person's day", () => {
-  const text = 14_000 + 4000;
+  const text = 19_500 + 3500; // The instructions and the shape of an answer.
   for (const kind of ["audio", "video"] as const) {
     const seconds = MEDIA_SECONDS[kind];
     assert.ok(costOf({ fixed: text, free: 12_000, media: [{ kind, seconds }], most: astraMost("listen", seconds) }) < 450_000, kind);

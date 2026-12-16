@@ -1,11 +1,11 @@
 import "server-only";
 import type { ActivityKind } from "@/lib/activities";
 import { localMoment } from "@/lib/dates";
-import { buildPatterns, buildSections, daysBefore, fingerprint, periodDays, type History, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
-import { practiceIn } from "@/lib/practice";
+import { buildPatterns, buildSections, counts, daysNeeded, labelKey, periodDays, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
+import type { MadeRecord } from "@/lib/practice";
 import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
-import { samplePatterns } from "@/lib/sample";
 import { db, must } from "@/lib/server/db";
+import { readTitles } from "@/lib/server/titles";
 import type { Goal, Measurement, Moment, PatternSection, PatternsView, Period, Source } from "@/lib/types";
 
 /** Reads page after page until one comes back empty, so nothing is cut off at the server's row limit. */
@@ -40,16 +40,18 @@ export const toGoal = (row: GoalRow): Goal => ({
   createdAt: row.created_at,
 });
 
-const HISTORY_FIELDS = `id, conversation_id, created_at, local_day, crisis, sensitive,
+const HISTORY_FIELDS = `id, conversation_id, created_at, local_day, crisis, sensitive, request_text, call_id,
+  calls(id, local_day, seconds),
   turn_topics(name),
   media_assets!media_assets_turn_id_fkey(id, kind, seconds),
   moments(${MOMENT_FIELDS}),
   research_runs(research_sources(id, url, title, publisher, excerpt, saved)),
   activities(id, kind, label, title, language, media_id, start_ms, end_ms, excluded, measure, projects(id, name),
     practice_targets(id, name, reference_media_id),
-    measurements(metric, value, unit, start_ms, end_ms, method, quality, reference_id))`;
+    measurements(metric, value, unit, start_ms, end_ms, method, method_version, quality, reference_id))`;
 
 type MeasurementRow = Pick<Measurement, "metric" | "value" | "unit" | "method" | "quality"> & {
+  method_version: string;
   start_ms: number | null;
   end_ms: number | null;
   reference_id: string | null;
@@ -62,6 +64,9 @@ type HistoryRow = {
   crisis: boolean;
   sensitive: boolean;
   turn_topics: { name: string }[];
+  request_text: string;
+  call_id: string | null;
+  calls: { id: string; local_day: string; seconds: number } | null;
   media_assets: HistoryTurn["media"];
   moments: MomentRow[];
   research_runs: { research_sources: Source[] }[];
@@ -82,6 +87,12 @@ type HistoryRow = {
   }[];
 };
 
+/** Nobody types or records in a call, so words with neither were said live. Calls from before their length was kept have none. */
+function callOf(row: HistoryRow): HistoryTurn["call"] {
+  if (row.calls) return { id: row.calls.id, day: row.calls.local_day, seconds: row.calls.seconds };
+  return row.request_text === "" && row.media_assets.length === 0 ? { id: `${row.conversation_id} ${row.local_day}`, day: row.local_day, seconds: 0 } : null;
+}
+
 /** With insights off, nothing that was measured is read. */
 function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
   return {
@@ -89,6 +100,9 @@ function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
     conversationId: row.conversation_id,
     at: row.created_at,
     day: row.local_day,
+    typed: row.request_text !== "",
+    call: callOf(row),
+    apart: row.crisis || (row.sensitive && !row.activities.some((item) => !item.excluded)),
     topics: row.turn_topics.map((topic) => topic.name),
     media: row.media_assets,
     moments: row.moments.map(toMoment),
@@ -121,7 +135,7 @@ function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
               unit: found.unit,
               startMs: found.start_ms,
               endMs: found.end_ms,
-              method: found.method,
+              method: `${found.method} ${found.method_version}`,
               quality: found.quality,
               referenceId: found.reference_id,
             })),
@@ -163,64 +177,52 @@ async function readGoals(userId: string, zone: string): Promise<HistoryGoal[]> {
   }));
 }
 
-async function readReflection(userId: string, view: PatternsView): Promise<PatternsView["reflection"]> {
-  const { data, error } = await db()
-    .from("insight_snapshots")
-    .select("reflection, turn_ids, fingerprint")
-    .eq("user_id", userId)
-    .eq("period", view.period)
-    .eq("starts", view.starts)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  return data && data.fingerprint === fingerprint(view) ? { text: data.reflection, turnIds: data.turn_ids } : null;
-}
-
-/** What Sennie made for them, in this period. */
-async function readPractice(userId: string, zone: string, { starts, ends }: Range, insights: boolean): Promise<PatternsView["practice"]> {
-  type Row = CreationRow & { turns: { conversation_id: string } };
+/** What Sennie made for them. Not what came out of a talk that is kept apart or that they left out. */
+async function readMade(userId: string, zone: string): Promise<MadeRecord[]> {
+  type Row = CreationRow & { turns: { conversation_id: string; activities: { excluded: boolean }[] } };
   const rows = await readAll<Row>((from, to) =>
-    db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id)`).eq("user_id", userId).eq("turns.sensitive", false).order("created_at").order("id").range(from, to),
+    db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id, activities(excluded))`).eq("user_id", userId).eq("turns.sensitive", false).eq("turns.crisis", false).order("created_at").order("id").range(from, to),
   );
   const day = (at: string) => localMoment(zone, new Date(at)).day;
-  const records = rows.map((row) => {
-    const item = toCreation(row);
-    return {
-      ...item,
-      conversationId: row.turns.conversation_id,
-      day: day(row.created_at),
-      usedDay: row.used_at && day(row.used_at),
-      finishedDay: row.finished_at && day(row.finished_at),
-      tries: item.tries.map((each) => ({ day: day(each.at), at: each.at })),
-    };
-  });
-  return practiceIn(records, starts, ends, insights);
+  return rows
+    .filter(({ turns: { activities } }) => activities.length === 0 || activities.some((item) => !item.excluded))
+    .map((row) => {
+      const item = toCreation(row);
+      return {
+        ...item,
+        conversationId: row.turns.conversation_id,
+        day: day(row.created_at),
+        usedDay: row.used_at && day(row.used_at),
+        finishedDay: row.finished_at && day(row.finished_at),
+        tries: item.tries.map((each) => ({ day: day(each.at), at: each.at })),
+      };
+    });
 }
 
+/** Only reads and counts. Opening the page or choosing other days never asks an AI anything. */
 export async function readPatterns(userId: string, period: Period, zone: string): Promise<PatternsView> {
   const today = localMoment(zone).day;
   const insights = await insightsOn(userId);
-  const { starts, ends } = periodDays(today, period);
-  // The period before comes along, to say how much more or less there was.
-  const [turns, goals, practice] = await Promise.all([
-    readTurns(userId, insights, { starts: daysBefore(today, period).starts, ends }),
-    readGoals(userId, zone),
-    readPractice(userId, zone, { starts, ends }, insights),
-  ]);
-  if (!turns.some((turn) => turn.day >= starts)) {
-    const ever = must(await db().from("turns").select("id").eq("user_id", userId).limit(1));
-    if (ever.length === 0) return samplePatterns(today, period);
-  }
-  const view = { ...buildPatterns({ turns, goals }, today, period), practice };
-  return insights ? { ...view, reflection: await readReflection(userId, view) } : view;
+  const [turns, goals, made] = await Promise.all([readTurns(userId, insights, daysNeeded(today, period) ?? undefined), readGoals(userId, zone), readMade(userId, zone)]);
+  const view = buildPatterns({ turns, goals, made }, today, period, insights);
+  // Nothing lately is not the same as nothing ever.
+  return view.empty && period !== "all" ? { ...view, empty: !(await readTurns(userId, false)).some(counts) } : view;
 }
 
-const same = (a: string | null, b: string | null) => (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
-
-/** One kind in a period, or over all time without one. Null when there is nothing of that kind. */
-export async function readSection(userId: string, kind: ActivityKind, label: string | null, zone: string, period: Period | null): Promise<PatternSection | null> {
-  const [turns, goals] = await Promise.all([readTurns(userId, await insightsOn(userId), period ? periodDays(localMoment(zone).day, period) : undefined), readGoals(userId, zone)]);
-  const history: History = { turns, goals };
-  return buildSections(history, Infinity).find((section) => section.kind === kind && same(section.label, label)) ?? null;
+/** One kind of activity. Null when there is nothing of that kind in those days. */
+export async function readSection(userId: string, kind: ActivityKind, label: string | null, zone: string, period: Period): Promise<PatternSection | null> {
+  const today = localMoment(zone).day;
+  const range = period === "all" ? undefined : periodDays(today, period);
+  const insights = await insightsOn(userId);
+  const [turns, goals, made] = await Promise.all([readTurns(userId, insights, range), readGoals(userId, zone), readMade(userId, zone)]);
+  const { starts, ends } = range ?? { starts: "0000-01-01", ends: today };
+  const section = buildSections({ turns, goals, made }, starts, ends, insights, Infinity).find((item) => item.kind === kind && labelKey(item.label) === labelKey(label));
+  if (!section) return null;
+  // Small talk has no name of its own, so it is called what its conversation is called.
+  const nameless = section.widgets.flatMap((widget) => (widget.type === "sessions" ? widget.items.filter((item) => !item.title) : []));
+  const titles = await readTitles(userId, nameless.map((item) => item.conversationId));
+  for (const item of nameless) item.title = titles.get(item.conversationId) ?? "";
+  return section;
 }
 
 /**
