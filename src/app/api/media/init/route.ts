@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { db, must, withUser } from "@/lib/server/db";
 import { GRACE_SECONDS, MEDIA_LIMITS } from "@/lib/server/limits";
+import { wakeWorker } from "@/lib/server/worker";
 
 const bodySchema = z
   .object({
@@ -38,5 +39,6 @@ export const POST = withUser(async (request, user) => {
   if (existing && (existing.user_id !== user.id || existing.status !== "pending")) return Response.json({ error: "bad-media" }, { status: 409 });
   must(await db().from("media_assets").upsert({ id, user_id: user.id, kind, path, type, bytes, seconds, original_sound: originalSound }).select("id"));
   const { token } = must(await db().storage.from("clips").createSignedUploadUrl(path, { upsert: true }));
+  if (kind !== "image") wakeWorker();
   return Response.json({ path, token });
 });

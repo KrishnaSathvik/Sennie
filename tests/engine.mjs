@@ -740,8 +740,10 @@ test("one person can never reach another's things", async () => {
     const response = await fetch(`${SUPABASE}/rest/v1/${table}?select=*`, { headers: { apikey: PUBLIC, authorization: `Bearer ${a.token}` } });
     assert.ok(response.status >= 400, `${table} is closed`);
   }
-  const rpc = await fetch(`${SUPABASE}/rest/v1/rpc/read_jobs`, { method: "POST", headers: { apikey: PUBLIC, authorization: `Bearer ${a.token}`, "content-type": "application/json" }, body: '{"p_hide":1,"p_count":1}' });
-  assert.ok(rpc.status >= 400, "queue is closed");
+  for (const [name, body] of Object.entries({ read_jobs: { p_hide: 1, p_count: 1 }, hold_job: { p_id: 1, p_read: 1, p_seconds: 1 }, finish_job: { p_id: 1 }, queue_run: { p_run: id }, jobs_ready: {}, recover_runs: {} })) {
+    const rpc = await fetch(`${SUPABASE}/rest/v1/rpc/${name}`, { method: "POST", headers: { apikey: PUBLIC, authorization: `Bearer ${a.token}`, "content-type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal(rpc.status, 403, `${name} is closed`);
+  }
 });
 test("limits hold when requests arrive together", async () => {
   sql(`insert into daily_usage (user_id, day, turns) values ('${b.id}', (now() at time zone 'utc')::date, 38) on conflict (user_id, day) do update set turns = 38, micro_usd = 0`);
@@ -779,6 +781,8 @@ test("feedback, memory edits, export, cleanup", async () => {
   sql(`delete from media_assets where id='${lost.id}'; update storage.objects set created_at = now() - interval '3 hours' where name='${lost.path}'`);
   const kept = sql(`select count(*) from storage.objects o where exists (select 1 from media_assets m where m.path = o.name and m.turn_id is not null) or exists (select 1 from creations c where c.path = o.name)`);
   assert.equal((await fetch(`${APP}/api/cleanup`)).status, 401);
+  for (const headers of [{}, { authorization: `Bearer ${CRON_SECRET}x` }]) assert.equal((await fetch(`${APP}/api/queue`, { headers })).status, 401);
+  assert.equal(typeof (await (await fetch(`${APP}/api/queue`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json()).jobs, "number");
   assert.ok((await (await fetch(`${APP}/api/cleanup`, { headers: { authorization: `Bearer ${CRON_SECRET}` } })).json()).removed >= 1);
   assert.equal(sql(`select count(*) from storage.objects where name='${orphan.path}'`), "0");
   assert.equal(sql(`select count(*) from storage.objects where name='${fresh.path}'`), "1", "one just sent can still be tried again");

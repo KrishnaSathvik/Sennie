@@ -163,7 +163,7 @@ What happens to one message:
 3. Astra receives the original media, the recent messages, a few relevant earlier messages of the same conversation and, when memory is on, relevant notes and earlier conversations. It answers, or first asks for a search, an earlier conversation or a measurement.
 4. The words appear as they are written. If you tap **Listen**, each sentence goes to the Realtime API, and what the voice says it spoke is compared with the text before it is played.
 5. If something should be made, a separate request makes it while you keep talking.
-6. A normal conversation is saved. If numbers would serve what you were doing, the recording is queued for the worker. A private one is not saved, and its media is deleted.
+6. A normal conversation is saved. If numbers would serve what you were doing, the recording is queued and the worker is woken for it. A failed measurement is tried again twice, and a check every five minutes finds whatever was left behind. A private one is not saved, and its media is deleted.
 
 What happens in a live call:
 
@@ -243,8 +243,8 @@ python3 tests/ui/patterns.py /tmp/sennie-patterns                # Patterns for 
 ## Deploy
 
 1. **Supabase.** Create a project, then run `npx supabase link --project-ref YOUR_REF` and `npx supabase db push`. Turn on anonymous sign-ins and set a rate limit for them. Check that the `clips` bucket is private and takes files of 50 MB. To send sign-in codes to people outside your team, connect an email provider and use `supabase/templates/code.html`.
-2. **Worker.** Build `Dockerfile.worker` and run it anywhere that keeps a container on, with at least 2 GB of memory and port 4020 reachable over HTTPS. It needs `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `WORKER_SECRET`.
-3. **App.** Import the repository into Vercel, use Node 22 or newer, and add the settings in `.env.example`. Do not set `OPENAI_BASE_URL` or `CONTEXT_DEV_BASE_URL`. `vercel.json` schedules the daily cleanup.
+2. **App and worker.** `vercel.json` describes both as one Vercel project: the app, and the worker from `Dockerfile.worker` as a container without a public address. Import the repository, use Node 22 or newer, and add the settings in `.env.example` together with `PORT=4020`, which is where the worker listens. Leave out `WORKER_URL`, which Vercel fills in, and `OPENAI_BASE_URL` and `CONTEXT_DEV_BASE_URL`. It also schedules the daily cleanup and a check of the queue every five minutes, which needs the Pro plan. Vercel's container support is in beta.
+3. **Or the worker somewhere else.** The same container runs anywhere that keeps it on, with 1 GB of memory and port 4020 reachable over HTTPS. Started without `--on-demand` it looks for work by itself. It needs `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SECRET_KEY` and `WORKER_SECRET`. Then take `worker`, its binding and `services` out of `vercel.json`, and set `WORKER_URL`.
 4. **Spending.** The defaults allow $0.50 a person and $10 for everyone each day. Change them with the `LILT_` settings (the name Sennie had while it was being built), and set a budget in your OpenAI account as well.
 
 `supabase/rollback` has scripts that undo the newest migrations.

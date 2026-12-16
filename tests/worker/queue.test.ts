@@ -390,3 +390,100 @@ test("says how long a recording really is, also when the file does not say", asy
     rmSync(folder, { recursive: true, force: true });
   }
 });
+
+const jobsReady = async () => must(await db.rpc("jobs_ready")) as number;
+type Waiting = { msg_id: number; read_ct: number; vt: string };
+/** The queue itself is not reachable from outside the database, so this looks in from the inside. */
+const jobsFor = async () => JSON.parse(execFileSync("docker", ["exec", "supabase_db_lilt", "psql", "-U", "postgres", "-Atc", "select coalesce(json_agg(q), '[]') from pgmq.q_media q"], { encoding: "utf8" })) as Waiting[];
+
+test("a long job stays with its worker, and nobody else begins it", async () => {
+  const { media } = await record(song, [{ kind: "singing" }]);
+  onDownload = async () => {
+    // Three times as long as the job is hidden for.
+    for (let i = 0; i < 12; i++) {
+      await wait(250);
+      assert.equal(must(await db.rpc("read_jobs", { p_hide: 1, p_count: 1 }))!.length, 0, "another worker got it as well");
+    }
+  };
+  await step(1);
+  assert.deepEqual([(await runOf(media))!.status, (await runOf(media))!.attempts, downloads], ["done", 1, 1]);
+  await isEmpty();
+});
+
+test("a worker that lost its job to another writes nothing", async () => {
+  const { media } = await record(song, [{ kind: "singing" }]);
+  onDownload = async () => {
+    const [{ msg_id, read_ct }] = await jobsFor();
+    must(await db.rpc("hold_job", { p_id: msg_id, p_read: read_ct, p_seconds: 0 }));
+    assert.equal(must(await db.rpc("read_jobs", { p_hide: 60, p_count: 1 }))!.length, 1);
+  };
+  await step();
+  assert.deepEqual([(await runOf(media))!.status, await numbers(media)], ["running", []]);
+  const [{ msg_id, read_ct }] = await jobsFor();
+  assert.equal(read_ct, 2, "the other worker's job was touched");
+  assert.equal(must(await db.rpc("finish_job", { p_id: msg_id, p_read: 1 })), false);
+  must(await db.rpc("hold_job", { p_id: msg_id, p_read: 2, p_seconds: 0 }));
+  await step();
+  assert.deepEqual([(await runOf(media))!.status, (await runOf(media))!.attempts], ["done", 3]);
+});
+
+test("stopped between writing the result and finishing the job: not measured again", async () => {
+  const { media } = await record(song, [{ kind: "singing" }]);
+  must(await db.from("analysis_runs").update({ status: "done" }).eq("media_id", media));
+  assert.equal(await step(), true);
+  assert.equal(downloads, 0);
+  await isEmpty();
+});
+
+test("a run whose job is gone is put back once, and asking twice queues it once", async () => {
+  const { media } = await record(song, [{ kind: "singing" }]);
+  const { id } = (await runOf(media))!;
+  assert.equal(must(await db.rpc("recover_runs")), 0, "its job is still there");
+  must(await db.rpc("queue_run", { p_run: id }));
+  const jobs = await jobsFor();
+  assert.equal(jobs.length, 1);
+  must(await db.rpc("finish_job", { p_id: jobs[0].msg_id }));
+  assert.equal(await jobsReady(), 0);
+  const both = await Promise.all([db.rpc("recover_runs"), db.rpc("recover_runs")]);
+  assert.equal(both.reduce((sum, { data }) => sum + data, 0), 1);
+  assert.equal(await jobsReady(), 1);
+  await step();
+  assert.equal((await runOf(media))!.status, "done");
+  assert.equal(must(await db.rpc("recover_runs")), 0);
+});
+
+test("a second try comes after seconds, not the next day", async () => {
+  const { media, path } = await record(song, [{ kind: "singing" }]);
+  must(await db.storage.from("clips").remove([path]));
+  for (const seconds of [20, 90]) {
+    assert.equal(await step(), true);
+    const [job] = await jobsFor();
+    assert.ok(Math.abs((Date.parse(job.vt) - Date.now()) / 1000 - seconds) < 3, job.vt);
+    assert.equal(await jobsReady(), 0);
+    must(await db.rpc("hold_job", { p_id: job.msg_id, p_read: job.read_ct, p_seconds: 0 }));
+  }
+  must(await db.storage.from("clips").upload(path, readFileSync(song), { contentType: "audio/wav" }));
+  await step();
+  assert.deepEqual([(await runOf(media))!.status, (await runOf(media))!.attempts], ["done", 3]);
+});
+
+test("on demand: sleeps until it is asked, needs the secret, and does each job once when asked twice", async () => {
+  const port = 4900 + Math.floor(Math.random() * 90);
+  const made = [await record(song, [{ kind: "singing" }]), await record(song, [{ kind: "singing" }]), await record(song, [{ kind: "singing" }])];
+  const child = spawn(process.execPath, ["worker/main.ts", "--on-demand"], { env: { ...process.env, WORKER_SECRET: "s3cret-value", PORT: String(port), WORKER_HOST: "127.0.0.1" }, stdio: "ignore" });
+  const ended = new Promise((resolve) => child.once("exit", (code, signal) => resolve([code, signal])));
+  const work = (secret = "s3cret-value") => real(`http://127.0.0.1:${port}/work`, { method: "POST", headers: { authorization: `Bearer ${secret}` } });
+  try {
+    for (let i = 0; i < 100 && !(await real(`http://127.0.0.1:${port}/health`).catch(() => null)); i++) await wait(100);
+    await wait(3000);
+    assert.equal(await jobsReady(), 3, "it looked at the queue by itself");
+    assert.equal((await work("wrong")).status, 401);
+    assert.equal(await jobsReady(), 3);
+    const answers = await Promise.all([work(), work()].map(async (response) => ((await (await response).json()) as { jobs: number }).jobs));
+    assert.equal(answers[0] + answers[1], 3);
+    for (const { media } of made) assert.deepEqual([(await runOf(media))!.status, (await runOf(media))!.attempts], ["done", 1]);
+  } finally {
+    child.kill("SIGTERM");
+  }
+  assert.deepEqual(await ended, [0, null]);
+});

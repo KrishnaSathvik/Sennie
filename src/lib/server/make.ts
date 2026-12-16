@@ -9,6 +9,7 @@ import { costOf, MAKE_MOST, OverLimit } from "@/lib/budget";
 import { limits } from "@/lib/server/limits";
 import { claim, settle, within, writeDown, type Means } from "@/lib/server/money";
 import { notesHeard } from "@/lib/server/run-turn";
+import { MEASURING } from "@/lib/server/worker";
 import { findTurn, removeFiles } from "@/lib/server/turns";
 import type { MakeRequest, Turn } from "@/lib/types";
 
@@ -167,7 +168,7 @@ async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<
   if (!row) return null;
   const when = row.turn_id === turn.id ? "this" : "earlier";
   const kept = row.media_assets.analysis_runs?.artifacts.notes;
-  const notes = kept?.length ? kept : (await notesHeard(row.media_assets, within(until, 60_000), [], row.kind === "singing").then((found) => found.notes, (error) => (console.error("notes", String(error)), [])));
+  const notes = kept?.length ? kept : (await notesHeard(row.media_assets, within(until, MEASURING), [], row.kind === "singing").then((found) => found.notes, (error) => (console.error("notes", String(error)), [])));
   return notes.length >= 3 ? { when, seconds: row.media_assets.seconds, notes: notes.slice(0, MOST_HEARD) } : null;
 }
 

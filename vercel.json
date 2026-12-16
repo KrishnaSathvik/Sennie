@@ -1,1 +1,22 @@
-{ "crons": [{ "path": "/api/cleanup", "schedule": "0 9 * * *" }] }
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "web": {
+      "root": ".",
+      "framework": "nextjs",
+      "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm ci",
+      "bindings": [{ "type": "service", "service": "worker", "format": "url", "env": "WORKER_URL" }]
+    },
+    "worker": {
+      "root": ".",
+      "runtime": "container",
+      "entrypoint": "Dockerfile.worker",
+      "command": ["node", "worker/main.ts", "--on-demand"]
+    }
+  },
+  "rewrites": [{ "source": "/(.*)", "destination": { "service": "web" } }],
+  "crons": [
+    { "path": "/api/cleanup", "schedule": "0 9 * * *" },
+    { "path": "/api/queue", "schedule": "*/5 * * * *" }
+  ]
+}

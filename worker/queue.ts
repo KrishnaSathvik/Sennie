@@ -5,14 +5,22 @@ import { analyze, VERSION, type Analysis } from "./analyze.ts";
 import { Unmeasurable } from "./audio.ts";
 import { db, must, withRecording } from "./store.ts";
 
-/** Longer than the longest recording takes. If the worker dies, the job comes back after this. */
-const HIDE_SECONDS = 900;
+/** If the worker dies, its job comes back after this. While it works, it keeps saying that the job is still its own. */
+const HIDE_SECONDS = 120;
 const MOST_READS = 3;
+/** How long to wait before the second try and before the third. */
+const RETRY_SECONDS = [20, 90];
+/** In one request, no job is begun after this. The longest one still has to fit before the request is cut off, at 300 seconds. */
+const BEGIN_MS = 120_000;
+
+/** Another worker has this job now, so this one must not write anything any more. */
+class Taken extends Error {}
 
 type Job = { msg_id: number; read_ct: number; message: { run?: string } };
 
 type Run = {
   id: string;
+  status: "queued" | "running" | "done" | "failed";
   user_id: string;
   media_id: string;
   users: { insights_enabled: boolean };
@@ -33,7 +41,7 @@ type Activity = {
 
 /** null when the turn was deleted. */
 async function readRun(id: string): Promise<Run | null> {
-  const fields = `id, user_id, media_id, users!inner(insights_enabled), media_assets!inner(path, seconds),
+  const fields = `id, status, user_id, media_id, users!inner(insights_enabled), media_assets!inner(path, seconds),
     turns!inner(transcript, crisis, sensitive, media_assets!media_assets_turn_id_fkey(kind))`;
   return must(await db.from("analysis_runs").select(fields).eq("id", id).maybeSingle()) as unknown as Run | null;
 }
@@ -99,10 +107,12 @@ async function save(run: Run, activities: Activity[], { artifacts, measurements 
 const mark = async (id: string, values: object) => must(await db.from("analysis_runs").update(values).eq("id", id));
 
 /** Measures one run, and again if someone corrects it meanwhile: that does not queue another job. */
-async function work(id: string, reads: number): Promise<void> {
-  for (;;) {
+async function work(id: string, reads: number, still: () => Promise<void>): Promise<void> {
+  for (let first = true; ; first = false) {
     const run = await readRun(id);
     if (!run) return;
+    // The worker stopped between writing down the result and finishing the job. Whoever asks for it again sets it to queued.
+    if (first && (run.status === "done" || run.status === "failed")) return;
     // Not left waiting, or it could never be asked for again once insights are back on.
     if (!run.users.insights_enabled) return void (await mark(id, { status: "failed", problem: "insights-off" }));
     await mark(id, { status: "running", attempts: reads });
@@ -114,6 +124,7 @@ async function work(id: string, reads: number): Promise<void> {
     if (await changed()) continue;
     const now = await readRun(id);
     if (!now?.users.insights_enabled) continue;
+    await still();
     await save(run, activities, result);
     // A correction during the save came too late for the check above and too early to queue a new job.
     if (!(await changed())) return;
@@ -125,26 +136,54 @@ export async function step(hideSeconds = HIDE_SECONDS): Promise<boolean> {
   const [job] = must(await db.rpc("read_jobs", { p_hide: hideSeconds, p_count: 1 })) as Job[];
   if (!job) return false;
   const id = job.message.run;
+  const mine = { p_id: job.msg_id, p_read: job.read_ct };
+  const still = async () => {
+    if (!must(await db.rpc("hold_job", { ...mine, p_seconds: hideSeconds }))) throw new Taken("another worker has it now");
+  };
   const started = performance.now();
   let outcome = "finished";
   // Every try was read and none came to an end, not even a bad one: this recording takes the whole worker down with it.
   if (job.read_ct > MOST_READS) {
     if (id) await mark(id, { status: "failed", problem: "gave-up", finished_at: new Date().toISOString() });
-    must(await db.rpc("finish_job", { p_id: job.msg_id }));
+    must(await db.rpc("finish_job", mine));
     console.error("job", job.msg_id, `given up on after ${MOST_READS} tries that never ended`);
     return true;
   }
+  // One that does not arrive is no harm: there is time for the next.
+  const holding = setInterval(() => void still().catch(() => {}), (hideSeconds * 1000) / 4);
   try {
-    if (id) await work(id, job.read_ct);
+    if (id) await work(id, job.read_ct, still);
   } catch (error) {
     const hopeless = error instanceof Unmeasurable;
     outcome = hopeless ? "cannot be measured" : `failed on read ${job.read_ct}`;
     console.error("job", job.msg_id, error instanceof Error ? error.message : "unknown error");
-    // Left in the queue, it comes back by itself.
-    if (!hopeless && job.read_ct < MOST_READS) return true;
+    if (error instanceof Taken) return true;
+    // Left in the queue, it comes back by itself. Nothing else may touch it until then.
+    clearInterval(holding);
+    if (!hopeless && job.read_ct < MOST_READS) {
+      must(await db.rpc("hold_job", { ...mine, p_seconds: Math.min(hideSeconds, RETRY_SECONDS[job.read_ct - 1]) }));
+      return true;
+    }
+    await still();
     if (id) await mark(id, { status: "failed", problem: hopeless ? error.message : "failed", finished_at: new Date().toISOString() });
+  } finally {
+    clearInterval(holding);
   }
-  must(await db.rpc("finish_job", { p_id: job.msg_id }));
+  must(await db.rpc("finish_job", mine));
   console.log("job", job.msg_id, outcome, `${Math.round(performance.now() - started)} ms`);
   return true;
+}
+
+let line: Promise<unknown> = Promise.resolve();
+
+/** Works through what can be read now, and says how many that were. One at a time, also when two requests ask. */
+export function drain(): Promise<number> {
+  const until = Date.now() + BEGIN_MS;
+  const mine = line.then(async () => {
+    let jobs = 0;
+    while (Date.now() < until && (await step())) jobs++;
+    return jobs;
+  });
+  line = mine.catch(() => {});
+  return mine;
 }

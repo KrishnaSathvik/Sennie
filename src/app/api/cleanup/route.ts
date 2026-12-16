@@ -1,7 +1,7 @@
-import { timingSafeEqual } from "node:crypto";
 import { db, must } from "@/lib/server/db";
 import { GUEST_DAYS } from "@/lib/guests";
 import { removeFiles, removeFilesOf } from "@/lib/server/turns";
+import { isCron } from "@/lib/server/worker";
 
 export const maxDuration = 300;
 /** No more guests are begun after this, so that the rest still gets its turn. Those left wait for tomorrow. */
@@ -9,9 +9,7 @@ const GUESTS_MS = 150_000;
 
 /** Once a day: removes guests who have been away for long, uploads nobody sent, and those still waiting after a reply failed. Two hours is long enough for a retry, and keeps "within about a day" true. Vercel Cron calls this with CRON_SECRET. */
 export async function GET(request: Request): Promise<Response> {
-  const want = Buffer.from(`Bearer ${process.env.CRON_SECRET ?? ""}`);
-  const got = Buffer.from(request.headers.get("authorization") ?? "");
-  if (!process.env.CRON_SECRET || want.length !== got.length || !timingSafeEqual(want, got)) return Response.json({ error: "signed-out" }, { status: 401 });
+  if (!isCron(request)) return Response.json({ error: "signed-out" }, { status: 401 });
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
   let removed = 0;
   for (;;) {

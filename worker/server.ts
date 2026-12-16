@@ -56,11 +56,18 @@ async function read(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-async function answer(request: IncomingMessage, secret: Buffer): Promise<[number, object]> {
+/** Does what waits in the queue and says how many jobs that were. */
+type Work = () => Promise<number>;
+
+async function answer(request: IncomingMessage, secret: Buffer, work: Work): Promise<[number, object]> {
   const route = `${request.method} ${request.url}`;
   if (route === "GET /health") return [200, { ok: true }];
-  if (route !== "POST /measure" && route !== "POST /notes" && route !== "POST /length") return [404, { error: "not-found" }];
+  if (route !== "POST /measure" && route !== "POST /notes" && route !== "POST /length" && route !== "POST /work") return [404, { error: "not-found" }];
   if (!timingSafeEqual(hash(request.headers.authorization ?? ""), secret)) return [401, { error: "signed-out" }];
+  if (route === "POST /work") {
+    // Answered only when it is done: without a request under way, the machine it runs on may be put to sleep.
+    return work().then((jobs): [number, object] => [200, { jobs }], (error) => (console.error("queue", error instanceof Error ? error.message : "unknown error"), [500, { error: "failed" }]));
+  }
   const sent = await read(request);
   const listening = route === "POST /notes" ? checkNotes(sent) : null;
   const body = route === "POST /measure" ? check(sent) : null;
@@ -92,10 +99,10 @@ async function answer(request: IncomingMessage, secret: Buffer): Promise<[number
   }
 }
 
-export function serve(secret: string, port: number, host: string): Promise<Server> {
+export function serve(secret: string, port: number, host: string, work: Work = async () => 0): Promise<Server> {
   const expected = hash(`Bearer ${secret}`);
   const server = createServer(async (request, response) => {
-    const [status, body] = await answer(request, expected).catch((): [number, object] => [400, { error: "bad-request" }]);
+    const [status, body] = await answer(request, expected, work).catch((): [number, object] => [400, { error: "bad-request" }]);
     response.writeHead(status, { "content-type": "application/json", connection: "close" }).end(JSON.stringify(body));
   });
   return new Promise((resolve, reject) => server.once("error", reject).listen(port, host, () => resolve(server)));

@@ -1,13 +1,16 @@
 # docker build -f Dockerfile.worker -t sennie-worker .
 # Needs NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SECRET_KEY and WORKER_SECRET when it runs.
+# With --on-demand after the command it only works when asked, so it can sleep. See vercel.json. Without it, it looks for work itself.
 FROM node:26-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
+# Without this, Intel Linux also gets hundreds of megabytes for graphics cards.
+ENV ONNXRUNTIME_NODE_INSTALL=skip
 RUN npm ci --omit=dev
 COPY worker ./worker
 COPY src/lib/activities.ts src/lib/metrics.ts src/lib/types.ts ./src/lib/
 USER node
-ENV NODE_ENV=production ORT_DISABLE_TELEMETRY=1 WORKER_HOST=0.0.0.0 WORKER_PORT=4020
+ENV NODE_ENV=production ORT_DISABLE_TELEMETRY=1 WORKER_HOST=0.0.0.0 PORT=4020
 EXPOSE 4020
 CMD ["node", "worker/main.ts"]

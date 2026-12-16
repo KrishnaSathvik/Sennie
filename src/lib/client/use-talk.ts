@@ -21,7 +21,7 @@ export type Stage = { name: "uploading"; share: number } | { name: "reading" | "
 export type Why = "cancelled" | "limit" | "refused" | "lost" | "edit";
 
 const SHORTEST = 0.6;
-const UPLOAD_PATIENCE = 60_000;
+const UPLOAD_PATIENCE = 90_000; // Longer than the server waits for the worker to start.
 // Thirty seconds, plus a little for each second sent. Every sign of life starts it again.
 const replyPatience = (seconds: number) => 30_000 + seconds * 100;
 

@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { step } from "./queue.ts";
+import { drain, step } from "./queue.ts";
 import { serve } from "./server.ts";
 
 const IDLE_MS = 2000;
@@ -8,12 +8,14 @@ const GRACE_MS = 25_000;
 
 const secret = process.env.WORKER_SECRET;
 if (!secret) throw new Error("WORKER_SECRET is not set");
-const port = Number(process.env.WORKER_PORT ?? 4020);
+/** Where nothing runs between requests, the app says when there is work. Everywhere else the worker looks for itself. */
+const onDemand = process.argv.includes("--on-demand");
+const port = Number(process.env.WORKER_PORT ?? process.env.PORT ?? 4020);
 const host = process.env.WORKER_HOST ?? "127.0.0.1";
 
 const stopping = new AbortController();
-const server = await serve(secret, port, host);
-console.log(`worker on ${host}:${port}`);
+const server = await serve(secret, port, host, onDemand ? drain : undefined);
+console.log(`worker on ${host}:${port}${onDemand ? ", on demand" : ""}`);
 
 for (const signal of ["SIGTERM", "SIGINT"] as const)
   process.on(signal, () => {
@@ -23,7 +25,7 @@ for (const signal of ["SIGTERM", "SIGINT"] as const)
     setTimeout(() => process.exit(0), GRACE_MS).unref();
   });
 
-while (!stopping.signal.aborted) {
+while (!onDemand && !stopping.signal.aborted) {
   const busy = await step().catch((error) => {
     console.error("queue", error instanceof Error ? error.message : "unknown error");
     return false;

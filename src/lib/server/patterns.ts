@@ -1,4 +1,5 @@
 import "server-only";
+import { after } from "next/server";
 import type { ActivityKind } from "@/lib/activities";
 import { localMoment } from "@/lib/dates";
 import { buildPatterns, buildSections, counts, daysNeeded, labelKey, periodDays, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
@@ -6,6 +7,7 @@ import type { MadeRecord } from "@/lib/practice";
 import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { db, must } from "@/lib/server/db";
 import { readTitles } from "@/lib/server/titles";
+import { workQueue } from "@/lib/server/worker";
 import type { Goal, Measurement, Moment, PatternSection, PatternsView, Period, Source } from "@/lib/types";
 
 /** Reads page after page until one comes back empty, so nothing is cut off at the server's row limit. */
@@ -260,6 +262,7 @@ export async function requeue(userId: string, media: { id: string; turnId: strin
       throw new Error(error.message);
     }
   }
+  after(workQueue);
   return true;
 }
 

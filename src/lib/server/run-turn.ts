@@ -10,6 +10,7 @@ import { insightsOn } from "@/lib/server/patterns";
 import { readPage, research, type Visit } from "@/lib/server/research";
 import { findTurn, removeFiles } from "@/lib/server/turns";
 import { openVoice } from "@/lib/server/voice";
+import { askWorker, MEASURING } from "@/lib/server/worker";
 import { addressIn, firstSentence, passages, readStringField, speakable } from "@/lib/reply-stream";
 import type { Creation, Music } from "@/lib/blocks";
 import { PLAIN_HELP, type Danger } from "@/lib/help";
@@ -47,6 +48,13 @@ const wrote = (job: Job) => (job.call ? "" : job.typed);
 type Send = (event: TurnEvent) => void;
 type Stage = Extract<TurnEvent, { type: "stage" }>["stage"];
 
+/** Their phone gives up after half a minute of silence, and measuring can take longer. */
+async function showing<T>(send: Send, stage: Stage, work: () => Promise<T>): Promise<T> {
+  send({ type: "stage", stage });
+  const alive = setInterval(() => send({ type: "stage", stage }), 10_000);
+  return work().finally(() => clearInterval(alive));
+}
+
 /** One turn from media to saved. Throws when nothing could be saved. */
 export async function runTurn(job: Job, send: Send): Promise<void> {
   const { means } = job;
@@ -54,7 +62,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
   const voice = speaker(job.voice, send, means);
   try {
     const [background, attachments] = await Promise.all([job.background(), Promise.all(job.media.map(fetchMedia))]);
-    const attempt = job.practice && (send({ type: "stage", stage: "comparing" }), await heldAgainst(job, job.practice));
+    const attempt = job.practice && (await showing(send, "comparing", () => heldAgainst(job, job.practice!)));
 
     let noticed = false;
     let answer = await listen(
@@ -315,7 +323,7 @@ async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promis
   const reference = expected(piece.block, piece.state.muted ?? [], piece.state.loop, tempo);
   try {
     if (!media) throw new Error("nothing to hear");
-    const { match } = await notesHeard(media, within(job.means.until, 45_000), reference);
+    const { match } = await notesHeard(media, within(job.means.until, MEASURING), reference);
     if (!match) return { told: `${what} It could not be held against the notes: too few were clear.`, match: null, numbers: [] };
     const { beats, key } = piece.block;
     const name = (midi: number) => noteName(midi, sharpsIn(key) < 0);
@@ -351,14 +359,7 @@ export async function notesHeard(
   reference: object[] = [],
   sung = false,
 ): Promise<{ notes: NonNullable<Artifacts["notes"]>; match: Attempt["match"] }> {
-  const url = process.env.WORKER_URL;
-  if (!url) throw new Error("WORKER_URL is not set");
-  const response = await fetch(`${url}/notes`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${process.env.WORKER_SECRET}`, "content-type": "application/json" },
-    body: JSON.stringify({ path: media.path, kind: media.kind, sung, reference }),
-    signal,
-  });
+  const response = await askWorker("/notes", { path: media.path, kind: media.kind, sung, reference }, signal);
   if (!response.ok) throw new Error(`worker ${response.status}`);
   return response.json();
 }
@@ -389,8 +390,7 @@ async function gather(job: Job, answer: Answer, send: Send): Promise<Extra & { r
     return done.found.map((item, index) => ({ title: item.title, publisher: item.publisher, text: done.passages[index] }));
   };
   const step = async (name: string, stage: Stage, work: () => Promise<unknown>, problem: string) => {
-    send({ type: "stage", stage });
-    results[name] = await work().catch((error) => (console.error(name, String(error)), problem));
+    results[name] = await showing(send, stage, work).catch((error) => (console.error(name, String(error)), problem));
   };
 
   const address = addressIn(job.typed);
@@ -448,25 +448,19 @@ const notesInWords = (notes: Notes) =>
   notes.slice(0, MOST_NOTES_TOLD).map((note) => `${(note.startMs / 1000).toFixed(1)}s ${noteName(note.midi)}${note.cents ? ` ${note.cents > 0 ? "+" : ""}${note.cents}` : ""} ${((note.endMs - note.startMs) / 1000).toFixed(1)}s`).join(", ");
 
 async function measure(media: MediaRow[], parts: Part[], transcript: string, until: AbortSignal): Promise<{ measured: Measured[]; notes: Notes }> {
-  const url = process.env.WORKER_URL;
   const timed = media.filter((each) => each.kind !== "image");
   const item = timed[0];
   if (!item) return { measured: [], notes: [] };
-  if (!url) throw new Error("WORKER_URL is not set");
   const mine = parts.filter((part) => part.media_id === item.id);
-  const response = await fetch(`${url}/measure`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${process.env.WORKER_SECRET}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      path: item.path,
-      type: item.type,
-      kind: item.kind,
-      // With two recordings, nobody can tell which words belong to which.
-      transcript: timed.length === 1 ? transcript : "",
-      segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms, measure: part.measure })),
-    }),
-    signal: within(until, 45_000),
-  });
+  const asked = {
+    path: item.path,
+    type: item.type,
+    kind: item.kind,
+    // With two recordings, nobody can tell which words belong to which.
+    transcript: timed.length === 1 ? transcript : "",
+    segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms, measure: part.measure })),
+  };
+  const response = await askWorker("/measure", asked, within(until, MEASURING));
   if (!response.ok) throw new Error(`worker ${response.status}`);
   const { measurements, notes = [] } = (await response.json()) as { measurements: (Measurement & { segment: number })[]; notes?: Notes };
   return { measured: measurements.map(({ segment, ...found }) => ({ ...found, part: mine[segment] })), notes };

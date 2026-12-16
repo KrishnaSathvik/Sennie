@@ -13,6 +13,7 @@ import { dropMedia, findPiece, runTurn, type MediaRow } from "@/lib/server/run-t
 import { readAloud } from "@/lib/server/say";
 import { stream } from "@/lib/server/stream";
 import { findTurn, toTurn, TURN_FIELDS } from "@/lib/server/turns";
+import { workQueue } from "@/lib/server/worker";
 import { speakable } from "@/lib/reply-stream";
 import type { Creation, Music } from "@/lib/blocks";
 import type { TurnEvent, VoiceId } from "@/lib/types";
@@ -166,6 +167,8 @@ export const POST = withUser(async (request, user) => {
       },
       send,
     );
+    // They have their reply by now. Measuring goes on behind it.
+    if (!body.private && rows.some((row) => row.kind !== "image")) await workQueue();
   });
 });
 
