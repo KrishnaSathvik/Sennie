@@ -87,15 +87,6 @@ export const SendIcon = () => (
   </Icon>
 );
 
-export const InfoIcon = () => (
-  <Icon size={22}>
-    <g {...stroke} strokeWidth={1.6}>
-      <circle cx="11" cy="11" r="8" />
-      <path d="M11 10.4v4.4M11 7.2v.1" strokeWidth={1.9} />
-    </g>
-  </Icon>
-);
-
 export const LockIcon = () => (
   <Icon size={16}>
     <path d="M3.5 7.5h9v6h-9zM5.5 7.5V5a2.5 2.5 0 0 1 5 0v2.5" {...stroke} strokeWidth={1.6} />

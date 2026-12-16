@@ -255,6 +255,19 @@ test("a crisis talk never makes anything", async () => {
   assert.equal((await make(a, turn.id)).status, 404);
 });
 
+test("a file of nearly 15 MB from a private talk arrives whole, in pieces, and nothing of it is kept", async () => {
+  const turn = await say(b, "please make bigfile", { private: true, earlier: [], made: [] });
+  const response = await make(b, turn.id, { private: { brief: turn.making, earlier: [], made: [] } });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-length"), null, "sent in one go, Vercel would refuse it");
+  const { made } = await response.json();
+  const bytes = Buffer.from(made[0].data.split(",")[1], "base64");
+  assert.equal(bytes.length, 14_000_000);
+  assert.ok(bytes.equals(Buffer.alloc(14_000_000, "Every bar of it. ")));
+  assert.equal(sql(`select count(*) from creations where turn_id = '${turn.id}'`), "0");
+  assert.equal(sql(`select count(*) from storage.objects where name like '${b.id}/made-%'`), "0");
+});
+
 test("deleting a turn takes what was made and its file with it, and the export has the rest", async () => {
   const { turn, made } = await ask(a, "picture");
   const path = sql(`select path from creations where id = '${made[0].id}'`);

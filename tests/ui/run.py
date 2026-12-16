@@ -73,10 +73,8 @@ def new(p):
     expect(button("Playful")).to_have_attribute("aria-pressed", "true"); expect(memory).to_have_attribute("aria-checked", "false")
     assert not page.evaluate(key), "looking at Settings made an account"
     page.goto(APP); expect(page.get_by_role("heading", name="See. Listen. Create. Together.")).to_be_visible(); page.wait_for_load_state("networkidle")
-    button("About Sennie").click(); about = page.get_by_role("dialog", name="About Sennie")
-    for name, title in (("Privacy policy", "Your privacy"), ("Terms of use", "Terms of use")):
-        about.get_by_role("button", name=name).click(); legal = page.get_by_role("dialog", name=title); expect(legal).to_be_visible(); legal.get_by_role("button", name="Done").click(); expect(legal).to_have_count(0); expect(about).to_be_visible()
-    page.keyboard.press("Escape"); expect(about).to_have_count(0)
+    foot = page.get_by_role("contentinfo"); expect(foot).to_contain_text("Made by Krishna. Powered by GPT-6.3 Astra"); expect(foot.get_by_role("link", name="Contact")).to_have_attribute("href", "mailto:hello@tekrislabs.com")
+    for name, where in (("Privacy", "/privacy"), ("Terms", "/terms")): expect(foot.get_by_role("link", name=name)).to_have_attribute("href", where)
     page.get_by_role("link", name="Get started").click(); page.wait_for_url("**/talk"); step("the landing page leads straight to the conversation")
 
     # Nothing moves between the two kinds, and what private means is one tap away.

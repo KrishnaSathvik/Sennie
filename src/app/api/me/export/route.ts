@@ -1,3 +1,4 @@
+import { inPieces } from "@/lib/in-pieces";
 import { db, must, withUser } from "@/lib/server/db";
 
 const TABLES = [
@@ -30,7 +31,5 @@ export const GET = withUser(async (_request, user) => {
     const links = must(await db().storage.from("clips").createSignedUrls(part.map((item) => item.path), DAY));
     part.forEach((item, index) => (item.link = links[index].signedUrl ?? undefined));
   }
-  return new Response(JSON.stringify({ exportedAt: new Date().toISOString(), ...all }, null, 2), {
-    headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="sennie-export.json"', "cache-control": "no-store" },
-  });
+  return inPieces(JSON.stringify({ exportedAt: new Date().toISOString(), ...all }, null, 2), { "content-disposition": 'attachment; filename="sennie-export.json"' });
 });

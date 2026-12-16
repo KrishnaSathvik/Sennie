@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { validZone } from "@/lib/dates";
 import type { Creation } from "@/lib/blocks";
+import { inPieces } from "@/lib/in-pieces";
 import { shownSchema } from "@/lib/server/creations";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { networkOf } from "@/lib/server/limits";
@@ -37,7 +38,7 @@ export const POST = withUser<{ params: Promise<{ id: string }> }>(async (request
     if (result === "limit") return Response.json({ error: "limit" }, { status: 429 });
     if (result === "working") return Response.json({ error: "working" }, { status: 409 });
     if (result === "nothing") return Response.json({ error: "not-found" }, { status: 404 });
-    return Response.json(result);
+    return inPieces(JSON.stringify(result)); // The files of a private talk are in here themselves, up to 15 MB each.
   } catch (error) {
     console.error("make", String(error));
     return Response.json({ error: "failed" }, { status: 502 });

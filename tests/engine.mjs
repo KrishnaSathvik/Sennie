@@ -294,6 +294,28 @@ test("one saved reply is read out on request, only to its owner, and counted", a
   const hidden = await read(b, crypto.randomUUID(), { private: { text: "Only said here.", careful: false } });
   assert.match(await hidden.text(), /Only said here/);
 });
+test("leaving while a reply is read out: the rest is not made, and the money is settled", async () => {
+  const c = await guest();
+  try {
+    const speech = async () => (await (await fetch(`${STAND_IN}/calls`)).json()).filter((call) => call.service === "speech" && /of the long story/.test(call.words)).length;
+    const text = Array.from({ length: 30 }, (_, n) => `This is part ${n + 1} of the long story.`).join(" ");
+    const leave = new AbortController();
+    const response = await c.call(`turns/${crypto.randomUUID()}/say`, { method: "POST", json: { private: { text, careful: true } }, signal: leave.signal });
+    for (const reader = response.body.getReader(), seen = []; !seen.join("").includes('"type":"voice"'); ) seen.push(Buffer.from((await reader.read()).value).toString());
+    leave.abort();
+    const held = () => sql(`select count(*) from turn_claims where user_id = '${c.id}'`);
+    for (let tries = 0; tries < 50 && held() !== "0"; tries++) await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(held(), "0", "nothing stays held back");
+    const made = await speech();
+    assert.ok(made < 15, `${made} of 30 were made`);
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    assert.equal(await speech(), made, "and no more after that");
+    const [ledger, day] = sql(`select (select coalesce(sum(micro_usd), 0) from usage_ledger where user_id = '${c.id}'), (select micro_usd from daily_usage where user_id = '${c.id}')`).split("|").map(Number);
+    assert.ok(ledger > 0 && Math.abs(ledger - day) <= made + 1, `${ledger} written down, ${day} counted`);
+  } finally {
+    await c.call("me", { method: "DELETE" });
+  }
+});
 test("something from earlier is looked at again only by its owner, in its own talk, and never in a private one", async () => {
   const photo = await upload(a, "i.png", "image", "image/png", 0);
   const { turn: shown } = await turn(a, { text: "look at this", media: [photo.id], speak: false });

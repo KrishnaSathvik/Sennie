@@ -194,6 +194,7 @@ const THINGS = {
   picture: () => ({ type: "picture", title: "A fox in the snow", describe: "A small red fox sitting in fresh snow at dusk, soft watercolor" }),
   page: () => ({ type: "custom", title: "Tap three times", about: "A tiny thing to tap.", html: PAGE }),
   file: () => ({ type: "file", title: "Your practice plan", name: "practice-plan.txt", task: "A one page practice plan with three lines: warm up, left hand, both hands." }),
+  bigfile: () => ({ type: "file", title: "Everything in one file", name: "big.txt", task: "A very long text." }),
   broken: () => ({ type: "quiz", title: "Broken", questions: [{ question: "No answer fits?", choices: ["a", "b"], answer: 7, why: "" }] }),
 };
 function made(text) {
@@ -270,6 +271,7 @@ const server = createServer(async (request, response) => {
       return json(200, { id });
     }
     if (/^\/v1\/containers\/cntr_1\/files\/cfile_1\/content$/.test(request.url)) return response.writeHead(200, { "content-type": "application/octet-stream" }).end("Warm up\nLeft hand\nBoth hands\n");
+    if (/^\/v1\/containers\/cntr_1\/files\/cfile_big\/content$/.test(request.url)) return response.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.alloc(14_000_000, "Every bar of it. "));
     const body = JSON.parse(raw);
     if (request.url === "/v1/web/search") {
       calls.push({ at: Date.now(), service: "search", query: body.query });
@@ -299,7 +301,7 @@ const server = createServer(async (request, response) => {
       if (wrong) return json(400, { error: { message: wrong } });
       await wait(900);
       const filename = /^Name: (.*)$/m.exec(text)[1];
-      return json(200, { output: [{ type: "code_interpreter_call" }, { type: "message", content: [{ type: "output_text", text: filename, annotations: [{ type: "container_file_citation", container_id: "cntr_1", file_id: "cfile_1", filename }] }] }], usage: { input_tokens: 500, output_tokens: 300 } });
+      return json(200, { output: [{ type: "code_interpreter_call" }, { type: "message", content: [{ type: "output_text", text: filename, annotations: [{ type: "container_file_citation", container_id: "cntr_1", file_id: filename === "big.txt" ? "cfile_big" : "cfile_1", filename }] }] }], usage: { input_tokens: 500, output_tokens: 300 } });
     }
     if (request.url === "/v1/live/sessions") return liveStart(body, json);
     if (request.url === "/live/say") return liveSay(body, json);

@@ -9,7 +9,7 @@ const body = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"]
 
 export const metadata: Metadata = {
   title: "Sennie. See. Listen. Create. Together.",
-  description: "An AI companion that listens, watches and creates with you. Share what you’re doing, explore something new, or simply talk.",
+  description: "An AI companion you can talk to, play music for and share your world with. Learn something new, create together, or simply have a conversation.",
 };
 
 export const viewport: Viewport = {

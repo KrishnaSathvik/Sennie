@@ -39,6 +39,7 @@ export const POST = withUser(async (request, user) => {
   const zone = validZone(body.zone);
   const network = networkOf(request);
   const left = new AbortController();
+  const gone = AbortSignal.any([left.signal, request.signal]); // Vercel tells the request, see vercel.json. Elsewhere the response hears it.
   return callStream(async (send) => {
     const id = from?.claim ?? crypto.randomUUID();
     let session = from?.session ?? null;
@@ -50,7 +51,7 @@ export const POST = withUser(async (request, user) => {
       const me: { voice: VoiceId; memory_enabled: boolean; insights_enabled: boolean } = must(await db().from("users").upsert({ id: user.id, time_zone: zone }).select("voice, memory_enabled, insights_enabled").single());
       const ask = () => claim({ id, userId: user.id, network, work: "talk", hold: Math.ceil(LIVE_AHEAD * LIVE_SECOND) });
       let started = await ask();
-      for (let tries = 0; started.answer === "busy" && tries < IN_LINE && !left.signal.aborted; tries++) {
+      for (let tries = 0; started.answer === "busy" && tries < IN_LINE && !gone.aborted; tries++) {
         await new Promise((resolve) => setTimeout(resolve, 600));
         started = await ask();
       }
@@ -63,7 +64,7 @@ export const POST = withUser(async (request, user) => {
           talk.call.began = Date.now();
           send({ type: "answer", answer: opened.answer });
         }
-        const end = await followCall(talk, session, from, send, left.signal);
+        const end = await followCall(talk, session, from, send, gone);
         session = null; // It is over, or on its way to the next request.
         if (end.why === "again") [next, moved] = [writePass(end.pass), end.moved];
         else why = end.why;

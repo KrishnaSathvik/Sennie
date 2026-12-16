@@ -5,7 +5,11 @@
       "root": ".",
       "framework": "nextjs",
       "installCommand": "ONNXRUNTIME_NODE_INSTALL=skip npm ci",
-      "bindings": [{ "type": "service", "service": "worker", "format": "url", "env": "WORKER_URL" }]
+      "bindings": [{ "type": "service", "service": "worker", "format": "url", "env": "WORKER_URL" }],
+      "functions": {
+        "src/app/api/live/route.ts": { "supportsCancellation": true },
+        "src/app/api/turns/[id]/say/route.ts": { "supportsCancellation": true }
+      }
     },
     "worker": {
       "root": ".",

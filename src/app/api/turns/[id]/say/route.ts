@@ -20,10 +20,10 @@ export const POST = withUser<{ params: Promise<{ id: string }> }>(async (request
   const saved = hidden ? null : await findTurn(id, user.id);
   if (!hidden && !saved) return Response.json({ error: "not-found" }, { status: 404 });
   const { voice }: { voice: VoiceId } = must(await db().from("users").upsert({ id: user.id }).select("voice").single());
-  const left = new AbortController(); // Once they stop it, the sentences that are left are not made.
+  const left = new AbortController(); // Once they stop it or leave, the sentences that are left are not made. Vercel tells the request, see vercel.json.
   const what = saved ? { turnId: id, reply: saved.turn.reply, delivery: saved.delivery, danger: saved.turn.danger } : { turnId: null, reply: hidden!.text, delivery: hidden!.careful ? "soft" : "even", danger: null };
   return stream(async (send) => {
-    const answer = await readAloud({ userId: user.id, network: networkOf(request), voice, ...what, until: AbortSignal.any([left.signal, AbortSignal.timeout(DEADLINE)]) }, send);
+    const answer = await readAloud({ userId: user.id, network: networkOf(request), voice, ...what, until: AbortSignal.any([left.signal, request.signal, AbortSignal.timeout(DEADLINE)]) }, send);
     send(answer === "said" ? { type: "voice-end" } : { type: "error", code: answer === "limit" ? "limit" : "failed" });
   }, () => left.abort());
 });
