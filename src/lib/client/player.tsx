@@ -14,6 +14,8 @@ type Player = {
   /** A video or sound still on this phone plays from here, without asking for a link. */
   keep: (mediaId: string, url: string) => void;
   link: (mediaId: string) => Promise<string>;
+  /** Its address if it is still on this phone. */
+  here: (mediaId: string) => string | null;
   /** Videos play in their own frame instead of only being heard. */
   attach: (mediaId: string, element: HTMLVideoElement | null) => void;
 };
@@ -85,6 +87,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [link, playing, stop],
   );
 
+  const here = useCallback((mediaId: string) => local.current.get(mediaId) ?? null, []);
   const keep = useCallback((mediaId: string, url: string) => void local.current.set(mediaId, url), []);
   const attach = useCallback((mediaId: string, video: HTMLVideoElement | null) => {
     if (video) videos.current.set(mediaId, video);
@@ -99,6 +102,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  const value = useMemo(() => ({ playing, play: (id: string, at?: number) => void play(id, at), stop, keep, link, attach }), [playing, play, stop, keep, link, attach]);
+  const value = useMemo(() => ({ playing, play: (id: string, at?: number) => void play(id, at), stop, keep, link, here, attach }), [playing, play, stop, keep, link, here, attach]);
   return <Context.Provider value={value}>{children}</Context.Provider>;
 }

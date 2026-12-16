@@ -7,8 +7,9 @@ import { Bars, Clip, PlayButton } from "@/components/Clip";
 import { BackIcon, DownIcon, EditIcon } from "@/components/icons";
 import { Shell } from "@/components/Shell";
 import { Heard, Say, Sources } from "@/components/TurnView";
-import { CorrectSheet, MomentSheet, MoreSheet } from "@/components/TurnSheets";
+import { CorrectSheet, DeleteSheet, MomentSheet } from "@/components/TurnSheets";
 import { Compare } from "@/components/charts";
+import { Units } from "@/components/Units";
 import { Waiting } from "@/components/PatternsApp";
 import { nameOf } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
@@ -24,7 +25,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
   const router = useRouter();
   const [view, setView] = useState<RecordingView | "missing" | "failed" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
-  const [more, setMore] = useState<HTMLElement | null>(null);
+  const [removing, setRemoving] = useState(false);
 
   const load = useCallback(async () => {
     const response = await api(`recordings/${turnId}`);
@@ -86,8 +87,8 @@ export function RecordingApp({ turnId }: { turnId: string }) {
                   <span>{item.target ?? nameOf(item)} <EditIcon /></span>
                 </button>
               ))}
-              <button type="button" aria-haspopup="dialog" onClick={(event) => setMore(event.currentTarget)}>
-                More
+              <button type="button" aria-haspopup="dialog" onClick={() => setRemoving(true)}>
+                Delete
               </button>
             </div>
           </div>
@@ -147,7 +148,7 @@ export function RecordingApp({ turnId }: { turnId: string }) {
           onSaved={() => void load().catch(() => setView("failed"))}
         />
       ) : null}
-      {more ? <MoreSheet turn={turn} from={more} onClose={() => setMore(null)} onChange={change} onDelete={() => router.push("/talk")} /> : null}
+      {removing ? <DeleteSheet turnId={turn.id} onClose={() => setRemoving(false)} onDeleted={() => router.push(`/talk?id=${turn.conversationId}`)} /> : null}
     </Shell>
   );
 }
@@ -404,7 +405,7 @@ function Fact({ item, marked }: { item: Measurement; marked: boolean }) {
         <small>How I got it: {item.method.charAt(0).toLowerCase() + item.method.slice(1)}.</small>
       </details>
       <span>
-        {formatMetric(item.metric, item.value)}
+        <Units text={formatMetric(item.metric, item.value)} />
         {marked && item.quality !== "valid" ? <small>estimated</small> : null}
       </span>
     </li>

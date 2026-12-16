@@ -16,7 +16,7 @@ flowchart TB
         livecall["One live call<br/>watches, saves, hangs up"]
         context["Conversation context<br/>recent and relevant earlier messages"]
         make["Making things<br/>validates every block"]
-        patterns["Memory and Patterns<br/>only when turned on"]
+        patterns["Memory and Patterns"]
     end
 
     subgraph openai["OpenAI"]
@@ -113,7 +113,7 @@ Four things are kept apart:
 
 - **Conversation context** is what Sennie uses to follow the conversation you're having: the last few messages and a few relevant earlier ones from the same conversation. It works whether memory is on or off.
 - **Memory** is useful details remembered across conversations. You can see, edit and delete each note, or turn memory off.
-- **Patterns** are your activities and measurements, such as tempo or speaking pace, gathered over time while measuring is on.
+- **Patterns** are your activities, how often you did them and what was made. With measuring on, they also show measurements of practice recordings, such as tempo or speaking pace. Turning measuring off hides and stops the measurements only.
 - **Private conversations** are temporary. They live only in the open page.
 
 | | Memory on | Memory off | Private |
@@ -122,7 +122,8 @@ Four things are kept apart:
 | Relevant earlier messages of this conversation | Yes | Yes | Yes, from the open page only |
 | Memory notes and earlier conversations | Yes | No | No |
 | Saved in your history | Yes | Yes | No |
-| Patterns | When measuring is on | When measuring is on | No |
+| Patterns: activities and counts | Yes | Yes | No |
+| Patterns: recording measurements | When measuring is on | When measuring is on | No |
 | Sent to OpenAI to be answered | Yes | Yes | Yes |
 
 A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Without an account, everything saved is deleted after 90 days without a visit. With an email it stays until you delete it. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.

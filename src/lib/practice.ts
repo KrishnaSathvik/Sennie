@@ -15,11 +15,6 @@ const KINDS: Record<BlockType, string> = {
   music: "Music", tone: "Tuner", frets: "Chord shapes", graph: "Graph", quiz: "Quiz", flashcards: "Cards", checklist: "Checklist", recipe: "Recipe",
   table: "Table", chart: "Chart", timeline: "Timeline", diagram: "Diagram", marks: "Marked photo", picture: "Picture", custom: "Interactive", file: "File",
 };
-/** For "3 quizzes" in a sentence. */
-export const MANY: Record<string, string> = {
-  Music: "pieces of music", Tuner: "tuners", "Chord shapes": "sets of chord shapes", Graph: "graphs", Quiz: "quizzes", Cards: "sets of cards", Checklist: "checklists", Recipe: "recipes",
-  Table: "tables", Chart: "charts", Timeline: "timelines", Diagram: "diagrams", "Marked photo": "marked photos", Picture: "pictures", Interactive: "interactive things", File: "files",
-};
 /** Things you only look at are never "finished", so nothing is said about it. */
 const DOABLE: BlockType[] = ["music", "tone", "quiz", "flashcards", "checklist", "recipe", "custom"];
 const MOST = 8;

@@ -4,7 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Camera } from "@/components/Camera";
 import { Clip } from "@/components/Clip";
-import { Ribbon } from "@/components/Flow";
+import { Ribbon, Strings } from "@/components/Flow";
 import { Help, HelpLink } from "@/components/Help";
 import { AddSheet, ChatBar, countOf } from "@/components/Composer";
 import { BackIcon, CloseIcon, DownIcon, EndIcon, LockIcon, MicIcon, MutedIcon, OpenLockIcon } from "@/components/icons";
@@ -12,13 +12,14 @@ import { Ring, type RingMode } from "@/components/Ring";
 import { Confirm, Sheet } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
 import { SignInSheet } from "@/components/SignIn";
-import { Listen, Say, TurnView } from "@/components/TurnView";
+import { Arriving, Listen, TurnView } from "@/components/TurnView";
 import { endedByRefresh, endPrivate, filesLost, isEmpty, keepPrivate, load, NEW, noteDone, noteEnded, NOTHING, park, PRIVATE, privateNow, save, sentFrom, together, type Unsent } from "@/lib/client/drafts";
 import { guard } from "@/lib/client/leaving";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
 import { hush } from "@/lib/client/band";
 import { micOpen, useMicOpen } from "@/lib/client/one-sound";
 import { pickOlder, RECENT } from "@/lib/context";
+import type { Pace } from "@/lib/client/pace";
 import { usePlayer } from "@/lib/client/player";
 import { auth, CHANGED, consent, read } from "@/lib/client/session";
 import { forgetSpoken, useSay } from "@/lib/client/spoken";
@@ -62,6 +63,7 @@ const STAGES: Record<Exclude<Stage["name"], "uploading">, string> = {
 };
 
 const SAVE_OFFERED = "lilt-save-offered";
+const SLIP = 600;
 const SETTLED_IN = 3; // Messages before saving is mentioned at all.
 
 // For looking at a screen from /screens while developing.
@@ -196,6 +198,8 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
 
   /** The last reply was heard, so a screen reader does not say it again. */
   const heard = useRef(false);
+  /** The reply whose words are still coming in, though it is saved. */
+  const [coming, setComing] = useState<{ id: string; pace: Pace } | null>(null);
   const talk = useTalk({
     initial: {
       state: STATES.find((name) => name === forced) ?? "idle",
@@ -210,10 +214,11 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     }),
     onRecorded: (draft) => add([draft]),
     onEmpty: () => setNotice("No sound was recorded. Please record it again."),
-    onSaved(turn, sent) {
+    onSaved(turn, sent, pace) {
       if (turn.conversationId !== conversation.current) return;
       hold(sent);
       heard.current = false;
+      setComing(pace ? { id: turn.id, pace } : null);
       saved(turn);
     },
     onReturned(message, why, missing) {
@@ -354,6 +359,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     onAdopt(conversation.current);
   }
   function send() {
+    if (performance.now() - halted.current < SLIP) return;
     quiet();
     setNotice("");
     adopt();
@@ -361,12 +367,24 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     follow.current = "latest";
     void talk.submit(unsent);
   }
+  // Other buttons take the place of the one that stops a reply. A second tap on it, or one just as the reply ends, must not start a call or send again.
+  const freed = useRef(-Infinity);
+  const halted = useRef(-Infinity);
+  const going = talk.waiting !== null && (state === "thinking" || state === "replying");
+  useEffect(() => {
+    if (going) return () => void (freed.current = performance.now());
+  }, [going]);
+  function stopReply() {
+    halted.current = performance.now();
+    void talk.cancel();
+  }
   function tapMic() {
     quiet();
     void talk.tapMic();
   }
   /** The voice button. From here on they only talk. */
   function speak() {
+    if (performance.now() - freed.current < SLIP) return;
     quiet();
     setNotice("");
     setPeek(false);
@@ -429,7 +447,11 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
       const latest = follow.current === "latest" && !urgent ? box.querySelector("[data-latest]") : null;
       // A reply taller than the screen is read from its beginning.
       const top = latest ? latest.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 4 : Infinity;
-      box.scrollTop = Math.max(0, Math.min(bottom(), top));
+      const to = Math.max(0, Math.min(bottom(), top));
+      const step = to - box.scrollTop;
+      // A little further for each new line of a reply, so it glides. Anything longer is gone to at once.
+      const glide = latest && step > 0 && step < box.clientHeight / 2 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+      box.scrollTo({ top: to, behavior: glide ? "smooth" : "instant" });
     };
     go();
     const grown = new ResizeObserver(go);
@@ -559,6 +581,8 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
                         making={making[turn.id]}
                         looked={turn.looked.flatMap((each) => turns.flatMap((other) => other.media.filter((item) => item.id === each).map((item) => ({ item, at: other.createdAt }))))}
                         listen={<Listen turn={turn} saying={saying} disabled={listening || recordingElsewhere || live.state !== "off"} onSay={() => (quiet(), void say(turn))} onStop={stopSaying} />}
+                        pace={coming?.id === turn.id ? coming.pace : undefined}
+                        onCame={() => setComing(null)}
                         onAgain={(item) => void lookAgain(item)}
                         onMake={() => start(turn)}
                         onChange={(next) => setTurns((list) => list.map((item) => (item.id === next.id ? next : item)))}
@@ -575,14 +599,15 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
               {talk.waiting ? (
                 <Going
                   message={talk.waiting}
+                  day={last && dayLabel(last.createdAt) === dayLabel(new Date().toISOString()) ? null : dayLabel(new Date().toISOString())}
                   state={state}
                   stage={talk.stage}
                   notes={talk.notes}
                   text={talk.text}
+                  pace={talk.pace}
                   onRetry={() => void talk.retry()}
                   onEdit={talk.edit}
                   onDiscard={talk.reset}
-                  onCancel={() => void talk.cancel()}
                 />
               ) : offered ? (
                 <aside className="invite" aria-label="Save your conversations">
@@ -671,6 +696,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
               onAdd={() => setSheet("add")}
               onMic={tapMic}
               onVoice={speak}
+              onStop={going ? stopReply : undefined}
               onDiscard={talk.closeMic}
               onSend={() => send()}
             />
@@ -799,16 +825,20 @@ function Notice({ text, onClose }: { text: string; onClose: () => void }) {
   );
 }
 
-type GoingProps = { message: OnItsWay; state: TalkState; stage: Stage; notes: string[]; text: string } & Record<"onRetry" | "onEdit" | "onDiscard" | "onCancel", () => void>;
+type GoingProps = { message: OnItsWay; /** When it is the first of its day. */ day: string | null; state: TalkState; stage: Stage; notes: string[]; text: string; pace: Pace } & Record<"onRetry" | "onEdit" | "onDiscard", () => void>;
 
-/** The message that was just sent, in its place among the others, with whatever there is of its reply. */
-function Going({ message, state, stage, notes, text, onRetry, onEdit, onDiscard, onCancel }: GoingProps) {
+/** The message that was just sent, in its place among the others, with whatever there is of its reply. Everything stands where it will stand once that is saved. */
+function Going({ message, day, state, stage, notes, text, pace, onRetry, onEdit, onDiscard }: GoingProps) {
   const problem = PROBLEMS[state];
   return (
     <div className="turn now" data-latest="">
+      {day ? <p className="day">{day}</p> : null}
       <div className="you-said">
         {message.media.map((item) => (
-          <Clip key={item.id} media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
+          <div key={item.id}>
+            <Clip media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
+            <div className="again" />
+          </div>
         ))}
         {message.look.length > 0 ? <p className="soft small">{message.look.length === 1 ? "With something from earlier" : `With ${message.look.length} things from earlier`}</p> : null}
         {message.files > 0 ? <p className="soft small">{message.files === 1 ? "With a file" : `With ${message.files} files`}</p> : null}
@@ -835,11 +865,16 @@ function Going({ message, state, stage, notes, text, onRetry, onEdit, onDiscard,
       ) : (
         <div className="lilt-said">
           {text ? (
-            <Say text={text} />
+            <>
+              <Arriving text={text} pace={pace} />
+              <div className="under more">
+                <Strings />
+              </div>
+            </>
           ) : (
             <div role="status">
               <p className="stage-name">
-                <i aria-hidden="true" /> {stageName(stage)}
+                <Strings /> <span>{stageName(stage)}</span>
               </p>
               {notes.length > 0 ? (
                 <ul className="notes">
@@ -848,15 +883,9 @@ function Going({ message, state, stage, notes, text, onRetry, onEdit, onDiscard,
                   ))}
                 </ul>
               ) : null}
+              <div className="under more" />
             </div>
           )}
-          {state === "thinking" ? (
-            <div className="under">
-              <button type="button" onClick={onCancel}>
-                Cancel
-              </button>
-            </div>
-          ) : null}
         </div>
       )}
     </div>

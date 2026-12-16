@@ -2,7 +2,8 @@ import "server-only";
 import { after } from "next/server";
 import type { ActivityKind } from "@/lib/activities";
 import { localMoment } from "@/lib/dates";
-import { buildPatterns, buildSections, counts, daysNeeded, labelKey, periodDays, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
+import { METRICS } from "@/lib/metrics";
+import { buildPatterns, buildSections, counts, daysNeeded, labelKey, periodDays, united, type HistoryGoal, type HistoryTurn } from "@/lib/patterns";
 import type { MadeRecord } from "@/lib/practice";
 import { CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { db, must } from "@/lib/server/db";
@@ -95,6 +96,12 @@ function callOf(row: HistoryRow): HistoryTurn["call"] {
   return row.request_text === "" && row.media_assets.length === 0 ? { id: `${row.conversation_id} ${row.local_day}`, day: row.local_day, seconds: 0 } : null;
 }
 
+/** Only a stretch of its recording, from where Astra heard it begin to where it heard it end. */
+function partOf({ media_id, start_ms, end_ms }: HistoryRow["activities"][number], { media_assets }: HistoryRow): boolean {
+  const length = (media_assets.find((item) => item.id === media_id)?.seconds ?? 0) * 1000;
+  return (start_ms ?? 0) > 0 || (end_ms !== null && end_ms < length - 1000);
+}
+
 /** With insights off, nothing that was measured is read. */
 function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
   return {
@@ -138,7 +145,7 @@ function toHistoryTurn(row: HistoryRow, insights: boolean): HistoryTurn {
               startMs: found.start_ms,
               endMs: found.end_ms,
               method: `${found.method} ${found.method_version}`,
-              quality: found.quality,
+              quality: found.quality === "valid" && (METRICS[found.metric]?.fromWords || (found.metric === "activity_seconds" && partOf(item, row))) ? "estimated" : found.quality,
               referenceId: found.reference_id,
             })),
       })),
@@ -159,13 +166,13 @@ export async function readTurns(userId: string, insights: boolean, range?: Range
     if (range) query = query.gte("local_day", range.starts).lte("local_day", range.ends);
     return query.order("created_at").order("id").range(from, to);
   });
-  return rows.map((row) => toHistoryTurn(row, insights));
+  return united(rows.map((row) => toHistoryTurn(row, insights)));
 }
 
 /** Only the turns asked for, and only if they are this person's. */
 export async function readTurnsById(userId: string, insights: boolean, ids: string[]): Promise<HistoryTurn[]> {
   const rows = must(await db().from("turns").select(HISTORY_FIELDS).eq("user_id", userId).in("id", ids)) as unknown as HistoryRow[];
-  return rows.map((row) => toHistoryTurn(row, insights));
+  return united(rows.map((row) => toHistoryTurn(row, insights)));
 }
 
 async function readGoals(userId: string, zone: string): Promise<HistoryGoal[]> {

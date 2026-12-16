@@ -90,16 +90,17 @@ test("numbers are right and only what was done is there", async () => {
   const { body } = await a.call("patterns?period=week&zone=UTC");
   assert.equal(body.sample, false);
   assert.deepEqual(body.sections.map((item) => item.kind).sort(), ["creative_project", "instrument_practice", "personal_conversation"]);
-  assert.deepEqual(body.counts, { activeDays: 4, conversations: 5, calls: 0, liveSeconds: 0, texts: 0, audios: 5, audioSeconds: 1020, videos: 0, videoSeconds: 0, photos: 1, practice: 3, made: 0 });
+  assert.deepEqual(body.counts, { activeDays: 4, conversations: 5, calls: 0, liveSeconds: 0, texts: 0, audios: 5, audioSeconds: 1020, videos: 0, videoSeconds: 0, photos: 1, practice: 3, practiceSeconds: 360, practiceRough: false, made: 0 });
   assert.equal(body.chart.slots.length, 7);
-  assert.equal(stat(section(body, "personal_conversation"), "Speaking pace"), "109 words a minute");
-  assert.deepEqual(widget(section(body, "personal_conversation"), "topics").items, [{ name: "Work", count: 2 }]);
+  assert.equal(stat(section(body, "personal_conversation"), "Speaking pace"), "About 109 words a minute");
+  // Two messages of one conversation.
+  assert.equal(widget(section(body, "personal_conversation"), "topics"), undefined);
   const music = section(body, "instrument_practice");
   assert.equal(stat(music, "Days practiced"), "3");
-  assert.deepEqual(widget(music, "compare").comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 60, latest: 66 }]);
+  assert.deepEqual(widget(music, "compare").comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 60, latest: 66, estimated: false }]);
   assert.equal(widget(section(body, "creative_project"), "projects").items[0].name, "Harbor");
   assert.ok(!JSON.stringify(body).includes("987654321"));
-  assert.equal(body.lookingBack.join(" "), "You came back to music practice on 3 days in the last 7 days, most often to Clair de Lune. Work came up more than once.");
+  assert.equal(body.lookingBack.join(" "), "Clair de Lune was your main focus this week.");
 });
 
 test("another person's page holds only their own, and a busy week is not cut off at 1,000", async () => {
@@ -206,6 +207,10 @@ test("goals, and suggested ones wait for a yes", async () => {
   assert.equal((await a.call("goals")).body.length, 2);
   assert.equal((await a.call("goals", "POST", { content: "x".repeat(301) })).status, 400);
   assert.equal((await a.call(`goals/${added.body.id}`, "DELETE")).body.deleted, true);
+  // Gone, but for a trace that cannot be read.
+  const trace = sql(`select array_to_string(words, ' ') from forgotten_notes where user_id='${a.id}'`);
+  assert.equal(trace.split(" ").length, 3);
+  assert.doesNotMatch(trace, /finish|harbor/i);
 });
 
 /** Something said in a live call, the way the server saves it. */
@@ -302,6 +307,8 @@ test("with insights off nothing measured is shown or queued", async () => {
   sql(`update users set insights_enabled=false where id='${a.id}'`);
   const { body } = await a.call("patterns?period=week&zone=UTC");
   assert.equal(stat(section(body, "personal_conversation"), "Speaking pace"), undefined);
+  // What they did still counts. Only the numbers about their recordings are gone.
+  assert.ok(body.counts.practice > 0 && section(body, "instrument_practice") && body.sections.every((item) => !widget(item, "trend") && !widget(item, "compare")));
   assert.equal((await a.call(`recordings/${s.second.turn}`)).body.analysis, null);
   assert.equal((await a.call("analysis", "POST", { turnId: s.second.turn })).body.queued, false);
 });

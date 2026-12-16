@@ -19,6 +19,8 @@ export type MetricDefinition = {
   minimumSamples: number;
   /** Only recordings of the same piece may be compared. */
   needsTarget: boolean;
+  /** Counted in the words as Astra wrote them down, so it is never more than an estimate. */
+  fromWords: boolean;
   /** Only measured against a recording the person chose as the version to match. */
   needsReference: boolean;
 };
@@ -33,9 +35,9 @@ const PLAYED: readonly ActivityKind[] = ["instrument_practice", "music_creation"
 const MUSIC: readonly ActivityKind[] = [...SUNG, ...PLAYED];
 const REHEARSED: readonly ActivityKind[] = ["singing", "instrument_practice"];
 
-type Rest = Pick<MetricDefinition, "aggregate" | "minimumSamples"> & Partial<Pick<MetricDefinition, "needsTarget" | "needsReference">>;
+type Rest = Pick<MetricDefinition, "aggregate" | "minimumSamples"> & Partial<Pick<MetricDefinition, "needsTarget" | "needsReference" | "fromWords">>;
 const define = (id: string, label: string, unit: MetricDefinition["unit"], kinds: readonly ActivityKind[], about: string, method: string, rest: Rest): MetricDefinition =>
-  ({ id, label, unit, kinds, about, method, needsTarget: false, needsReference: false, ...rest });
+  ({ id, label, unit, kinds, about, method, needsTarget: false, needsReference: false, fromWords: false, ...rest });
 
 const sum = { aggregate: "sum", minimumSamples: 3 } as const;
 const ratio = { aggregate: "ratio", minimumSamples: 3 } as const;
@@ -47,9 +49,9 @@ const matched = { aggregate: "mean", minimumSamples: 3, needsTarget: true, needs
 export const METRICS: Record<string, MetricDefinition> = Object.fromEntries([
   define("activity_seconds", "Length", "s", ANY, "How long this part was", "Length of this part of the recording", sum),
   define("speech_seconds", "Time speaking", "s", SPOKEN, "How long you were talking, silences left out", "Added-up time where a voice detector heard speech", sum),
-  define("speaking_pace", "Speaking pace", "wpm", SPOKEN, "How fast you talked, pauses included", "Words divided by the time from first to last speech, pauses included", ratio),
-  define("articulation_rate", "Pace without pauses", "wpm", SPOKEN, "How fast you talked while you were talking", "Words divided by time actually speaking", ratio),
-  define("filler_words", "Filler words", "count", SPOKEN, "How often you said um, uh or something like it", "Counted in the transcript: um, uh, erm and the like. A transcript can leave some out", sum),
+  define("speaking_pace", "Speaking pace", "wpm", SPOKEN, "How fast you talked, pauses included", "Words in the transcript divided by the time from first to last speech, pauses included", { ...ratio, fromWords: true }),
+  define("articulation_rate", "Pace without pauses", "wpm", SPOKEN, "How fast you talked while you were talking", "Words in the transcript divided by the time a voice detector heard speech", { ...ratio, fromWords: true }),
+  define("filler_words", "Filler words", "count", SPOKEN, "How often you said um, uh or something like it", "Counted in the transcript: um, uh, erm and the like. A transcript can leave some out", { ...sum, fromWords: true }),
   define("pause_count", "Pauses", "count", SPOKEN, "Silences of half a second or more", "Gaps of half a second or more between stretches of speech", sum),
   define("median_pause", "Typical pause", "s", SPOKEN, "How long a pause usually lasted", "Middle length of the gaps between stretches of speech", median),
   define("longest_pause", "Longest pause", "s", SPOKEN, "Your longest silence between words", "Longest gap between two stretches of speech", median),

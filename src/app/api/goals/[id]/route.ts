@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
+import { declineGoal } from "@/lib/server/memories";
 import { badRequest, GOAL_FIELDS, notFound, toGoal, type GoalRow } from "@/lib/server/patterns";
 
 type Context = { params: Promise<{ id: string }> };
@@ -26,6 +27,7 @@ export const PATCH = withUser<Context>(async (request, user, { params }) => {
 export const DELETE = withUser<Context>(async (_request, user, { params }) => {
   const { id } = await params;
   if (!isUuid(id)) return notFound();
-  const gone = must(await db().from("goals").delete().eq("id", id).eq("user_id", user.id).select("id"));
+  const gone = must(await db().from("goals").delete().eq("id", id).eq("user_id", user.id).select("content")) as { content: string }[];
+  if (gone.length > 0) await declineGoal(user.id, gone[0].content);
   return gone.length ? Response.json({ deleted: true }) : notFound();
 });

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { noteDone, noteSent, type Sent, type Unsent } from "@/lib/client/drafts";
 import { LIMITS, type Draft } from "@/lib/client/media-file";
 import { micOpen, silence } from "@/lib/client/one-sound";
+import { Pace } from "@/lib/client/pace";
 import { announceChange, api, ensureAccount, write } from "@/lib/client/session";
 import { Delivery, NotTaken } from "@/lib/client/upload";
 import { record, wakeAudio, type Recording } from "@/lib/client/voice";
@@ -61,7 +62,7 @@ type Options = {
   onRecorded: (draft: Draft) => void;
   /** The microphone gave no sound at all, which can happen on a very busy device. */
   onEmpty: () => void;
-  onSaved: (turn: Turn, sent: Draft[]) => void;
+  onSaved: (turn: Turn, sent: Draft[], /** Its words were coming in on the screen, and go on from there. */ pace?: Pace) => void;
   /** Hands back something they had put together, so that nothing is lost. */
   onReturned: (message: Unsent, why: Why, /** Files that could not be handed back. */ missing: number) => void;
   /** The screen is going away while something was unfinished. */
@@ -76,6 +77,7 @@ export function useTalk(options: Options) {
   const [stage, setStage] = useState<Stage>({ name: "listening" });
   const [notes, setNotes] = useState<string[]>([]);
   const [text, setText] = useState("");
+  const [pace, setPace] = useState(() => new Pace());
   const [help, setHelp] = useState<{ danger: Danger; country: string | null } | null>(null);
   const [micNote, setMicNote] = useState<string | null>(null);
   const level = useRef<() => number>(() => 0);
@@ -134,6 +136,8 @@ export function useTalk(options: Options) {
     setStage(message.deliveries.every((item) => item.done) ? reading : { name: "uploading", share: 0 });
     setNotes([]);
     setText("");
+    const arriving = new Pace();
+    setPace(arriving);
     setHelp(null);
     setState("thinking");
 
@@ -157,7 +161,8 @@ export function useTalk(options: Options) {
         pending.current = null;
         setWaiting(null);
       }
-      latest.current.onSaved(turn, message.media);
+      arriving.hurry(performance.now());
+      latest.current.onSaved(turn, message.media, current() && answered ? arriving : undefined);
       if (!message.private) announceChange();
     };
     const giveBack = (why: Why, unsent: Unsent = renewed(message), missing = message.files - message.media.length) => {
@@ -389,7 +394,7 @@ export function useTalk(options: Options) {
       const answer = await write<{ cancelled: boolean }>("POST", `turns/${message.id}/cancel`).catch(() => null);
       if (answer?.cancelled === false && !message.private) {
         // Too late: it was already saved, so it is shown instead of hidden.
-        const turn = await settled(message.id, AbortSignal.timeout(20_000)).catch(() => null);
+        const turn = await settled(message.id, AbortSignal.timeout(20_000), undefined, false, 250).catch(() => null);
         if (turn) return latest.current.onSaved(turn, message.media);
       }
     }
@@ -437,7 +442,7 @@ export function useTalk(options: Options) {
     [quiet],
   );
 
-  return { state, mic, waiting, stage, notes, help, text, micNote, level, tapMic, listen, closeMic, retry: send, recover, submit, cancel, edit, reset };
+  return { state, mic, waiting, stage, notes, help, text, pace, micNote, level, tapMic, listen, closeMic, retry: send, recover, submit, cancel, edit, reset };
 }
 
 /** A finished recording, ready to be looked at or sent. Null when it was only a slip. */
@@ -448,7 +453,7 @@ async function drafted(active: Recording, original: boolean): Promise<Draft | nu
 }
 
 /** The saved turn, waiting while the server still works on it. Null when it never got there. */
-async function settled(id: string, signal: AbortSignal, onAlive?: () => void, /** It may have been sent only a moment ago. */ fresh?: boolean): Promise<Turn | null> {
+async function settled(id: string, signal: AbortSignal, onAlive?: () => void, /** It may have been sent only a moment ago. */ fresh?: boolean, every = 1500): Promise<Turn | null> {
   for (let unknown = fresh ? 0 : 1; ; ) {
     signal.throwIfAborted();
     const response = await api(`turns/${id}`, { signal });
@@ -461,7 +466,7 @@ async function settled(id: string, signal: AbortSignal, onAlive?: () => void, /*
     const answer: { status: "saved"; turn: Turn } | { status: "working" } = await response.json();
     if (answer.status === "saved") return answer.turn;
     onAlive?.();
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
+    await new Promise((resolve) => window.setTimeout(resolve, every));
   }
 }
 

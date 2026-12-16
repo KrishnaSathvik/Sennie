@@ -1,12 +1,15 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import Link from "next/link";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Clip } from "@/components/Clip";
 import { Help } from "@/components/Help";
-import { DownIcon, EditIcon, SpeakIcon, StopIcon } from "@/components/icons";
-import { CorrectSheet, MoreSheet } from "@/components/TurnSheets";
+import { CloseIcon, DownIcon, EditIcon, SpeakIcon, StopIcon } from "@/components/icons";
+import { CorrectSheet, DeleteSheet } from "@/components/TurnSheets";
+import { Units } from "@/components/Units";
 import { nameOf } from "@/lib/activities";
+import type { Pace } from "@/lib/client/pace";
 import { usePlayer } from "@/lib/client/player";
 import { write } from "@/lib/client/session";
 import type { Saying } from "@/lib/client/spoken";
@@ -21,19 +24,25 @@ const Waiting = dynamic(() => import("@/components/made/Made").then((file) => fi
 const LONG = 420;
 const NAMES = { image: "photo", video: "video", audio: "recording" };
 
-type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Sennie looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Sennie looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; /** Its words are still coming in. */ pace?: Pace; onCame?: () => void; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
 
 /** One thing they said or showed, and what Sennie answered. Nothing of a private talk is stored, so there is nothing to change on it. */
-export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake, onChange, onDelete }: Props) {
+export function TurnView({ turn, hidden, making, looked, listen, pace, onCame, onAgain, onMake, onChange, onDelete }: Props) {
   const [shown, setShown] = useState<"heard" | "sources" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
-  const [more, setMore] = useState<HTMLElement | null>(null);
+  const [touched, setTouched] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const toggle = (panel: "heard" | "sources") => setShown(shown === panel ? null : panel);
   const sound = turn.media.every((item) => item.kind === "audio");
 
   return (
     <article className="turn" aria-label={`At ${timeLabel(turn.createdAt)}`}>
-      <div className="you-said">
+      <div className="you-said" data-touched={touched} onClick={hidden ? undefined : () => setTouched(!touched)}>
+        {hidden ? null : (
+          <button className="remove" type="button" aria-haspopup="dialog" aria-label={`Delete this message from ${timeLabel(turn.createdAt)}`} onClick={(event) => (event.stopPropagation(), setRemoving(true))}>
+            <CloseIcon />
+          </button>
+        )}
         {turn.media.map((item) => (
           <div key={item.id}>
             <Clip media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
@@ -51,7 +60,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
         {turn.transcript ? <LongText text={turn.transcript} /> : null}
       </div>
       <div className="lilt-said">
-        <Say text={turn.reply} />
+        {pace ? <Arriving text={turn.reply} pace={pace} onCame={onCame} /> : <Say text={turn.reply} />}
         {turn.written ? <Beside written={turn.written} /> : null}
         {turn.made.map((item) => (
           <Made key={item.id} item={item} />
@@ -62,7 +71,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
             Show what changed
           </button>
         ) : null}
-        <div className="under">
+        <div className="under" data-new={!!pace}>
           {listen}
           {turn.heard.length > 0 ? (
             <button type="button" aria-expanded={shown === "heard"} onClick={() => toggle("heard")}>
@@ -81,11 +90,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
                   <span>{chipName(activity)} <EditIcon /></span>
                 </button>
               ))}
-          {hidden ? null : (
-            <button type="button" aria-haspopup="dialog" onClick={(event) => setMore(event.currentTarget)}>
-              More
-            </button>
-          )}
+          {hidden || turn.media.length === 0 ? null : <Link href={`/recordings/${turn.id}`}>Open the {NAMES[turn.media[0].kind]}</Link>}
         </div>
         {shown === "heard" ? <Heard notes={turn.heard} /> : null}
         {shown === "sources" ? <Sources items={turn.sources} fixed={hidden} onChange={(sources) => onChange({ ...turn, sources })} /> : null}
@@ -98,7 +103,7 @@ export function TurnView({ turn, hidden, making, looked, listen, onAgain, onMake
           onSaved={(saved) => onChange({ ...turn, activities: turn.activities.map((item) => (item.id === saved.id ? saved : item)) })}
         />
       ) : null}
-      {more ? <MoreSheet turn={turn} from={more} onClose={() => setMore(null)} onChange={onChange} onDelete={onDelete} /> : null}
+      {removing ? <DeleteSheet turnId={turn.id} onClose={() => setRemoving(false)} onDeleted={() => onDelete(turn.id)} /> : null}
     </article>
   );
 }
@@ -132,8 +137,8 @@ export function Beside({ written: { title, items, numbers } }: { written: Writte
               <dt>{item.label}</dt>
               <dd>
                 {item.rough ? "About " : ""}
-                {item.value}
-                {item.before ? <small>{item.before === item.value ? "Same as last time" : `${item.before} last time`}</small> : null}
+                <Units text={item.value} />
+                {item.before ? <small>{item.before === item.value ? "Same as last time" : <Units text={`${item.before} last time`} />}</small> : null}
               </dd>
             </div>
           ))}
@@ -171,7 +176,7 @@ function LongText({ text }: { text: string }) {
 const ADDRESS = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]}'’”])/g;
 
 /** Sennie's words as plain text. Only line breaks and web addresses mean anything. */
-export function Say({ text }: { text: string }) {
+export function Say({ text, apart }: { text: string; /** Each word in an element of its own. */ apart?: boolean }) {
   return text
     .split(/\n+/)
     .filter((line) => line.trim())
@@ -182,12 +187,44 @@ export function Say({ text }: { text: string }) {
             <a key={at} href={part} target="_blank" rel="noreferrer">
               {part.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "")}
             </a>
+          ) : apart ? (
+            part.split(/(\s+)/).map((word, i) => (i % 2 === 1 || !word ? <Fragment key={i}>{word}</Fragment> : <span key={i}>{word}</span>))
           ) : (
             part
           ),
         )}
       </p>
     ));
+}
+
+const FADE = 260;
+
+/** The same words while they come in. All of them are in their place from the start and only fade in, so nothing moves. Taken off the page, it stops at once. */
+export function Arriving({ text, pace, onCame }: { text: string; pace: Pace; /** Every word is there. */ onCame?: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const begun = useRef(new WeakSet<Element>());
+  const came = useRef(onCame);
+  useLayoutEffect(() => {
+    came.current = onCame;
+  });
+  useLayoutEffect(() => {
+    const words = [...box.current!.querySelectorAll(".say > *")];
+    const now = performance.now();
+    const starts = pace.upTo(words.length, now);
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    words.forEach((word, i) => {
+      if (still || begun.current.has(word) || starts[i] + FADE <= now) return;
+      begun.current.add(word);
+      word.animate({ opacity: [0, 1] }, { duration: FADE, delay: starts[i] - now, easing: "ease-out", fill: "backwards" });
+    });
+    const timer = window.setTimeout(() => came.current?.(), Math.max(0, (starts.at(-1) ?? now) - now) + FADE);
+    return () => window.clearTimeout(timer);
+  }, [pace, text]);
+  return (
+    <div ref={box}>
+      <Say text={text} apart />
+    </div>
+  );
 }
 
 export function Heard({ notes }: { notes: Observation[] }) {

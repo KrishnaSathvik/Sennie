@@ -12,6 +12,15 @@ export function noteWords(text: string): string[] {
   return [...new Set(words.filter((word) => !SMALL.has(word) && (word.length >= 3 || /[^\p{Script=Latin}\d]/u.test(word))))];
 }
 
+/** "Run 5 km" and "Run 10 km" are two goals, though only the number differs. */
+export const goalNumbers = (text: string) => (text.normalize("NFKC").match(/\p{N}+/gu) ?? []).sort().join(" ");
+
+/** Stricter than for a note: "Learn songs in French" is not "Learn songs in Spanish". Works on hashed words too. */
+export function sameGoal(a: string[], b: string[]): boolean {
+  const most = Math.max(a.length, b.length);
+  return most > 0 && a.filter((word) => b.includes(word)).length / most >= 0.75;
+}
+
 /** Works on hashed words just as well. */
 export function sameNote(a: string[], b: string[]): boolean {
   const shared = a.filter((word) => b.includes(word)).length;

@@ -4,7 +4,7 @@ import { db, must } from "@/lib/server/db";
 import { recall } from "@/lib/server/background";
 import { adjustedState, CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { numbersOf, sinceBefore, type Measured, type Part } from "@/lib/server/before";
-import { worthKeeping } from "@/lib/server/memories";
+import { newGoals, worthKeeping } from "@/lib/server/memories";
 import { settle, within, writeDown, type Means } from "@/lib/server/money";
 import { insightsOn } from "@/lib/server/patterns";
 import { readPage, research, type Visit } from "@/lib/server/research";
@@ -120,7 +120,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       const row = payload(job, answer, more.visits, background.afterDanger);
-      const p = { ...row, memories: await worthKeeping(job.userId, row.memories) };
+      const p = { ...row, memories: await worthKeeping(job.userId, row.memories), goals: await newGoals(job.userId, row.goals) };
       if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call.claim, p, p_talk: job.call.id, p_seconds: job.call.seconds() }) : db().rpc("save_turn", { p })))) return null;
       kept = true;
       const looked = job.media.filter((item) => item.again).map((item) => item.id);

@@ -178,7 +178,7 @@ export type Comparison = {
   basis: string;
   first: { turnId: string; at: string; mediaId: string | null };
   latest: { turnId: string; at: string; mediaId: string | null };
-  rows: { metric: string; label: string; unit: string; first: number; latest: number }[];
+  rows: { metric: string; label: string; unit: string; first: number; latest: number; estimated: boolean }[];
 };
 
 // Patterns -------------------------------------------------------------------
@@ -191,7 +191,7 @@ export type Widget =
   | { type: "stats"; items: { label: string; value: string; about?: string }[] }
   | { type: "trend"; label: string; about: string; unit: string; basis: string; points: { turnId: string; mediaId: string | null; at: string; value: number; quality: Quality }[] }
   | { type: "compare"; comparison: Comparison }
-  | { type: "sessions"; items: { turnId: string; conversationId: string; mediaId: string | null; title: string; at: string; seconds: number }[] }
+  | { type: "sessions"; items: { turnId: string; conversationId: string; mediaId: string | null; title: string; at: string; seconds: number; /** Part of a longer recording, so its length is an estimate. */ rough: boolean }[] }
   | { type: "topics"; items: { name: string; count: number }[] }
   | { type: "moments"; items: Moment[] }
   | { type: "sources"; items: Source[] }
@@ -214,6 +214,10 @@ export type Counts = {
   photos: number;
   /** Practice in one conversation on one day is one session, however many messages it took. */
   practice: number;
+  /** Of that, what was recorded. */
+  practiceSeconds: number;
+  /** Some of it was part of a longer recording, so it is an estimate. */
+  practiceRough: boolean;
   made: number;
 };
 
@@ -231,6 +235,7 @@ export type PatternSection = {
   summary: string;
   /** Recorded, not talked live. */
   seconds: number;
+  rough: boolean;
   sessions: number;
   latest: string;
   made: MadeItem[];

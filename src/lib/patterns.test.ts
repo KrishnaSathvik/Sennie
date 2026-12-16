@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { addDays } from "./dates.ts";
 import { METRICS } from "./metrics.ts";
 import {
-  buildPatterns, buildSections, comparableTurns, compare, duration, periodDays,
+  buildPatterns, buildSections, comparableTurns, compare, duration, nameKey, periodDays, united,
   type HistoryActivity, type HistoryGoal, type HistoryTurn,
 } from "./patterns.ts";
 import type { MadeRecord } from "./practice.ts";
@@ -106,7 +106,7 @@ test("each way of using Sennie is counted as what it was, also inside one conver
     { id: "w", kind: "image" as const, seconds: 0 },
   ];
   const { counts } = week([said(today, "c", { id: "a", seconds: 60 }), wrote(today, [{ mediaId: null }], { conversationId: "c" }), turn(today, [], { conversationId: "c", media })]);
-  assert.deepEqual(counts, { activeDays: 1, conversations: 1, calls: 1, liveSeconds: 60, texts: 1, audios: 1, audioSeconds: 10, videos: 1, videoSeconds: 20, photos: 2, practice: 0, made: 0 });
+  assert.deepEqual(counts, { activeDays: 1, conversations: 1, calls: 1, liveSeconds: 60, texts: 1, audios: 1, audioSeconds: 10, videos: 1, videoSeconds: 20, photos: 2, practice: 0, practiceSeconds: 0, practiceRough: false, made: 0 });
 });
 
 test("danger, and what is painful and was not put back, counts nowhere", () => {
@@ -159,15 +159,97 @@ test("the calendar waits for some weeks, and counts the same as the page", () =>
   const some = [0, 1, 2, 3].map((ago) => turn(addDays(today, -ago), [{}]));
   assert.equal(look(some, "month").calendar, null);
   const weeks = [...some, turn(addDays(today, -20), [{}]), turn(addDays(today, -200), [{}])];
+  // Only beside bars longer than a day, so it never shows a day outside the period.
   assert.equal(look(weeks, "week").calendar, null);
-  assert.equal(look(weeks, "month").calendar?.length, 5);
+  assert.equal(look(weeks, "month").calendar, null);
+  assert.equal(look(weeks.slice(0, 5), "all").calendar, null);
+  assert.equal(look(weeks, "all").calendar?.length, 5);
 });
 
-test("looking back says only what was counted", () => {
-  const view = look([playing("2026-12-10", {}), playing("2026-12-11", {}), playing("2026-12-12", {}), turn(today, [{}], { topics: ["Maya"] }), turn(today, [{}], { topics: ["maya"] })], "week", [], [thing("a", today), thing("b", today)]);
-  assert.equal(view.lookingBack?.join(" "), "You came back to music practice on 3 days in the last 7 days, most often to Clair de Lune. You made 2 quizzes with Sennie. Maya came up more than once.");
-  assert.equal(week([said(today, "c", { id: "a", seconds: 60 })]).lookingBack, null);
-  assert.equal(week([said(today, "c", { id: "a", seconds: 60 }), said(today, "d", { id: "b", seconds: 60 })]).lookingBack?.join(" "), "You talked with Sennie live 2 times in the last 7 days, 2 min in all.");
+test("looking back says what came back, and no number that stands elsewhere", () => {
+  const back = (turns: HistoryTurn[], period: Period = "week", things: MadeRecord[] = []) => look(turns, period, [], things).lookingBack?.join(" ") ?? null;
+  const other = { id: "t2", name: "Gymnopédie", referenceMediaId: null };
+  const days = (...ago: number[]) => ago.map((at) => playing(addDays(today, -at), {}));
+  const maya = [turn(today, [{}], { topics: ["Maya"] }), turn(today, [{}], { topics: ["maya"] })];
+  const harbor = { id: "p", name: "Harbor painting" };
+  const painting = (...ago: number[]) => ago.map((at) => turn(addDays(today, -at), [{ kind: "creative_project", project: harbor }], { topics: ["harbor painting"] }));
+  const spanish = (...ago: number[]) => ago.map((at) => turn(addDays(today, -at), [{ kind: "language_learning", language: "es" }]));
+  assert.equal(back([...days(0, 1, 2), ...maya], "week", [thing("a", today), thing("b", today)]), "Clair de Lune was your main focus this week. Maya came up in more than one conversation.");
+  assert.equal(back([...days(0, 1, 2, 4), ...spanish(0, 1), ...painting(0, 3)]), "Clair de Lune was your main focus this week. You also spent time on Spanish practice and Harbor painting.");
+  assert.equal(back(days(0, 8, 16), "month"), "Clair de Lune was your main focus over the last 30 days.");
+  assert.equal(back(days(0, 8, 16), "all"), "Clair de Lune has been your main focus.");
+  assert.equal(back(painting(0, 3)), "Harbor painting was your main focus this week.");
+  // Nothing is called the main focus while something else came up as often.
+  assert.equal(back([...days(0, 1), ...painting(0, 1)]), "You spent time on Clair de Lune and Harbor painting this week.");
+  assert.equal(back([...days(0, 1), ...spanish(0, 1, 2)]), "You spent time on Spanish practice and Clair de Lune this week.");
+  // Without a name, only how it was spread says more than its card does.
+  assert.equal(back([...days(0), playing(addDays(today, -1), {}, { target: other })]), null);
+  assert.equal(back(spanish(0, 1, 2, 4)), "You made time for Spanish practice throughout the week.");
+  assert.equal(back(spanish(0, 8, 16), "month"), "You made time for Spanish practice over several weeks.");
+  // Something left for a while. Whatever it was before the period, only this is said of it.
+  assert.equal(back(days(0, 30)), "You picked music practice up again after about 4 weeks.");
+  assert.equal(back(days(0, 8)), null);
+  assert.equal(back([...days(0, 1, 2), ...painting(0, 3), ...spanish(0, 30)]), "Clair de Lune was your main focus this week. You also picked Spanish practice up again after about 4 weeks, and spent time on Harbor painting.");
+  for (const period of ["week", "month", "all"] as const) assert.ok(samplePatterns(today, period).lookingBack!.length <= 2);
+  for (const period of ["week", "month", "all"] as const) assert.doesNotMatch((samplePatterns(today, period).lookingBack ?? []).join(" ").replace(/about \d+ weeks|last 30 days/g, ""), /\d/);
+});
+
+test("a period holds nothing from outside it", () => {
+  const some = (from: number) => [from, from + 1].flatMap((ago) => {
+    const day = addDays(today, -ago);
+    return [playing(day, { tempo: 60 + ago }), turn(day, [{ kind: "language_learning", language: "es" }], { topics: ["Maya"] }), said(day, `c${ago}`, { id: `call${ago}`, seconds: 300 }), wrote(day, [{ kind: "cooking" }])];
+  });
+  for (const [period, length] of [["week", 7], ["month", 30]] as const) {
+    const inside = some(length - 2);
+    const without = (turns: HistoryTurn[], things: MadeRecord[]) => ({ ...look(turns, period, [], things), lookingBack: null });
+    const things = [thing("in", addDays(today, 1 - length))];
+    assert.deepEqual(without([...inside, ...some(length)], [...things, thing("out", addDays(today, -length))]), without(inside, things));
+  }
+});
+
+test("calls, recordings and practice each have their own time", () => {
+  const { counts } = week([
+    playing(today, {}),
+    // Recorded, but about the day. It is not practice.
+    turn(today, [{ kind: "personal_conversation" }], { seconds: 100 }),
+    turn(today, [{ kind: "creative_project" }], { media: [{ id: "film", kind: "video", seconds: 30 }] }),
+    // Practiced in a call, with nothing recorded: a session, and no recorded time.
+    turn(today, [{ kind: "interview_practice" }], { media: [], call: { id: "call", day: today, seconds: 400 } }),
+  ]);
+  assert.deepEqual([counts.practiceSeconds, counts.audioSeconds, counts.videoSeconds, counts.liveSeconds, counts.practice], [60, 160, 30, 400, 2]);
+});
+
+test("looking back is silent when nothing came back", () => {
+  assert.equal(week([]).lookingBack, null);
+  assert.equal(week([playing(today, {}), turn(today, [{}], { topics: ["Maya"] })]).lookingBack, null);
+  // How often they called and what was made are said elsewhere.
+  assert.equal(week([said(today, "c", { id: "a", seconds: 60 }), said(today, "d", { id: "b", seconds: 60 })]).lookingBack, null);
+});
+
+test("a recording is as long as its file, whatever Astra heard, and shared ones are estimates", () => {
+  const whole = section(week([playing(today, {}, { startMs: 4000, endMs: 31_000 })]), "instrument_practice");
+  assert.deepEqual([whole?.seconds, whole?.rough, stat(whole, "Recorded")], [60, false, "1 min"]);
+  const view = week([turn(today, [{ kind: "singing", startMs: 0, endMs: 42_000 }, { kind: "personal_conversation", startMs: 42_000, endMs: 55_000 }])]);
+  assert.deepEqual([section(view, "singing")?.rough, stat(section(view, "singing"), "Recorded"), view.counts.audioSeconds, view.counts.practiceSeconds, view.counts.practiceRough], [true, "About 42 s", 60, 42, true]);
+  // What they left out is taken off.
+  const out = week([turn(today, [{ kind: "singing", startMs: 0, endMs: 40_000 }, { kind: "cooking", startMs: 40_000, endMs: 60_000, excluded: true }])]);
+  assert.equal(out.counts.audioSeconds, 40);
+});
+
+test("a project in several messages of one conversation came up once", () => {
+  const harbor = { id: "p", name: "Harbor painting" };
+  const turns = [1, 2, 3].map(() => turn(today, [{ kind: "creative_project", project: harbor }], { conversationId: "one" }));
+  assert.equal(widgets(section(week(turns), "creative_project"), "projects")[0].items[0].sessions, 1);
+});
+
+test("names that differ only in how they are written are one thing", () => {
+  assert.equal(nameKey("The Harbor-Painting"), nameKey("harbor painting"));
+  for (const [a, b] of [["C major", "C# major"], ["Étude 1", "Étude 2"], ["Prelude", "Preludes"]]) assert.notEqual(nameKey(a), nameKey(b));
+  const named = (day: string, id: string, name: string, tempo: number, referenceMediaId: string | null = null) => playing(day, { tempo, timing_deviation: 20 }, { target: { id, name, referenceMediaId }, referenceId: "old" });
+  const turns = united([named("2026-12-10", "a", "Clair de Lune", 50), named("2026-12-11", "b", "Clair de lune.", 55, "new"), named(today, "c", "Clair-de-Lune", 60)]);
+  const trends = widgets(section(week(turns), "instrument_practice"), "trend");
+  // One piece with one trend. Numbers against a reference that is no longer the one are not mixed in.
+  assert.deepEqual(trends.map((item) => [item.basis, item.label, item.points.length]), [["Clair de lune.", "Tempo", 3]]);
 });
 
 test("recordings measured in different ways are not compared", () => {
@@ -267,7 +349,7 @@ test("one recording shows its numbers, two of the same piece are compared, enoug
     section(buildPatterns({ turns: Array.from({ length: amount }, (_, at) => playing(addDays("2026-12-01", at), { tempo: 50 + at })), goals: [], made: [] }, today, "month"), "instrument_practice");
   assert.equal(stat(after(1), "Tempo"), "50 BPM");
   assert.equal(widgets(after(1), "compare").length, 0);
-  assert.deepEqual(widgets(after(2), "compare")[0].comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 50, latest: 51 }]);
+  assert.deepEqual(widgets(after(2), "compare")[0].comparison.rows, [{ metric: "tempo", label: "Tempo", unit: "BPM", first: 50, latest: 51, estimated: false }]);
   assert.equal(widgets(after(needed - 1), "trend").length, 0);
   const trend = widgets(after(needed), "trend")[0];
   assert.equal(trend.points.length, needed);
@@ -342,9 +424,13 @@ test("languages are not mixed", () => {
   assert.equal(stat(view, "Speaking pace"), undefined);
 });
 
-test("topics need two turns and ignore capitals and repeats", () => {
+test("topics need two conversations and ignore capitals and repeats", () => {
   const view = section(week([turn(today, [{}], { topics: ["Work", "work", "Maya"] }), turn(today, [{}], { topics: ["WORK"] })]), "personal_conversation");
   assert.deepEqual(widgets(view, "topics")[0].items, [{ name: "Work", count: 2 }]);
+  const same = ["Street photos", "street photo", "The street-photos"].map((topic) => turn(today, [{}], { topics: [topic], conversationId: "one" }));
+  assert.equal(widgets(section(week(same), "personal_conversation"), "topics").length, 0);
+  same[2].conversationId = "two";
+  assert.deepEqual(widgets(section(week(same), "personal_conversation"), "topics")[0].items, [{ name: "Street photos", count: 2 }]);
 });
 
 test("moments, sources, projects and goals sit where they belong, once", () => {

@@ -110,8 +110,8 @@ export function speechNumbers(spans: Span[], cuts: Span[], transcript: string | 
   const pace = (count / spoken) * 60;
   // Outside this range the words and the sound cannot belong together.
   if (count >= 5 && spoken >= 3 && pace >= 40 && pace <= 400) {
-    numbers.push({ metric: "speaking_pace", value: (count / seconds(without([whole], cuts))) * 60, span: whole });
-    numbers.push({ metric: "articulation_rate", value: pace });
+    numbers.push({ metric: "speaking_pace", value: (count / seconds(without([whole], cuts))) * 60, span: whole, estimated: true });
+    numbers.push({ metric: "articulation_rate", value: pace, estimated: true });
   }
   if (count > 0 && isEnglish(transcript, language)) numbers.push({ metric: "filler_words", value: fillers(transcript), estimated: true });
   return numbers;

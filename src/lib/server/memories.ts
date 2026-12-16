@@ -1,7 +1,7 @@
 import "server-only";
 import { createHmac } from "node:crypto";
 import { db, must } from "@/lib/server/db";
-import { noteWords, sameNote } from "@/lib/same-note";
+import { goalNumbers, noteWords, sameGoal, sameNote } from "@/lib/same-note";
 import type { Memory, MemoryKind } from "@/lib/types";
 
 export const MEMORY_FIELDS = "id, kind, content, enabled, created_at, source_turn_id";
@@ -12,7 +12,11 @@ export function toMemory(value: unknown): Memory {
 }
 
 /** The words of a note, unreadable without our own key. */
-const hashed = (content: string) => noteWords(content).map((word) => createHmac("sha256", process.env.SUPABASE_SECRET_KEY!).update(`note ${word}`).digest("base64url").slice(0, 22));
+const scramble = (text: string) => createHmac("sha256", process.env.SUPABASE_SECRET_KEY!).update(text).digest("base64url").slice(0, 22);
+const hashed = (content: string) => noteWords(content).map((word) => scramble(`note ${word}`));
+/** Kept beside the notes, but never taken for one: the same words come out differently. The first one stands for its numbers. */
+const hashedGoal = (content: string) => [scramble(`goal numbers ${goalNumbers(content)}`), ...noteWords(content).map((word) => scramble(`goal ${word}`))];
+const isSameGoal = ([numbers, ...words]: string[], [others, ...rest]: string[]) => numbers === others && sameGoal(words, rest);
 
 /** Keeps a deleted note from being learned again, and the talk it came from from being brought up by itself. */
 export async function forget(userId: string, { content, turnId }: { content: string; turnId: string | null }): Promise<void> {
@@ -37,4 +41,24 @@ export async function worthKeeping(userId: string, notes: Note[]): Promise<Note[
   });
   if (back.length > 0) must(await db().from("forgotten_notes").delete().eq("user_id", userId).in("id", back).select("id"));
   return kept;
+}
+
+/** A goal they said no to, or took away, is not suggested again. The goal itself is gone. */
+export async function declineGoal(userId: string, content: string): Promise<void> {
+  const words = hashedGoal(content);
+  if (words.length > 1) must(await db().from("forgotten_notes").insert({ user_id: userId, words }).select("id"));
+}
+
+/** Which of these were never suggested, accepted, reached or turned down before, whatever words it was in. */
+export async function newGoals<T extends { content: string }>(userId: string, goals: T[]): Promise<T[]> {
+  if (goals.length === 0) return goals;
+  const known = must(await db().from("goals").select("content").eq("user_id", userId).limit(1000)) as { content: string }[];
+  const gone = must(await db().from("forgotten_notes").select("words").eq("user_id", userId).order("created_at", { ascending: false }).limit(1000)) as { words: string[] }[];
+  const all = [...known.map((item) => hashedGoal(item.content)), ...gone.map((item) => item.words)];
+  return goals.filter((goal) => {
+    const words = hashedGoal(goal.content);
+    if (all.some((other) => isSameGoal(words, other))) return false;
+    all.push(words);
+    return true;
+  });
 }

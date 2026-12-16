@@ -17,7 +17,7 @@ const TEXTS = {
     parts: [
       { icon: <ChatIcon />, name: "Your conversations", text: `Normal conversations are saved until you delete them. Without an account, everything saved is also deleted if you don’t open Sennie for ${GUEST_DAYS} days. Adding an email keeps it. Live calls are saved as text with how long they lasted, not as sound. Private conversations aren’t saved to your history, memory or Patterns, and end when you close or refresh them.` },
       { icon: <SparkIcon />, name: "How Sennie works", text: "Your messages, recordings, photos, videos and live calls are processed by OpenAI to understand and respond to you, along with recent messages and any memory that helps. Web searches and links use Context.dev. Both follow their own privacy policies, and we can’t delete what they hold. Sennie’s voice is AI-generated." },
-      { icon: <PatternsIcon />, name: "Memory and Patterns", text: "You can turn memory and activity measurements off at any time. Sennie still follows your current conversation, even when memory is off. If you delete a memory, we keep a scrambled trace so it isn’t saved again." },
+      { icon: <PatternsIcon />, name: "Memory and Patterns", text: "You can turn memory and activity measurements off at any time. Sennie still follows your current conversation, even when memory is off. If you delete a memory or a goal, we keep a scrambled trace so it isn’t saved again." },
       { icon: <LockIcon />, name: "Your data", text: "We store your choices, and your email if you add one. Unsent uploads, and recordings from a private reply that failed, may be held for up to about a day. If you seem to be in danger, we note that and your likely country to show the right help numbers. Nobody is alerted. Usage is counted by account and scrambled network address to maintain service limits. Your browser keeps your sign-in, theme and unsent messages." },
       { icon: <SettingsIcon />, name: "You’re in control", text: "You can delete any message or conversation. In Settings, you can correct or delete what Sennie remembers, export your data or delete your account, which can’t be undone." },
       { icon: <MailIcon />, name: "Who runs Sennie", text: <>Sennie is run by Tekris Labs. For questions about your data, write to {CONTACT}.</> },
@@ -43,6 +43,14 @@ const TEXTS = {
       { icon: <ClockIcon />, name: "Temporary by design", text: "Refreshing, closing or starting another conversation ends this one." },
       { icon: <MicIcon />, name: "Recordings aren’t kept", text: "Recordings are deleted after your reply. Failed recordings may be kept for up to about a day so you can retry." },
       { icon: <SparkIcon />, name: "AI processing still applies", text: "OpenAI processes what you share. Web searches use Context.dev. Daily usage limits still apply." },
+    ],
+  },
+  contact: {
+    title: "Contact",
+    lead: "A question, an idea or something that isn’t working? Write to us.",
+    parts: [
+      { icon: <MailIcon />, name: "Email", text: CONTACT },
+      { icon: <AlertIcon />, name: "If something went wrong", text: "Tell us what you were doing, what happened, and which phone or browser you use. Please leave out anything private." },
     ],
   },
 } satisfies Record<string, Text>;

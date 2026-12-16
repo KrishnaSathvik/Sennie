@@ -146,10 +146,9 @@ def flow(p):
     last.locator(".chip").first.click()
     page.get_by_role("textbox", name="Project").fill("Recital"); button("Save", exact=True).click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    last.get_by_role("button", name="More").click()
-    button("Yes", exact=True).click(); expect(button("Yes", exact=True)).to_have_attribute("aria-pressed", "true")
-    button("Save this moment").click(); page.get_by_label("A note, if you like").fill("The quiet part"); button("Save", exact=True).click()
-    expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); step("correct, helpful, save a moment")
+    here = page.url; last.get_by_role("link", name="Open the recording").click(); button("Save this moment").click()
+    page.get_by_label("A note, if you like").fill("The quiet part"); button("Save", exact=True).click()
+    expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); page.goto(here); expect(last).to_be_visible(); step("correct, save a moment")
 
     button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
     expect(ready).to_have_count(1); page.locator(".added img").wait_for(); button("Remove your photo").click(); expect(ready).to_have_count(0); step("a photo from the camera")
@@ -224,7 +223,7 @@ def flow(p):
     context.set_offline(True); write("sent without a connection")
     expect(page.get_by_text("No connection")).to_be_visible(); context.set_offline(False); quiet(8); step("waits for the connection, then sends itself")
 
-    turns.last.get_by_role("button", name="More").click(); button("Delete this message").click(); button("Delete it").click(); quiet(7); step("delete a turn")
+    turns.last.hover(); turns.last.get_by_role("button", name="Delete this message").click(); button("Delete it").click(); quiet(7); step("delete a turn")
 
     asked = len(calls())
     kept = page.locator(".kept")
@@ -240,7 +239,7 @@ def flow(p):
         write(words); page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
     record(); quiet(3)
     assert "my secret plan" in [c for c in calls()[asked:] if c.get("name") == "turn"][1]["text"], "the second turn should know the first"
-    expect(turns.last.get_by_role("button", name="More")).to_have_count(0)
+    expect(turns.last.get_by_role("button", name="Delete this message")).to_have_count(0)
     turns.last.get_by_role("button", name="Play your recording").click(); expect(turns.last.get_by_role("button", name="Stop", exact=True)).to_be_visible()
     page.screenshot(path=OUT / "flow-private.png")
     assert "id=" not in page.url
@@ -778,7 +777,7 @@ def drawn(p):
         page.route("**/api/activities/*", activity)
         page.goto(APP + "/patterns/singing?period=month")
         line = page.get_by_role("slider", name="Speaking pace, Moon River")
-        expect(page.locator(".readout")).to_contain_text("122 words a minute")
+        expect(page.locator(".readout")).to_contain_text("122 words/min")
         line.focus(); page.keyboard.press("ArrowLeft"); page.keyboard.press("ArrowLeft")
         expect(line).to_have_attribute("aria-valuetext", "Dec 5: 133 words a minute, estimated")
         expect(page.locator(".readout")).to_contain_text("Dec 5, 5 more than the first")

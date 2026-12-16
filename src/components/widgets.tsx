@@ -6,6 +6,7 @@ import { Example, FirstAndLatest, plural, Trends, withWords } from "@/components
 import { PlayButton } from "@/components/Clip";
 import { CalendarIcon, ChatIcon, ClockIcon, SoundIcon } from "@/components/icons";
 import { MadeList, Tiles } from "@/components/PatternsApp";
+import { Units } from "@/components/Units";
 import { Sources } from "@/components/TurnView";
 import { PRACTICE_KINDS } from "@/lib/activities";
 import { write } from "@/lib/client/session";
@@ -35,7 +36,7 @@ function Sessions({ items, every, practiced, heard }: { items: Items<"sessions">
             <span className="first">
               {example ? item.title : <Link href={item.mediaId ? `/recordings/${item.turnId}` : `/talk?id=${item.conversationId}`}>{item.title || "Conversation"}</Link>}
               <small>
-                {[`${dayLabel(item.at)}${example ? "" : `, ${timeLabel(item.at)}`}`, item.seconds > 0 && howLong(item.seconds), heard.get(item.turnId)].filter(Boolean).join(" · ")}
+                <Units text={[`${dayLabel(item.at)}${example ? "" : `, ${timeLabel(item.at)}`}`, item.seconds > 0 && `${item.rough ? "about " : ""}${howLong(item.seconds)}`, heard.get(item.turnId)].filter(Boolean).join(" · ")} />
               </small>
             </span>
             {!example && item.mediaId ? (
@@ -68,7 +69,7 @@ const Measured = ({ items }: { items: Items<"stats"> }) => (
             {item.label}
             <small>{item.about}.</small>
           </span>
-          <span>{item.value}</span>
+          <span><Units text={item.value} /></span>
         </li>
       ))}
     </ul>

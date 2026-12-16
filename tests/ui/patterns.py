@@ -96,13 +96,13 @@ def check(page, name):
     text = page.locator(".page").inner_text(); heads = page.locator(".page h2").all_inner_texts(); stats = dict(zip(page.locator(".stats dt").all_inner_texts(), page.locator(".stats dd").all_inner_texts()))
     assert "Typed" not in text and "undefined" not in text and "NaN" not in text and not re.search(r"(?<![\d:.])0 (recordings?|conversations?|min\b)", text), text
     if name in ("new", "private"): assert "will come together here" in text and not stats and heads == ["See how things unfold."], text
-    elif name == "live": assert stats == {"Active day": "1", "Conversation": "1", "Live voice": "30 min"} and "2 live calls (30 minutes)" in text and "Activity over time" not in heads and "recording" not in text.lower(), (stats, heads, text)
-    elif name == "text": assert stats == {"Active days": "3", "Conversations": "3", "Things made": "2"} and "Things you’ve made" in heads and "The sea came up more than once" in text and "live" not in text.lower(), (stats, text)
-    elif name == "mixed": assert stats["Conversations"] == "2" and all(re.search(line, text) for line in (r"1\s+Live call\s+5 min", r"1\s+Message\s", r"1\s+Recording\s+2 min", r"1\s+Video\s+1 min", r"2\s+Photos")), text
-    elif name == "one": assert "Your progress" not in heads and "Activity over time" not in heads and page.locator(".cols").count() == 0 and stats["Practice session"] == "1", (stats, heads)
-    elif name == "music": assert page.locator(".card", has_text="Minuet in G").count() == 1 and re.search(r"96 beats a minute", text) and re.search(r": 82\s", text) and "140" not in text and "4 comparable recordings" in text, text
-    elif name == "language": assert "Spanish practice" in text and re.search(r"80\s+words a minute\s+\S+ \d+\s+92\s+words a minute", text) and "2 comparable recordings" in text and "1 of 2 right" in text, text
-    elif name == "weeks": assert "Your last 12 weeks" not in heads and stats["Live voice"], stats
+    elif name == "live": assert stats == {"Active day": "1", "Conversation": "1", "Live call time": "30 min"} and "How you use Sennie" not in heads and "Activity over time" not in heads and "recording" not in text.lower(), (stats, heads, text)
+    elif name == "text": assert stats == {"Active days": "3", "Conversations": "3"} and "Things you’ve made" in heads and "The sea came up in more than one conversation" in text and "live" not in text.lower(), (stats, text)
+    elif name == "mixed": assert stats["Conversations"] == "2" and all(re.search(line, text) for line in (r"1\s+Live call\s+5 min", r"1\s+Text message\s", r"1\s+Audio recording\s+2 min", r"1\s+Video\s+1 min", r"2\s+Photos")), text
+    elif name == "one": assert "Your progress" not in heads and "Activity over time" not in heads and page.locator(".cols").count() == 0 and stats["Recorded practice"] == "4 min" and "Looking back" not in heads, (stats, heads)
+    elif name == "music": assert page.locator(".card", has_text="Minuet in G").count() == 1 and re.search(r"96 BPM", text) and text.count("96") == 1 and re.search(r": 82\s", text) and "140" not in text and "4 comparable recordings" in text, text
+    elif name == "language": assert "Spanish practice" in text and re.search(r"80\s+words/min\s+words a minute\s+\S+ \d+\s+92\s+words/min", text) and "2 comparable recordings" in text and "1 of 2 right" in text, text
+    elif name == "weeks": assert "The last 12 weeks" not in text and stats["Recorded practice"] and text.count("12 weeks") == 0, stats
 
 
 PEOPLE = {"new": lambda me: None, "live": live_only, "text": text_only, "mixed": mixed, "one": one_practice, "music": music, "language": language, "weeks": weeks, "private": private_only}
@@ -126,7 +126,7 @@ with sync_playwright() as p:
                     page.get_by_role("button", name=period).click(); expect(page.get_by_role("button", name=period)).to_have_attribute("aria-pressed", "true", timeout=20_000); expect(page.locator("[aria-busy=true]")).to_have_count(0); page.wait_for_timeout(400)
                     assert not page.evaluate("document.querySelector('.page').scrollWidth > document.querySelector('.page').clientWidth + 1"), f"{name} scrolls sideways at {width}, {period}"
                 if name == "weeks":
-                    expect(page.get_by_role("heading", name="Your last 12 weeks")).to_be_visible(); page.locator(".weeks button").first.click(); expect(page.locator(".weeks [aria-pressed=true]")).to_have_count(1); page.locator(".cols button:enabled").first.click(); page.locator(".cols button:enabled").first.press("Enter"); shoot("-all")
+                    expect(page.locator(".weeks")).to_have_count(0); shoot("-all"); page.get_by_role("button", name="Days", exact=True).click(); expect(page.locator(".cols")).to_have_count(0); expect(page.get_by_text("The last 12 weeks.")).to_be_visible(); page.locator(".weeks button").first.click(); expect(page.locator(".weeks [aria-pressed=true]")).to_have_count(1); shoot("-days"); page.get_by_role("button", name="Weeks", exact=True).click(); page.locator(".cols button:enabled").first.click(); page.locator(".cols button:enabled").first.press("Enter")
                 page.locator(".cards .card").first.click(); page.wait_for_url("**/patterns/*period=all"); expect(page.locator(".stats")).to_be_visible(timeout=30_000); shoot("-activity")
                 if name == "live":
                     expect(page.locator(".rows .first a")).to_have_text(["I think I want to learn the violin this winter, if I can…"])
@@ -142,6 +142,12 @@ with sync_playwright() as p:
                 if step == "activity": page.locator(".cards .card").first.click(); page.wait_for_url("**/patterns/*example*")
                 expect(page.locator(".stats")).to_be_visible(timeout=30_000); page.evaluate("document.querySelector('.page').scrollTo(0, 500)"); page.wait_for_timeout(200)
                 bar, body = page.locator(".example").bounding_box(), page.locator(".page").bounding_box(); assert bar["y"] + bar["height"] <= body["y"] + 0.5, (width, step, bar, body)
+            if width == 390:
+                # Three numbers in one row, one row of choices that slides, and the rest of the activities on request.
+                page.goto(APP + "/patterns?example&period=month"); cards = page.locator(".cards[data-short]").locator("> li"); expect(page.locator(".stats > div")).to_have_count(3, timeout=30_000)
+                for row in (".stats > div", ".tabs button"): assert len({round(item.bounding_box()["y"]) for item in page.locator(row).all()}) == 1, row
+                expect(cards.locator("visible=true").locator("> .card")).to_have_count(4); page.get_by_role("button", name="View all 6").click(); expect(cards.nth(5)).to_be_visible(); page.get_by_role("button", name="Show fewer").click(); expect(cards.nth(5)).to_be_hidden()
+                page.get_by_role("button", name="Things made", exact=True).click(); expect(page.get_by_role("button", name="Things made", exact=True)).to_be_in_viewport()
             page.get_by_role("link", name="Exit example").click(); expect(page.locator(".nothing")).to_be_visible(); page.context.close()
         print("ok    example", flush=True)
     finally:

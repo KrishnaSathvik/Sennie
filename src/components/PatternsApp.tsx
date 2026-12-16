@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useContext, useEffect, useState } from "react";
 import { ActivityBadge, Badge, MadeBadge } from "@/components/Badge";
-import { activityHref, bare, between, Calendar, Example, MiniTrend, OverTime, plural, TwoValues, UNIT_WORDS, waysOf } from "@/components/charts";
+import { activityHref, bare, between, Example, MiniTrend, OverTime, plural, TwoValues, UNIT_WORDS, waysOf } from "@/components/charts";
 import { Flow } from "@/components/Flow";
 import { CalendarIcon, CameraIcon, ChatIcon, FilmIcon, MicIcon, NextIcon, NoteIcon, SoundIcon, SparkIcon, TrendIcon, VoiceIcon } from "@/components/icons";
 import { Shell } from "@/components/Shell";
+import { Units } from "@/components/Units";
 import { FAMILY_OF, PRACTICE_KINDS } from "@/lib/activities";
 import { CHANGED, read } from "@/lib/client/session";
 import { dayLabel } from "@/lib/client/when";
@@ -66,7 +67,7 @@ export function PatternsApp() {
               <header className="heading">
                 <div>
                   <h1>Patterns</h1>
-                  {view ? <p className="soft">{between(view.starts, view.ends)}</p> : null}
+                  {view ? <p className="soft">A little look at what you’ve been doing, <span style={{ whiteSpace: "nowrap" }}>{between(view.starts, view.ends)}</span></p> : null}
                 </div>
                 <Periods options={PERIODS} chosen={period} onChoose={(item) => router.replace(`/patterns?period=${item}${example ? "&example" : ""}`, { scroll: false })} />
               </header>
@@ -163,7 +164,7 @@ export function Periods({ options, chosen, onChoose }: { options: Period[]; chos
 }
 
 function View({ view }: { view: PatternsView }) {
-  const { counts, sections, made, calendar, period } = view;
+  const { counts, sections, made, period } = view;
   const today = localMoment(zone()).day;
   if (counts.conversations === 0 && !made)
     return (
@@ -173,8 +174,6 @@ function View({ view }: { view: PatternsView }) {
       </section>
     );
   const ways = waysOf(counts);
-  // On a single day, the day itself says the same.
-  const several = counts.activeDays > 1 && ways.length > 1;
   return (
     <>
       {view.lookingBack ? (
@@ -186,36 +185,28 @@ function View({ view }: { view: PatternsView }) {
       ) : null}
       <Overview counts={counts} />
       <OverTime view={view} today={today} />
-      {several ? (
+      {ways.length > 1 ? (
         <section>
           <div className="title">
             <h2>How you use Sennie</h2>
-            <p className="soft small">One conversation can have several of these.</p>
+            <p className="soft small">{counts.practiceSeconds > 0 ? "These can overlap, and recorded practice is part of them." : "One conversation can have several of these."}</p>
           </div>
           <ul className="ways">
             {ways.map((way) => (
               <li key={way.key}>
-                <Badge icon={WAYS[way.key].icon} />
+                {WAYS[way.key].icon()}
                 <b>{way.count}</b>
-                <span>{WAYS[way.key].name}
-                  {way.count === 1 ? "" : "s"}</span>
+                <span>{way.name}</span>
                 {way.seconds > 0 ? <small>{duration(way.seconds)}</small> : null}
               </li>
             ))}
           </ul>
         </section>
       ) : null}
-      {calendar ? <Calendar days={calendar} view={view} today={today} /> : null}
       {sections.length > 0 ? (
         <section>
           <h2>Your activities</h2>
-          <ul className="cards">
-            {sections.map((section) => (
-              <li key={`${section.kind}${section.label}`}>
-                <Card section={section} period={period} />
-              </li>
-            ))}
-          </ul>
+          <Activities sections={sections} period={period} />
         </section>
       ) : null}
       <Progress sections={sections} period={period} />
@@ -227,22 +218,46 @@ function View({ view }: { view: PatternsView }) {
   );
 }
 
-/** One word each, or nearly, so that it fits on one line. */
-const WAYS = { live: { icon: VoiceIcon, name: "Live call" }, text: { icon: ChatIcon, name: "Message" }, audio: { icon: MicIcon, name: "Recording" }, video: { icon: FilmIcon, name: "Video" }, photo: { icon: CameraIcon, name: "Photo" } };
+/** `time` names the length, which is not the same as how many there were. */
+const WAYS = { live: { icon: VoiceIcon, time: "Live call time" }, text: { icon: ChatIcon, time: "" }, audio: { icon: MicIcon, time: "Recorded audio" }, video: { icon: FilmIcon, time: "Recorded video" }, photo: { icon: CameraIcon, time: "" } };
 
-/** Up to four numbers. The first two fit everyone, the others are whatever this person does most. */
+/** More than these make a long page on a phone. There the rest waits behind a button. */
+const ACTIVITIES_FIRST = 4;
+
+function Activities({ sections, period }: { sections: PatternSection[]; period: Period }) {
+  const [all, setAll] = useState(false);
+  const many = sections.length > ACTIVITIES_FIRST + 1;
+  return (
+    <>
+      <ul className="cards" data-short={many && !all}>
+        {sections.map((section) => (
+          <li key={`${section.kind}${section.label}`}>
+            <Card section={section} period={period} />
+          </li>
+        ))}
+      </ul>
+      {many ? (
+        <button className="link rest" type="button" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `View all ${sections.length}`}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** The first two fit everyone. How they used Sennie and what was made have their own places, so neither is here too, unless one way was the only one. */
 function Overview({ counts }: { counts: Counts }) {
+  const ways = waysOf(counts);
+  const only = ways.length === 1 ? ways[0] : null;
   const tiles = [
     { icon: CalendarIcon, label: counts.activeDays === 1 ? "Active day" : "Active days", value: String(counts.activeDays), has: counts.activeDays },
     { icon: ChatIcon, label: counts.conversations === 1 ? "Conversation" : "Conversations", value: String(counts.conversations), has: counts.conversations },
-    { icon: VoiceIcon, label: "Live voice", value: duration(counts.liveSeconds), has: counts.liveSeconds },
-    { icon: NoteIcon, label: counts.practice === 1 ? "Practice session" : "Practice sessions", value: String(counts.practice), has: counts.practice },
-    { icon: SoundIcon, label: "Recorded audio", value: duration(counts.audioSeconds), has: counts.audioSeconds },
-    { icon: SparkIcon, label: counts.made === 1 ? "Thing made" : "Things made", value: String(counts.made), has: counts.made },
-    { icon: FilmIcon, label: "Video", value: duration(counts.videoSeconds), has: counts.videoSeconds },
-    { icon: CameraIcon, label: counts.photos === 1 ? "Photo" : "Photos", value: String(counts.photos), has: counts.photos },
+    counts.practiceSeconds > 0
+      ? { icon: NoteIcon, label: counts.practiceRough ? "Recorded practice, about" : "Recorded practice", value: duration(counts.practiceSeconds), has: 1 }
+      : { icon: NoteIcon, label: counts.practice === 1 ? "Practice session" : "Practice sessions", value: String(counts.practice), has: counts.practice },
+    ...(counts.practice === 0 && only && only.seconds > 0 ? [{ icon: WAYS[only.key].icon, label: WAYS[only.key].time, value: duration(only.seconds), has: 1 }] : []),
   ].filter((tile) => tile.has > 0);
-  return <Tiles items={tiles.slice(0, 4)} />;
+  return <Tiles items={tiles} />;
 }
 
 export function Tiles({ items }: { items: { icon: () => React.ReactNode; label: string; value: string }[] }) {
@@ -269,7 +284,7 @@ function Card({ section, period }: { section: PatternSection; period: Period }) 
   const days = numbers.find((item) => /^Days/.test(item.label))?.value;
   const on = days ? ` on ${days} days` : "";
   const timed = section.seconds > 0 && PRACTICE_KINDS.includes(section.kind);
-  const recorded = section.seconds > 0 && `${duration(section.seconds)} recorded`;
+  const recorded = section.seconds > 0 && `${section.rough ? "about " : ""}${duration(section.seconds)} recorded`;
   const rest = timed ? [times + on] : [on && `On ${days} days`, recorded];
   if (section.made.length > 0) rest.push(`${plural(section.made.length, "thing")} made`);
   return (
@@ -280,7 +295,7 @@ function Card({ section, period }: { section: PatternSection; period: Period }) 
         <NextIcon />
       </span>
       <span className="reading">
-        <b>{timed ? duration(section.seconds) : section.sessions}</b> {timed ? "recorded" : times.replace(/^\d+ /, "")}
+        <b>{timed ? duration(section.seconds) : section.sessions}</b> {timed ? (section.rough ? "recorded, about" : "recorded") : times.replace(/^\d+ /, "")}
       </span>
       <small>
         {rest.filter(Boolean).join(" · ")}
@@ -305,7 +320,7 @@ function Progress({ sections, period }: { sections: PatternSection[]; period: Pe
       else if (widget.type === "compare" && !found.has(widget.comparison.basis)) {
         const { basis, first, latest, rows } = widget.comparison;
         const row = rows.find((item) => METRICS[item.metric]?.aggregate !== "sum");
-        if (row) found.set(basis, { section, basis, label: row.label, unit: row.unit, points: [{ at: first.at, value: row.first }, { at: latest.at, value: row.latest }], estimated: false });
+        if (row) found.set(basis, { section, basis, label: row.label, unit: row.unit, points: [{ at: first.at, value: row.first }, { at: latest.at, value: row.latest }], estimated: row.estimated });
       }
     }
     return [...found.values()];
@@ -332,7 +347,7 @@ function Progress({ sections, period }: { sections: PatternSection[]; period: Pe
               {points.length > 2 ? (
                 <>
                   <span className="reading">
-                    <b>{bare(points[points.length - 1].value, unit)}</b> {UNIT_WORDS[unit]}
+                    <b>{bare(points[points.length - 1].value, unit)}</b> <Units text={UNIT_WORDS[unit] ?? ""} />
                   </span>
                   <MiniTrend points={points} unit={unit} />
                 </>
@@ -340,7 +355,7 @@ function Progress({ sections, period }: { sections: PatternSection[]; period: Pe
                 <TwoValues first={points[0]} latest={points[1]} unit={unit} />
               )}
               <small>
-                {points.length} comparable recordings{estimated ? ", estimated from the sound" : ""}
+                {points.length} comparable recordings{estimated ? ", estimated" : ""}
               </small>
             </Link>
           </li>

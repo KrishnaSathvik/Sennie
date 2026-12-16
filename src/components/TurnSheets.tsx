@@ -1,13 +1,12 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
-import { Sheet, Switch } from "@/components/Sheet";
+import { Confirm, Sheet, Switch } from "@/components/Sheet";
 import { ACTIVITY_KINDS, ACTIVITY_LABELS, nameOf, type ActivityKind } from "@/lib/activities";
 import { usePlayer } from "@/lib/client/player";
 import { announceChange, write } from "@/lib/client/session";
 import { clock } from "@/lib/client/when";
-import type { Activity, Media, Moment, Turn } from "@/lib/types";
+import type { Activity, Media, Moment } from "@/lib/types";
 
 const FAILED = "That did not save. Try again.";
 
@@ -82,89 +81,35 @@ export function CorrectSheet({ activity, onClose, onSaved }: { activity: Activit
   );
 }
 
-type MoreProps = { turn: Turn; from: HTMLElement | null; onClose: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
-
-export function MoreSheet({ turn, from, onClose, onChange, onDelete }: MoreProps) {
-  const [step, setStep] = useState<"list" | "moment" | "delete">("list");
+/** Removes one message, with whatever was shared in it and the reply to it. */
+export function DeleteSheet({ turnId, onClose, onDeleted }: { turnId: string; onClose: () => void; onDeleted: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const clip = turn.media.find((item) => item.kind !== "image");
-
-  async function rate(helpful: boolean) {
-    setProblem("");
-    onChange({ ...turn, helpful });
-    try {
-      await write("POST", `turns/${turn.id}/feedback`, { helpful });
-    } catch {
-      onChange(turn);
-      setProblem(FAILED);
-    }
-  }
 
   async function remove() {
     setBusy(true);
     setProblem("");
     try {
-      await write("DELETE", `turns/${turn.id}`);
+      await write("DELETE", `turns/${turnId}`);
       announceChange();
-      onDelete(turn.id);
+      onDeleted();
     } catch {
       setProblem("That did not go through. Try again.");
       setBusy(false);
     }
   }
 
-  if (step === "moment" && clip) return <MomentSheet turnId={turn.id} media={clip} onClose={onClose} />;
-  if (step === "delete") {
-    return (
-      <Sheet key="delete" title="Delete this message?" onClose={onClose}>
-        <p>What you sent, Sennie’s reply, and everything made from them are removed. This can’t be undone.</p>
-        {problem ? <p className="problem" role="alert">{problem}</p> : null}
-        <div className="answers">
-          <button className="btn" type="button" disabled={busy} onClick={() => void remove()}>
-            Delete it
-          </button>
-          <button className="btn quiet" type="button" onClick={onClose}>
-            Keep it
-          </button>
-        </div>
-      </Sheet>
-    );
-  }
   return (
-    <Sheet key="list" title="Message options" from={from} onClose={onClose}>
-      <div className="yesno" role="group" aria-label="Was this helpful?">
-        <b>Was this helpful?</b>
-        <div>
-          <button type="button" aria-pressed={turn.helpful === true} onClick={() => void rate(true)}>
-            Yes
-          </button>
-          <button type="button" aria-pressed={turn.helpful === false} onClick={() => void rate(false)}>
-            No
-          </button>
-        </div>
-      </div>
-      {problem ? <p className="problem" role="alert">{problem}</p> : null}
-      <ul className="options">
-        {clip ? (
-          <li>
-            <button type="button" onClick={() => setStep("moment")}>
-              Save this moment
-            </button>
-          </li>
-        ) : null}
-        {turn.media.length > 0 ? (
-          <li>
-            <Link href={`/recordings/${turn.id}`}>Open the recording</Link>
-          </li>
-        ) : null}
-        <li>
-          <button type="button" onClick={() => setStep("delete")}>
-            Delete this message
-          </button>
-        </li>
-      </ul>
-    </Sheet>
+    <Confirm
+      title="Delete this?"
+      text="What you sent, Sennie’s reply, and everything made from them are removed. The rest of the conversation stays. This can’t be undone."
+      yes="Delete it"
+      no="Keep it"
+      busy={busy}
+      problem={problem}
+      onYes={() => void remove()}
+      onClose={onClose}
+    />
   );
 }
 

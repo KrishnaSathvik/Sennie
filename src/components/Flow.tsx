@@ -49,3 +49,22 @@ export const Ribbon = ({ quiet }: { quiet: boolean }) => (
     })}
   </svg>
 );
+
+const STRINGS = 6;
+const ROUND = 48; // How long one wave is. Moving by exactly this much goes round without a seam.
+
+/** One string of the small wave. Those in the middle swing less, so all of them meet at the still places. */
+const small = (at: number) =>
+  `M${Array.from({ length: 49 }, (_, index) => `${index * 3 - ROUND} ${(12 + at * 8 * Math.sin((index / 16) * Math.PI * 2)).toFixed(2)}`).join("L")}`;
+
+/** Sennie at work: a few of the same lines, flowing. Each goes at its own speed, so they gather and drift apart. Only decoration. */
+export const Strings = () => (
+  <svg className="strings" viewBox="0 0 48 24" aria-hidden="true">
+    <linearGradient id="strings" gradientUnits="userSpaceOnUse" x1="0" x2={ROUND / 2} spreadMethod="reflect">
+      <stop offset="0.1" /><stop offset="0.5" /><stop offset="0.9" />
+    </linearGradient>
+    {Array.from({ length: STRINGS }, (_, line) => (
+      <path key={line} d={small((line / (STRINGS - 1)) * 2 - 1)} stroke="url(#strings)" style={{ animationDuration: `${(2.6 + line * 0.22).toFixed(2)}s` }} />
+    ))}
+  </svg>
+);

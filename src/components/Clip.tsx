@@ -50,9 +50,9 @@ export function Clip({ media, name, big }: { media: Media; name: string; big?: b
 
 /** Asks for its link only once it is near the screen. */
 function Frame({ media, name, big }: { media: Media; name: string; big?: boolean }) {
-  const { playing, link, attach } = usePlayer();
+  const { playing, link, here, attach } = usePlayer();
   const box = useRef<HTMLDivElement>(null);
-  const [url, setUrl] = useState<string | null>(null);
+  const [url, setUrl] = useState(() => here(media.id)); // At once when it can be, so that nothing jumps when a sent message becomes a saved one.
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {

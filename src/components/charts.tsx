@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { PlayButton } from "@/components/Clip";
 import { BackIcon, DownIcon, NextIcon } from "@/components/icons";
+import { Units } from "@/components/Units";
 import { FAMILY_OF, type ActivityKind } from "@/lib/activities";
 import { dateLabel, howLong } from "@/lib/client/when";
 import { addDays, formatDay } from "@/lib/dates";
@@ -41,19 +42,17 @@ export function change(from: number, to: number, unit: string): string | null {
 
 // Over time ------------------------------------------------------------------
 
-type Metric = { key: string; name: string; of: (counts: Counts) => number; timed: boolean; /** "4 minutes", "2 conversations" */ words: (value: number) => string; /** After the number for the whole period. */ rest: string };
+type Metric = { key: string; name: string; of: (counts: Counts) => number; timed: boolean; /** "4 minutes", "2 conversations" */ words: (value: number) => string };
 
 /** In this order. Live calls and recordings have their own time, and are never drawn as one. */
 const METRIC: Metric[] = [
-  { key: "live", name: "Live voice", of: (counts) => counts.liveSeconds, timed: true, words: howLong, rest: "in live calls" },
-  { key: "audio", name: "Audio", of: (counts) => counts.audioSeconds, timed: true, words: howLong, rest: "recorded" },
-  { key: "video", name: "Video", of: (counts) => counts.videoSeconds, timed: true, words: howLong, rest: "of video" },
-  { key: "practice", name: "Practice", of: (counts) => counts.practice, timed: false, words: (value) => plural(value, "session"), rest: "of practice" },
-  { key: "conversations", name: "Conversations", of: (counts) => counts.conversations, timed: false, words: (value) => plural(value, "conversation"), rest: "" },
-  { key: "made", name: "Things made", of: (counts) => counts.made, timed: false, words: (value) => plural(value, "thing"), rest: "made" },
+  { key: "live", name: "Live calls", of: (counts) => counts.liveSeconds, timed: true, words: howLong },
+  { key: "audio", name: "Recorded audio", of: (counts) => counts.audioSeconds, timed: true, words: howLong },
+  { key: "video", name: "Video", of: (counts) => counts.videoSeconds, timed: true, words: howLong },
+  { key: "practice", name: "Practice sessions", of: (counts) => counts.practice, timed: false, words: (value) => plural(value, "session") },
+  { key: "conversations", name: "Conversations", of: (counts) => counts.conversations, timed: false, words: (value) => plural(value, "conversation") },
+  { key: "made", name: "Things made", of: (counts) => counts.made, timed: false, words: (value) => plural(value, "thing") },
 ];
-
-const SPAN: Record<Period, string> = { week: "in 7 days", month: "in 30 days", all: "so far" };
 
 /** Round steps, so the lines read as 5 or 30 minutes, or as whole numbers. */
 const SECONDS = [5, 10, 20, 30, 60, 120, 180, 300, 360, 480, 600, 900, 1200, 1800, 3600, 7200, 10_800, 18_000, 36_000, 72_000, 180_000, 360_000];
@@ -69,7 +68,27 @@ function nameOf({ starts, ends }: Slot, unit: PatternsView["chart"]["unit"], tod
   return starts === today ? "Today" : formatDay(starts, { weekday: "long", month: "long", day: "numeric" });
 }
 
-/** One bar for each day, 7 days or month. With only one to draw there is nothing to compare, so what was in it is said instead. */
+/** One row that slides sideways where it is narrow. The chosen one is brought into sight without moving the page. */
+function Tabs({ items, chosen, onChoose }: { items: { key: string; name: string }[]; chosen: string; onChoose: (key: string) => void }) {
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const on = row.current?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (!row.current || !on) return;
+    const [box, its] = [row.current.getBoundingClientRect(), on.getBoundingClientRect()];
+    if (its.left < box.left || its.right > box.right) row.current.scrollLeft += its.left - box.left - (box.width - its.width) / 2;
+  }, [chosen]);
+  return (
+    <div className="tabs" role="group" aria-label="What to show" ref={row}>
+      {items.map((item) => (
+        <button key={item.key} type="button" aria-pressed={item.key === chosen} onClick={() => onChoose(item.key)}>
+          {item.name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** When they did what: a bar for each day, 7 days or month, or a calendar. With only one to draw there is nothing to compare, and the rest of the page says what was in it. */
 export function OverTime({ view, today }: { view: PatternsView; today: string }) {
   const { unit, slots } = view.chart;
   const active = slots.filter((slot) => slot.counts.conversations > 0 || slot.counts.made > 0);
@@ -78,24 +97,11 @@ export function OverTime({ view, today }: { view: PatternsView; today: string })
   const often = (metric: Metric) => (metric.key === "conversations" ? 0 : slots.filter((slot) => metric.of(slot.counts) > 0).length);
   const [chosen, setChosen] = useState([...shown].sort((a, b) => often(b) - often(a))[0]?.key);
   const [picked, setPicked] = useState(active.at(-1)?.starts ?? "");
-  if (active.length === 0) return null;
+  const [byDay, setByDay] = useState(false);
   const metric = shown.find((item) => item.key === chosen) ?? shown[0];
   const at = Math.max(0, active.findIndex((slot) => slot.starts === picked));
   const slot = active[at];
-  if (!metric)
-    return (
-      <section className="panel">
-        <h2>{active.length === 1 ? nameOf(slot, unit, today) : "What you did"}</h2>
-        <div className="oneday">
-          {active.map((item) => (
-            <div className="daycard" key={item.starts}>
-              {active.length > 1 ? <h3>{nameOf(item, unit, today)}</h3> : null}
-              <Did slot={item} view={view} />
-            </div>
-          ))}
-        </div>
-      </section>
-    );
+  if (!metric) return null;
 
   const most = Math.max(...slots.map((item) => metric.of(item.counts)));
   const steps = metric.timed ? SECONDS : WHOLE;
@@ -105,21 +111,20 @@ export function OverTime({ view, today }: { view: PatternsView; today: string })
     <section className="panel">
       <div className="title">
         <h2>Activity over time</h2>
-        <p className="soft small">Pick a bar to see what you did.</p>
+        {view.calendar ? (
+          <div className="seg" role="group" aria-label="How to show it">
+            <button type="button" aria-pressed={!byDay} onClick={() => setByDay(false)}>{unit === "month" ? "Months" : "Weeks"}</button>
+            <button type="button" aria-pressed={byDay} onClick={() => setByDay(true)}>Days</button>
+          </div>
+        ) : (
+          <p className="soft small">Pick a bar to see what you did.</p>
+        )}
       </div>
-      {shown.length > 1 ? (
-        <div className="tabs" role="group" aria-label="What to show">
-          {shown.map((item) => (
-            <button key={item.key} type="button" aria-pressed={item === metric} onClick={() => setChosen(item.key)}>
-              {item.name}
-            </button>
-          ))}
-        </div>
+      {byDay && view.calendar ? <Calendar days={view.calendar} view={view} today={today} /> : null}
+      {byDay ? null : shown.length > 1 ? (
+        <Tabs items={shown.map((item) => ({ key: item.key, name: item.name }))} chosen={metric.key} onChoose={setChosen} />
       ) : null}
-      <p className="total">
-        <b>{metric.timed ? duration(metric.of(view.counts)) : metric.of(view.counts)}</b> {metric.timed ? metric.rest : [metric.words(metric.of(view.counts)).replace(/^\d+ /, ""), metric.rest].filter(Boolean).join(" ")} {SPAN[view.period]}
-      </p>
-      <div className="overtime">
+      {byDay ? null : <div className="overtime">
         <div className="days" data-unit={unit} data-many={every > 1}>
           <div className="lines" aria-hidden="true">
             {[2, 1, 0].map((line) => (
@@ -163,7 +168,7 @@ export function OverTime({ view, today }: { view: PatternsView; today: string })
           </div>
           <Did slot={slot} view={view} />
         </div>
-      </div>
+      </div>}
     </section>
   );
 }
@@ -177,7 +182,7 @@ type Way = { key: "live" | "text" | "audio" | "video" | "photo"; name: string; c
 export function waysOf(counts: Counts): Way[] {
   const ways: Way[] = [
     { key: "live", name: counts.calls === 1 ? "Live call" : "Live calls", count: counts.calls, seconds: counts.liveSeconds },
-    { key: "text", name: counts.texts === 1 ? "Written message" : "Written messages", count: counts.texts, seconds: 0 },
+    { key: "text", name: counts.texts === 1 ? "Text message" : "Text messages", count: counts.texts, seconds: 0 },
     { key: "audio", name: counts.audios === 1 ? "Audio recording" : "Audio recordings", count: counts.audios, seconds: counts.audioSeconds },
     { key: "video", name: counts.videos === 1 ? "Video" : "Videos", count: counts.videos, seconds: counts.videoSeconds },
     { key: "photo", name: counts.photos === 1 ? "Photo" : "Photos", count: counts.photos, seconds: 0 },
@@ -190,9 +195,18 @@ function Did({ slot: { counts, did }, view }: { slot: Slot; view: PatternsView }
   const example = useContext(Example);
   return (
     <>
-      <p className="soft small">
-        {[counts.conversations > 0 && plural(counts.conversations, "conversation"), ...waysOf(counts).map((way) => `${way.count} ${way.name.toLowerCase()}${way.seconds > 0 ? ` (${howLong(way.seconds)})` : ""}`), counts.made > 0 && `${plural(counts.made, "thing")} made`].filter(Boolean).join(", ")}
-      </p>
+      <dl className="sums">
+        {[
+          { name: plural(counts.conversations, "conversation"), seconds: 0, has: counts.conversations },
+          ...waysOf(counts).map((way) => ({ name: `${way.count} ${way.name.toLowerCase()}`, seconds: way.seconds, has: 1 })),
+          { name: `${plural(counts.made, "thing")} made`, seconds: 0, has: counts.made },
+        ].filter((line) => line.has > 0).map((line) => (
+          <div key={line.name}>
+            <dt>{line.name}</dt>
+            {line.seconds > 0 ? <dd>{duration(line.seconds)}</dd> : null}
+          </div>
+        ))}
+      </dl>
       {did.length > 0 ? (
         <ul className="rows">
           {did.map((item) => (
@@ -210,7 +224,7 @@ function Did({ slot: { counts, did }, view }: { slot: Slot; view: PatternsView }
 }
 
 /** The last 12 weeks, a square for each day. How dark it is says how many conversations there were. */
-export function Calendar({ days, view, today }: { days: Slot[]; view: PatternsView; today: string }) {
+function Calendar({ days, view, today }: { days: Slot[]; view: PatternsView; today: string }) {
   const [picked, setPicked] = useState(days[days.length - 1].starts);
   const on = new Map(days.map((day) => [day.starts, day]));
   // Whole weeks from Sunday, so that a row is always the same day of the week.
@@ -219,11 +233,8 @@ export function Calendar({ days, view, today }: { days: Slot[]; view: PatternsVi
   const all = Array.from({ length: 78 + weekday }, (_, index) => addDays(start, index));
   const slot = on.get(picked)!;
   return (
-    <section className="panel">
-      <div className="title">
-        <h2>Your last 12 weeks</h2>
-        <p className="soft small">The stronger the color, the more conversations.</p>
-      </div>
+    <>
+      <p className="soft small">The last 12 weeks. The stronger the color, the more conversations.</p>
       <div className="overtime">
         <div className="calendar">
           <div className="weeks" role="group" aria-label="Days">
@@ -251,7 +262,7 @@ export function Calendar({ days, view, today }: { days: Slot[]; view: PatternsVi
           <Did slot={slot} view={view} />
         </div>
       </div>
-    </section>
+    </>
   );
 }
 
@@ -274,7 +285,7 @@ function scale(values: number[]): [number, number, number] {
 
 type Point = { at: string; value: number };
 
-/** A small line with its first and last day named, for a card that says the latest number above it. */
+/** A small line from the first number to the last day. The card says the latest number above it, so it is not said again. */
 export function MiniTrend({ points: given, unit }: { points: Point[]; unit: string }) {
   const values = given.map((point) => point.value);
   const least = Math.min(...values);
@@ -293,7 +304,8 @@ export function MiniTrend({ points: given, unit }: { points: Point[]; unit: stri
       <span className="ends">
         {[given[0], given[given.length - 1]].map((point, index) => (
           <small key={index}>
-            {dateLabel(point.at)}: <b>{bare(point.value, unit)}</b>
+            {dateLabel(point.at)}
+            {index === 0 ? <>: <b>{bare(point.value, unit)}</b></> : null}
           </small>
         ))}
       </span>
@@ -307,7 +319,7 @@ export const TwoValues = ({ first, latest, unit }: { first: Point; latest: Point
     {[first, latest].map((point, index) => (
       <span key={index}>
         <small>{dateLabel(point.at)}</small>
-        <b>{bare(point.value, unit)}</b> {UNIT_WORDS[unit]}
+        <b>{bare(point.value, unit)}</b> <Units text={UNIT_WORDS[unit] ?? ""} />
       </span>
     ))}
   </span>
@@ -335,20 +347,14 @@ export function Trends({ basis, trends }: { basis: string; trends: TrendData[] }
       <div>
       <h2>{basis}, over time</h2>
       {trends.length > 1 ? (
-        <div className="tabs" role="group" aria-label="What to show">
-          {trends.map((item, order) => (
-            <button key={item.label} type="button" aria-pressed={item === trend} onClick={() => setChosen(order)}>
-              {item.label}
-            </button>
-          ))}
-        </div>
+        <Tabs items={trends.map((item) => ({ key: item.label, name: item.label }))} chosen={trend.label} onChoose={(label) => setChosen(trends.findIndex((item) => item.label === label))} />
       ) : (
         <h3>{trend.label}</h3>
       )}
       <p className="soft">{trend.about}.</p>
       <div className="readout">
         <p>
-          <b>{bare(point.value, unit)}</b> {UNIT_WORDS[unit]}
+          <b>{bare(point.value, unit)}</b> <Units text={UNIT_WORDS[unit] ?? ""} />
         </p>
         <p className="soft">
           {dateLabel(point.at)}
@@ -405,7 +411,7 @@ export function Trends({ basis, trends }: { basis: string; trends: TrendData[] }
             <li key={order}>
               <span>{dateLabel(item.at)}</span>
               <span>
-                {withWords(item.value, unit)}
+                <Units text={withWords(item.value, unit)} />
                 {item.quality === "valid" ? "" : ", estimated"}
               </span>
             </li>
@@ -502,7 +508,7 @@ export function Compare({ comparison }: { comparison: Comparison }) {
               <tr key={row.metric}>
                 <th scope="row">
                   {row.label}
-                  {UNIT_WORDS[row.unit] ? <small>{UNIT_WORDS[row.unit]}</small> : null}
+                  {UNIT_WORDS[row.unit] ? <small><Units text={UNIT_WORDS[row.unit]} /></small> : null}
                 </th>
                 <td>{bare(row.first, row.unit)}</td>
                 <td>{bare(row.latest, row.unit)}</td>

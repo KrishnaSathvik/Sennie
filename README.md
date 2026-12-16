@@ -26,7 +26,7 @@ No account needed to begin.
   </tr>
   <tr>
     <td width="50%"><img src="screenshots/photo.png" alt="Sennie responding to a photo of a lake painting"><br><b>Visual understanding</b></td>
-    <td width="50%"><img src="screenshots/patterns.png" alt="The Patterns page with example data: active days, conversations, live voice and practice"><br><b>Patterns</b></td>
+    <td width="50%"><img src="screenshots/patterns.png" alt="The Patterns page with example data: a short look back, active days, conversations, recorded practice and activity over time"><br><b>Patterns</b></td>
   </tr>
 </table>
 

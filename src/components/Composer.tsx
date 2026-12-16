@@ -162,12 +162,14 @@ type ChatBarProps = TrayProps & {
   onAdd: () => void;
   onMic: () => void;
   onVoice: () => void;
+  /** Only while Sennie is at work on a reply. */
+  onStop?: () => void;
   onDiscard: () => void;
   onSend: () => void;
 };
 
 /** Always there with the messages: what is being put together, whatever Sennie is doing meanwhile. */
-export function ChatBar({ unsent, blocked, recording, micOff, voiceOff, focus, onText, onRemove, onReplace, onAdd, onMic, onVoice, onDiscard, onSend }: ChatBarProps) {
+export function ChatBar({ unsent, blocked, recording, micOff, voiceOff, focus, onText, onRemove, onReplace, onAdd, onMic, onVoice, onStop, onDiscard, onSend }: ChatBarProps) {
   const words = useRef<HTMLTextAreaElement>(null);
   const { text } = unsent;
   const staged = !isEmpty(unsent);
@@ -224,11 +226,17 @@ export function ChatBar({ unsent, blocked, recording, micOff, voiceOff, focus, o
               <button type="button" aria-label="Record" title="Record audio to send" disabled={micOff} onClick={onMic}>
                 <MicIcon />
               </button>
-              <button className={staged ? undefined : "send"} type="button" aria-label="Talk with Sennie" title="Talk with Sennie" disabled={voiceOff} onClick={onVoice}>
-                <VoiceIcon />
-              </button>
-              {staged ? (
-                <button className="send" type="submit" aria-label="Send" disabled={!ready}>
+              {onStop ? null : (
+                <button className={staged ? undefined : "send"} type="button" aria-label="Talk with Sennie" title="Talk with Sennie" disabled={voiceOff} onClick={onVoice}>
+                  <VoiceIcon />
+                </button>
+              )}
+              {onStop ? (
+                <button key="stop" className="send" type="button" aria-label="Stop" title="Stop this reply" onClick={onStop}>
+                  <StopIcon />
+                </button>
+              ) : staged ? (
+                <button key="send" className="send" type="submit" aria-label="Send" disabled={!ready}>
                   <SendIcon />
                 </button>
               ) : null}

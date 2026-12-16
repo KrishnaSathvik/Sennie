@@ -3,13 +3,11 @@
 import { useId, useLayoutEffect, useRef } from "react";
 import { CloseIcon } from "@/components/icons";
 
-const ROOMY = 600; // From here up there is room beside the thing that opened it.
-
 /**
- * Every dialog: from the bottom edge on a phone, in the middle on anything wider, or beside the button it came from when given one.
+ * Every dialog: from the bottom edge on a phone, in the middle on anything wider.
  * The browser keeps focus inside, closes it on Escape and puts focus back after.
  */
-export function Sheet({ title, from, foot, onClose, children }: { title: string; from?: HTMLElement | null; /** Stays in sight while the rest scrolls. */ foot?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, foot, onClose, children }: { title: string; /** Stays in sight while the rest scrolls. */ foot?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const pressed = useRef<EventTarget | null>(null);
@@ -24,30 +22,9 @@ export function Sheet({ title, from, foot, onClose, children }: { title: string;
     return () => element.close();
   }, []);
 
-  useLayoutEffect(() => {
-    if (!from) return;
-    const place = () => {
-      const element = dialog.current!;
-      if (innerWidth < ROOMY || !from.isConnected) return element.removeAttribute("style");
-      const near = from.getBoundingClientRect();
-      const { offsetWidth: w, offsetHeight: h } = element;
-      const under = near.bottom + 8;
-      element.style.left = `${Math.max(16, Math.min(innerWidth - w - 16, near.left))}px`;
-      element.style.top = `${Math.max(16, under + h + 16 <= innerHeight ? under : near.top - h - 8)}px`;
-    };
-    place();
-    const opened = new ResizeObserver(place);
-    opened.observe(dialog.current!);
-    window.addEventListener("resize", place);
-    return () => {
-      opened.disconnect();
-      window.removeEventListener("resize", place);
-    };
-  }, [from]);
-
   return (
     <dialog
-      className={from ? "sheet menu" : "sheet"}
+      className="sheet"
       ref={dialog}
       aria-labelledby={id}
       onCancel={(event) => {
