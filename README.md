@@ -61,7 +61,7 @@ These are real conversations with GPT-6.3 Astra from our own tests and the demo,
   </tr>
 </table>
 
-<sub>The callers in the live calls were computer voices, not people. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
+<sub>The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
 
 ## What makes it different
 
