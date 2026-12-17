@@ -2,33 +2,33 @@
 
 Sennie is tested in two ways that answer different questions.
 
-| | Real-model tests | Regression tests |
+| | Tests with the real AI | Tests of the app |
 |---|---|---|
 | Question | Does GPT-6.3 Astra understand real clips, and is the answer useful? | Does the app do what it should, whatever the model says? |
-| AI | The real models | A local stand-in with prepared answers |
+| AI | The real one | A pretend one with prepared answers |
 | Cost | About $2.18 for the 23 cases below | Free |
 | When | Two rounds on December 16, 2026 | Before every release |
 
-Passing regression tests says nothing about how well Astra hears or sees. Only the first kind does that, and it was small.
+The app tests say nothing about how well Astra hears or sees. Only the first kind does that, and it was small.
 
-## Real-model tests
+## Tests with the real AI
 
-**How it was done.** Clips came from Wikimedia Commons, the Internet Archive, LibriVox and Freesound, under open licences, and were cut to between 21 seconds and a little over two minutes. Before a clip was sent, what is in it was written down from its frames, its spectrogram and loudness, a local transcript and the notes of whoever recorded it. Prompts were ordinary sentences. Each ran once through the normal app, and every answer was kept, good or bad.
+**How it was done.** Clips came from Wikimedia Commons, the Internet Archive, LibriVox and Freesound, under open licences, and were cut to between 21 seconds and a little over two minutes. Before a clip was sent, we wrote down what is in it, from its pictures, its sound, a transcript and the notes of whoever recorded it. Prompts were ordinary sentences. Each ran once through the normal app, and every answer was kept, good or bad.
 
-**How to read the results.** They are our own judgement of single runs, not a benchmark or an accuracy score. Remarks about musical quality, such as the balance between two hands, were not confirmed by a musician.
+**How to read the results.** They are our own judgement of single runs, not a score. Remarks about musical quality, such as the balance between two hands, were not confirmed by a musician.
 
 ### First round: 14 cases
 
 | Case | Result | What happened |
 |---|---|---|
-| Classical guitar video | Good | Connected the left hand moving up the neck at about 27 s to a brighter melody, and made a playable exercise with tab. Missed the right hand leaving the strings |
+| Classical guitar video | Good | Connected the left hand moving up the neck at about 27 s to a brighter melody, and made a playable exercise with guitar tab. Missed the right hand leaving the strings |
 | Conference talk | Good | Kept what it heard apart from what it saw. Placed a silence at 3.7 to 8.2 s that measures 4.4 s |
 | Interview answer | Good | Found the restarts and offered a clearer way to say it |
 | Sounds in a park | Good | Repeating bird call, and distant barking where the recordist noted it |
-| Live call that makes a quiz | Good | The quiz worked, but came about 42 s after it was asked for. The caller was a synthetic voice |
+| Live call that makes a quiz | Good | The quiz worked, but came about 42 s after it was asked for. The caller was a computer voice |
 | Solo piano, then an exercise | Good | Described the passage in the right order and made sheet music that plays |
 | Spanish reading | Good | Right transcript and useful notes on pauses |
-| Solo violin | Good | Trill, double stops and the near silence were there |
+| Solo violin | Good | Noticed the trill, the two notes played at once and the near silence |
 | Sung tune to sheet music | Good, with a limit | The tune is very well known, so this does not show that it can write down an unfamiliar one |
 | Painting | Good, with a limit | Useful advice, but did not say how little painting the clip shows |
 | Coffee shop | One mistake | Right order of events, but called jars of tea "coffee beans" |
@@ -72,9 +72,9 @@ We gave four of the clips to ChatGPT as well. It was honest and often useful. It
 
 This is not a fair benchmark, and does not show that Sennie is better. It was four clips, once each, on one account. ChatGPT did not show which model answered, the files and the order of questions were not always the same, and other settings may behave differently.
 
-## Regression tests
+## Tests of the app
 
-None of these call a paid service.
+None of these use real AI or cost anything.
 
 | Suite | Covers | Passing |
 |---|---|---|
@@ -83,13 +83,13 @@ None of these call a paid service.
 | Making | Everything Sennie can put on screen | 16 |
 | Live | Calls: saving, danger, limits, hanging up | 14 |
 | Patterns | Counting, corrections, deletion, private conversations, no AI when opened | 16 |
-| Worker | Audio analysis against generated sounds with known answers, the queue, recovery | 39 |
+| Worker | Measuring made-up sounds with known answers, and carrying on after a failure | 39 |
 | Measuring | One recording, from upload to the measured number | 1 |
 | Interface | The app in a browser, in light and dark, from 320 to 1440 pixels | 85 |
 
 Numbers are from the release on December 16, 2026. How to run them is in [Development](DEVELOPMENT.md#tests).
 
-## Not proven yet
+## Not tested yet
 
 - Live calls with real people, accents and noisy rooms.
 - Real phones. It has been tested in phone-sized browsers.

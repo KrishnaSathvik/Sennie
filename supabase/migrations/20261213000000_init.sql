@@ -1,4 +1,4 @@
--- Lilt. Every table is private to the server: row level security is on and there
+-- Sennie. Every table is private to the server: row level security is on and there
 -- are no policies, so a browser holding a user's token can read nothing directly.
 
 create table public.users (

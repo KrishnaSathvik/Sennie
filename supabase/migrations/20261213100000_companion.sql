@@ -1,4 +1,4 @@
--- Lilt as a companion for anything shared: audio, video, images and text.
+-- Sennie as a companion for anything shared: audio, video, images and text.
 -- Same rule as before: row level security on, no policies, so only the server reads or writes.
 
 create extension if not exists pgmq;
@@ -149,7 +149,7 @@ create table public.moments (
 );
 create index moments_user on public.moments (user_id, created_at desc);
 
--- What Lilt keeps in mind ----------------------------------------------------
+-- What Sennie keeps in mind ----------------------------------------------------
 create table public.memories (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users (id) on delete cascade,

@@ -1,6 +1,6 @@
--- Things Lilt makes inside a talk: music to play, quizzes, graphs, pictures, files.
+-- Things Sennie makes inside a talk: music to play, quizzes, graphs, pictures, files.
 
--- What is still to be made for this turn, in Lilt's own words. Null once it is made, or when there is nothing to make.
+-- What is still to be made for this turn, in Sennie's own words. Null once it is made, or when there is nothing to make.
 alter table public.turns add column making text;
 
 create table public.creations (
@@ -12,7 +12,7 @@ create table public.creations (
   root uuid not null,
   version smallint not null default 1,
   block jsonb not null,
-  -- How they left it: speed, ticked steps, answers. Never read as anything Lilt measured.
+  -- How they left it: speed, ticked steps, answers. Never read as anything Sennie measured.
   state jsonb not null default '{}',
   path text unique,
   mime text,
@@ -70,7 +70,7 @@ grant all on public.creations, public.creation_tries to service_role;
 revoke execute on function public.merge_user(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.merge_user(uuid, uuid) to service_role;
 
--- Files Lilt makes live beside the recordings, in the same private bucket.
+-- Files Sennie makes live beside the recordings, in the same private bucket.
 update storage.buckets set allowed_mime_types = array['audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/midi',
   'video/mp4', 'video/webm', 'video/quicktime', 'image/jpeg', 'image/png', 'image/webp',
   'application/pdf', 'text/csv', 'text/plain', 'text/markdown', 'text/calendar',

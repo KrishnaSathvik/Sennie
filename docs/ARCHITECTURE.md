@@ -8,19 +8,19 @@ The technical side of [Sennie](../README.md): which model does what, what happen
 flowchart TB
     subgraph phone["Browser"]
         ui["Conversation, Patterns, Settings<br/>Next.js and React"]
-        blocks["Interactive blocks<br/>music, quizzes, charts, graphs"]
+        blocks["Things to use<br/>music, quizzes, charts, graphs"]
     end
 
     subgraph app["Next.js server"]
         turn["One message<br/>limits, safety rules,<br/>earlier recordings"]
         livecall["One live call<br/>watches, saves, hangs up"]
-        context["Conversation context<br/>recent and relevant earlier messages"]
-        make["Making things<br/>validates every block"]
+        context["What was said before<br/>recent and relevant messages"]
+        make["Making things<br/>and checking them"]
         patterns["Memory and Patterns"]
     end
 
     subgraph openai["OpenAI"]
-        astra["GPT-6.3 Astra<br/>native audio and pictures,<br/>video_read for video"]
+        astra["GPT-6.3 Astra<br/>hears and sees the original"]
         live["GPT-Live<br/>listens and talks in a call"]
         voice["Realtime API<br/>reads a reply on request"]
         guard["GPT-5.6 Luna<br/>watches a call for danger"]
@@ -33,7 +33,7 @@ flowchart TB
         auth["Auth"]
         db[("PostgreSQL")]
         files[("Private storage")]
-        queue[["Job queue"]]
+        queue[["Recordings waiting<br/>to be measured"]]
     end
 
     worker["Media worker<br/>FFmpeg, Basic Pitch, Silero"]
@@ -77,35 +77,35 @@ flowchart TB
 
 ## What happens in a live call
 
-1. The browser sends its side of a WebRTC connection to the server. The server opens the call with your recent messages, a few relevant earlier ones and, when memory is on, relevant notes. From then on the sound goes directly between the browser and OpenAI. API keys stay on the server.
+1. The browser asks the server for a call. The server opens it with your recent messages, a few relevant earlier ones and, when memory is on, relevant notes. From then on the sound goes directly between the browser and OpenAI, over WebRTC, the browser's built-in way to make calls. API keys stay on the server.
 2. The server has its own line into the call. It reads the words, sends what matters to Astra, and gives the answer back to the voice to say.
 3. A small model checks each thing you say for danger. If there is any, help numbers appear at once and Astra's careful answer is read word for word. OpenAI may end a call by itself when someone talks about suicide. Then the numbers stay, the answer is finished in writing, and the Realtime API reads it out.
 4. Each exchange is saved as text, with how long the call lasted, unless the conversation is private. The sound is not kept.
-5. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes move from one server request to the next without a break.
+5. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes carry on without a break.
 
 ## Why each part exists
 
 | Part | Why |
 |---|---|
 | Next.js 15, React 19, TypeScript | One codebase for the interface and the API. API keys stay on the server |
-| GPT-6.3 Astra | Understands sound, pictures, video and text together, and writes structured answers |
+| GPT-6.3 Astra | Understands sound, pictures, video and text together, and answers in a form the app can use |
 | GPT-Live | Talking without sending anything, and being able to interrupt |
 | OpenAI Realtime API | Reading a written reply aloud, checked against the text |
 | Context.dev | Web search and reading a page whose address you typed |
-| Supabase | Guest and email sign-in, the database, private files and the job queue. Browsers cannot read tables directly |
-| Media worker | Measuring takes longer than a web request should. FFmpeg decodes, Silero finds speech, Basic Pitch finds notes |
-| Block checks (`src/lib/blocks.ts`) | Everything a model makes is validated before it is shown. Small pages run in a sealed frame with no network access |
+| Supabase | Guest and email sign-in, the database, private files and the list of recordings to measure. Browsers cannot read tables directly |
+| Media worker | A separate program that measures recordings, which takes too long to do while a page waits. FFmpeg opens the file, Silero finds speech, Basic Pitch finds notes |
+| Content checks (`src/lib/blocks.ts`) | Everything the AI makes is checked before it is shown. Small pages run sealed off, with no internet access |
 
 ## How GPT-6.3 Astra is used
 
 Astra does the understanding, the deciding and the writing:
 
-- **It hears and sees the original.** Audio and photos are part of the request itself. Video is uploaded for the request, read with OpenAI's hosted `video_read` tool, picture and sound together, and removed afterwards. Astra notes what it noticed, and when, before it answers.
-- **It decides what the moment needs.** In one structured answer it says what you seem to want, whether to search the web, look back, measure or think longer first, and whether something on screen would help. There are no modes to pick and no keyword rules.
-- **It creates.** A second request turns a short brief into music, a quiz, a calculator or another block. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
-- **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is fixed in code.
+- **It hears and sees the original.** Audio and photos are part of the request itself. Video is uploaded for the request, read with OpenAI's `video_read` tool, picture and sound together, and removed afterwards. Astra notes what it noticed, and when, before it answers.
+- **It decides what the moment needs.** In one answer it says what you seem to want, whether to search the web, look back, measure or think longer first, and whether something on screen would help. There are no modes to pick.
+- **It creates.** A second request turns a short brief into music, a quiz, a calculator or something else. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
+- **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is decided by fixed rules, not by the AI.
 
-Other models have narrower jobs. In a live call, GPT-Live (`gpt-live-1.1`) does the listening and talking, so that it feels immediate. It answers small talk by itself and hands everything that matters to Astra: facts, making something, looking back, and anything that sounds like danger. `gpt-5.6-luna` reads along during a call and only looks for danger and painful subjects. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads a written reply aloud when you ask, and adds no words of its own. `gpt-image-2.6-flare` draws pictures. Tempo, pitch and timing come from audio analysis, never from a language model. Speaking pace divides the words in Astra's transcript by the measured time, so it is an estimate.
+Other models have narrower jobs. In a live call, GPT-Live (`gpt-live-1.1`) does the listening and talking, so that it feels immediate. It answers small talk by itself and hands everything that matters to Astra: facts, making something, looking back, and anything that sounds like danger. `gpt-5.6-luna` reads along during a call and only looks for danger and painful subjects. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads a written reply aloud when you ask, and adds no words of its own. `gpt-image-2.6-flare` draws pictures. Tempo, pitch and timing are measured from the sound, never guessed by AI. Speaking pace divides the words in Astra's transcript by the measured time, so it is an estimate.
 
 ## Comparing recordings
 
@@ -118,11 +118,11 @@ Having notes about a recording is not the same as hearing it, and a model that h
 
 ## Measuring recordings
 
-Numbers come from a separate media worker, because measuring takes longer than a web request should.
+Numbers come from a separate program, the media worker, because measuring takes too long to do while a page waits.
 
-- **FFmpeg** decodes the file, **Silero VAD** finds speech and pauses, and **Basic Pitch** finds notes, from which tempo and steadiness are worked out. Speaking pace divides the words in Astra's transcript by the measured time.
+- **FFmpeg** opens the file, **Silero VAD** finds speech and pauses, and **Basic Pitch** finds notes, from which tempo and steadiness are worked out. Speaking pace divides the words in Astra's transcript by the measured time.
 - Each number is marked as measured, estimated or unreliable. Estimates are labelled, and unreliable ones are not shown or compared.
-- Jobs wait in a durable queue in PostgreSQL. A job is tried up to three times, and doing it twice changes nothing. On Vercel the worker sleeps until it is called, and a check every five minutes picks up what was left behind.
+- Recordings wait their turn in the database, so none is lost if something stops. Each is tried up to three times. On Vercel the worker sleeps until it is called, and a check every five minutes picks up what was left behind.
 
 ## Patterns
 
@@ -135,16 +135,16 @@ Patterns is calculated from saved activities, counts and measurements. Opening i
 
 ## Interactive content
 
-Astra returns data, such as notes, questions, a formula or rows, and the app draws and plays it. Each kind has a schema and its own checks, for example that a quiz has the answer it calls right. What fails is not shown, and you can ask for it again.
+Astra returns data, such as notes, questions, a formula or rows, and the app draws and plays it. Each kind has its own checks, for example that a quiz really contains the answer it calls right. What fails is not shown, and you can ask for it again.
 
-Kinds: sheet music with playback and MIDI, WAV and print, chord shapes, a tuner, quizzes, flash cards, checklists, recipes, graphs with sliders, charts, tables, timelines, diagrams, marks on a photo, pictures, files, and small pages that Astra writes as HTML. Those pages run in a sealed frame that can reach neither the app nor the network.
+Kinds: sheet music with playback and MIDI, WAV and print, chord shapes, a tuner, quizzes, flash cards, checklists, recipes, graphs with sliders, charts, tables, timelines, diagrams, marks on a photo, pictures, files, and small pages that Astra writes as HTML. Those pages run sealed off from the app and from the internet.
 
 ## Limits and cost
 
-- **Held before it is spent.** Before each paid request, the database sets aside the most it could cost, based on the length of the media and the allowed answer. What was not used is given back when the message is done. Two requests at once cannot pass the limit together.
+- **Set aside before it is spent.** Before each paid request, Sennie sets aside the most it could cost, based on how long the recording and the answer can be. What was not used is given back when the message is done. Two requests at once cannot pass the limit together.
 - **Daily limits** for each person, each network address and the whole app. The defaults are $0.50, $4 and $10. The public site allows $1 for each person.
 - **At once:** one request for each person and five for everyone.
-- **Prompt caching** covers only Sennie's own fixed instructions. What you say and share is never written to that cache.
+- **Reused instructions.** Sennie's own fixed instructions are the same each time, so OpenAI keeps them ready and charges less for them (prompt caching). What you say and share is not kept that way.
 
 ## Long conversations
 
@@ -171,11 +171,11 @@ Four things are kept apart:
 
 A private conversation's recording is deleted after the reply. If a reply fails, the recording is held so you can try again, and is removed within about a day. Private conversations still count towards the daily limit. Settings has an export of your data and a button that deletes everything. Without an account, everything saved is deleted after 90 days without a visit. With an email it stays until you delete it. Conversations about danger, health or other painful subjects are never measured, remembered or counted in Patterns.
 
-Sennie has no ads and no analytics trackers.
+Sennie has no ads or tracking tools.
 
 ## Known limits
 
-What was tried with the real models, what went wrong and what is unproven is in [Testing](TESTING.md). Beyond that:
+What was tried with the real models, what went wrong and what has not been tested yet is in [Testing](TESTING.md). Beyond that:
 
 - It can mishear, misread and be wrong, and it sometimes adds a plausible detail without saying that it is its own. Check anything that matters.
 - Recordings can be five minutes long and videos one minute. One message can have four of them.

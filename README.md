@@ -14,8 +14,6 @@ No account needed to begin.
 
 **[Watch the demo](https://www.sennie.app/demo.mp4)** (70 seconds, with sound): an outdoor recording, a cooking video turned into steps, a live call that makes a quiz, and Patterns.
 
-<sub>The replies are real, from GPT-6.3 Astra. Waits are shortened. The narration and the caller's voice are computer-generated.</sub>
-
 ![Sennie's landing page](screenshots/landing.png)
 
 ## Why Sennie?
@@ -63,64 +61,57 @@ These are real conversations with GPT-6.3 Astra from our own tests and the demo,
   </tr>
 </table>
 
-<sub>The callers in the live calls were synthetic voices reading fixed lines, not people. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
+<sub>The callers in the live calls were computer voices, not people. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
 
 ## What makes it different
 
-- **The original goes to the model.** Sound and video reach Astra as sound and video, not as a transcript or a written description.
+- **It gets the original.** Sound and video reach Astra as sound and video, not as a written version of them.
 - **It does something with what it noticed.** A reply can come with sheet music you can play, a quiz, a chart, a recipe, a checklist, a file or a small interactive page, right in the conversation.
 - **One conversation, any way in.** Type, record, add a photo or video, or have a live call. There are no modes to choose.
 - **It says what it has.** To compare two recordings by ear, both must be in front of it. If the earlier one was deleted or cannot be fetched, it says so.
-- **Numbers are measured.** Tempo, pitch and pauses come from audio analysis, not from a language model's impression.
+- **Numbers are measured.** Tempo, pitch and pauses come from measuring the sound, not from AI guessing.
 
 ## Built with GPT-6.3 Astra
 
-Astra is the core of Sennie. For each message it receives the original audio, video, photos and text together, and in one structured answer it:
+Astra is the core of Sennie. For each message it receives the original audio, video, photos and text together. Then it:
 
 - **understands** speech, music, other sounds, pictures and what happens over time in a video,
 - **decides** what would help: a reply, a web search, another listen to something from earlier, a measurement, or something on screen,
 - **creates** the content, such as notes, questions or a formula, which the app checks and turns into something that works,
 - **notices** what you were doing, for Patterns, and what is worth remembering when memory is on.
 
-Other OpenAI models have narrow jobs. GPT-Live listens and talks in a live call and hands what needs more thought to Astra. Smaller models read replies aloud, draw pictures and watch calls for signs of danger.
+Other OpenAI models have narrow jobs. GPT-Live listens and talks in a live call and passes what needs more thought to Astra. Smaller models read replies aloud, draw pictures and watch calls for signs of danger.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    you["You<br/>voice, sound, photos,<br/>video, text"] --> app["Sennie<br/>Next.js, React, TypeScript"]
-    app <--> engine["Conversation engine<br/>context, limits, safety"]
-    engine <-- "original media" --> astra["GPT-6.3 Astra<br/>native audio, video_read"]
-    app <-- "WebRTC" --> live["GPT-Live<br/>real-time voice"]
-    live <--> engine
-    engine <--> web["Context.dev<br/>web research"]
-    engine --> blocks["Checked interactive content"]
-    blocks --> app
-    engine <--> data[("Supabase<br/>sign-in, PostgreSQL, files")]
-    data --> queue[["Durable queue"]]
-    queue --> worker["Media worker<br/>FFmpeg, Basic Pitch, Silero VAD"]
-    worker --> data
-    data --> patterns["Patterns<br/>calculated, no AI"]
-    patterns --> app
+    you["You<br/>voice, sound, photos,<br/>video, text"] <--> app["Sennie"]
+    app <-- "the original recording,<br/>photo or video" --> astra["GPT-6.3 Astra<br/>understands and answers"]
+    app <-- "live calls" --> live["GPT-Live<br/>listens and talks"]
+    app <--> web["Context.dev<br/>searches the web"]
+    app <--> data[("Supabase<br/>sign-in, conversations, files")]
+    data <--> worker["Audio measuring<br/>tempo, pitch, pauses"]
+    data --> patterns["Patterns<br/>counted, no AI"]
 ```
 
-- **Live conversations** run over WebRTC, so talking feels immediate. The server follows along, asks Astra when it matters, and saves what was said as text, unless the conversation is private.
-- **Measurements** are made by a worker that sleeps until there is a recording, and tries again if a job fails. Estimates are marked, and unreliable numbers are not shown.
+- **Live calls** go straight between your browser and the voice, so talking feels immediate. Sennie follows along, asks Astra when it matters, and saves what was said as text, unless the conversation is private.
+- **Measurements** are made separately, after you send a recording. Estimates are marked, and unreliable numbers are not shown.
 - **Memory** is a list of notes you can read, edit, delete or switch off.
 - **Patterns** is a page about what you did and made. It is calculated from what was saved, without asking any AI, and gives no scores. Recordings are compared only when they were measured the same way, on different days, and their length never counts as progress.
-- **Spending** is limited for each person, each network and the whole app. The most a request could cost is set aside before it starts, and what was not used is given back.
+- **Spending** is limited for each person, each network and the whole app. Sennie checks that a message fits the limit before it starts.
 
-More in [How Sennie works](docs/ARCHITECTURE.md).
+Made with Next.js, React, TypeScript and Supabase. Sound is measured with FFmpeg, Basic Pitch and Silero VAD. The technical detail is in [How Sennie works](docs/ARCHITECTURE.md).
 
-## Tested with the real model
+## Tested with the real AI
 
 We ran 23 test cases with GPT-6.3 Astra on openly licensed recordings and videos, with what is in each clip written down beforehand. Most answers were right and useful. Some were not: it added opinions to someone's spoken thoughts, gave recipe amounts the video never mentioned, and once claimed to compare two recordings by ear when it had only one. That last one is fixed and tested again. The other two are known limits.
 
-[What was tested, what went wrong, and what is still unproven](docs/TESTING.md)
+[What was tested, what went wrong, and what we have not tested yet](docs/TESTING.md)
 
 ## Privacy and safety
 
-Start as a guest, or add an email to open your conversations anywhere. You can turn memory and measuring off, export your data, and delete everything. Private conversations stay out of your history, memory and Patterns, though they are still sent to OpenAI to be answered. There are no ads or analytics trackers. [What is kept, and for how long](docs/ARCHITECTURE.md#what-is-kept)
+Start as a guest, or add an email to open your conversations anywhere. You can turn memory and measuring off, export your data, and delete everything. Private conversations stay out of your history, memory and Patterns, though they are still sent to OpenAI to be answered. There are no ads or tracking tools. [What is kept, and for how long](docs/ARCHITECTURE.md#what-is-kept)
 
 Sennie is an early release and can be wrong, so check anything that matters. It is not therapy, a doctor or an emergency service.
 
@@ -140,8 +131,8 @@ npm run dev                   # http://localhost:3001, uses real AI and costs mo
 
 ## Documentation
 
-- [How Sennie works](docs/ARCHITECTURE.md): models, messages, calls, data, limits
-- [Testing](docs/TESTING.md): the real-model tests and the free ones
+- [How Sennie works](docs/ARCHITECTURE.md): the technical detail, what is kept, and the limits
+- [Testing](docs/TESTING.md): tests with the real AI, and the free tests of the app
 - [Development](docs/DEVELOPMENT.md): running, testing and deploying it
 
 ## GPT-6.3 Astra Challenge

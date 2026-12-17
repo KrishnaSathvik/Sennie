@@ -1,4 +1,4 @@
--- What Lilt might ask first next time.
+-- What Sennie might ask first next time.
 alter table public.turns add column opener text;
 
 -- After a delete: drop talks, projects and pieces nothing points at, and reflections written from what is gone.
