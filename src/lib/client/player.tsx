@@ -65,7 +65,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setPlaying({ mediaId, elapsed: place, failed: false });
       };
       sound.onended = () => current() && stop();
-      sound.onpause = () => current() && !sound.ended && stop();
+      // Jumping within a video that is playing pauses it first, and word of that pause can arrive late.
+      sound.onpause = () => current() && opened && sound.paused && !sound.ended && stop();
       sound.onloadedmetadata = () => {
         if (!current()) return;
         if (place > 0) sound.currentTime = place;
