@@ -10,9 +10,9 @@ No account needed to begin.
 
 ## Watch the demo
 
-[![Watch the Sennie demo, 70 seconds](screenshots/demo.jpg)](screenshots/demo.mp4)
+[![Watch the Sennie demo, 70 seconds](screenshots/demo.jpg)](https://www.sennie.app/demo.mp4)
 
-**[Watch the demo](screenshots/demo.mp4)** (70 seconds, with sound): an outdoor recording, a cooking video turned into steps, a live call that makes a quiz, and Patterns.
+**[Watch the demo](https://www.sennie.app/demo.mp4)** (70 seconds, with sound): an outdoor recording, a cooking video turned into steps, a live call that makes a quiz, and Patterns.
 
 <sub>The replies are real, from GPT-6.3 Astra. Waits are shortened. The narration and the caller's voice are computer-generated.</sub>
 
