@@ -5,6 +5,7 @@ import { nameOf, type ActivityKind } from "@/lib/activities";
 import type { Creation } from "@/lib/blocks";
 import { countryOf, helpInWords } from "@/lib/help";
 import { claimFor, listed, onScreen } from "@/lib/server/creations";
+import { sharedBefore } from "@/lib/server/earlier";
 import { heardPart, notThere } from "@/lib/reply-stream";
 import { pickOlder, RECENT, type Older } from "@/lib/context";
 
@@ -29,11 +30,17 @@ export async function gatherBackground(
   const [{ talk, before }, made] = earlier
     ? [{ talk: earlier, before: privateBefore ?? [] }, shownHere]
     : await Promise.all([recent(userId, conversationId, typed), onScreen(userId, conversationId, memoryOn)]);
-  const said = earlier ? null : must(await db().from("turns").select("id, crisis").eq("user_id", userId).eq("conversation_id", conversationId).limit(500));
+  // A private talk keeps nothing, so there is nothing of it to fetch, and nothing else is offered to it.
+  const [said, shared] = earlier
+    ? [null, []]
+    : await Promise.all([
+        db().from("turns").select("id, crisis").eq("user_id", userId).eq("conversation_id", conversationId).limit(500).then(must),
+        sharedBefore(userId, conversationId, zone, memoryOn),
+      ]);
   const here = said && new Set(said.map((row) => row.id as string));
   const always = { when, help: helpInWords(countryOf(zone)), afterDanger: said?.some((row) => row.crisis) ?? false };
   const shown = listed(made, here);
-  if (!memoryOn) return { ...always, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, before, shown, made };
+  if (!memoryOn) return { ...always, memories: [], goals: [], names: [], sessions: [], matches: [], earlier: talk, before, shown, made, shared };
 
   // Only from talks that may come up by themselves: nothing painful, nothing they left out of their patterns, and
   // nothing whose note they deleted.
@@ -86,6 +93,7 @@ export async function gatherBackground(
     before,
     shown,
     made,
+    shared,
   };
 }
 

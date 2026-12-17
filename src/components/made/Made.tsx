@@ -77,8 +77,9 @@ export function Waiting({ state, onMake }: { state?: Making; onMake: () => void 
   if (state === "working") {
     return (
       <div className="made waiting" role="status">
+        <h3>Making it</h3>
+        <p>This can take a minute, and you can keep talking.</p>
         <i aria-hidden="true" />
-        <p>Making it. This can take a minute, and you can keep talking.</p>
       </div>
     );
   }

@@ -14,29 +14,37 @@ export const MOST_MEDIA = 4;
 export const MEDIA_SECONDS: Record<MediaKind, number> = { audio: 5 * 60, video: 60, image: 0 };
 
 // Astra: $8 for a million tokens in, $10 for those it also writes to its cache, $0.40 for those it reads back, $40 out.
-// Held back as if everything in were written to the cache, which is the dearest it can be: that something is read back is only known after.
-const ASTRA_IN = 10;
+// Only our own fixed words are marked for the cache, so only they can cost the $10. That they are read back is known after, so
+// they are held back as if written. What people say and send is never written to it, and costs the $8.
+const ASTRA_CACHED = 10;
+const ASTRA_IN = 8;
 const ASTRA_OUT = 40;
-// Sound is 20 tokens a second. A photo is at most 3,000 tokens as we send it. Video is our own estimate, not a published most.
+// Sound is 20 tokens a second. A photo is at most 3,000 tokens as we send it. Video is our own estimate, not a published
+// most: 5,000 tokens and 250 for each second. What it looks at and how closely is up to Astra, and it may look more than once, so
+// this stays several times what a usual look was seen to take.
 const AUDIO_SECOND = 20 * ASTRA_IN;
 const PHOTO = 3000 * ASTRA_IN;
-const VIDEO = { once: 50_000, second: 2500 };
+const VIDEO = { once: 5000 * ASTRA_IN, second: 250 * ASTRA_IN };
 
-/** `fixed` is our own English, about 4 bytes a token. `free` is anything, which can be 2 or 3. Both counted on the safe side. */
+/** `fixed` is our own English, measured at 3.9 bytes a token. `free` is anything, which can be 2 or 3. Both counted on the safe side. */
 export type Asked = { fixed: number; free: number; media: { kind: MediaKind; seconds: number }[]; most: number };
 
 export function costOf({ fixed, free, media, most }: Asked): number {
   const heard = media.reduce((sum, { kind, seconds }) => sum + (kind === "image" ? PHOTO : kind === "audio" ? seconds * AUDIO_SECOND : VIDEO.once + seconds * VIDEO.second), 0);
-  return Math.ceil((fixed / 3 + free / 2) * ASTRA_IN + heard + most * ASTRA_OUT);
+  return Math.ceil((fixed / 3.5) * ASTRA_CACHED + (free / 2) * ASTRA_IN + heard + most * ASTRA_OUT);
 }
 
-/** The most tokens Astra may write, its thinking included. Most answers need well under half of this. */
-export const astraMost = (what: "listen" | "reply" | "long reply", seconds = 0) => ({ listen: 2500 + Math.ceil(seconds * 5), reply: 2500, "long reply": 4000 })[what];
+/** The most tokens Astra may write, its thinking included: what it gets when the day allows it, then less. Most answers need under a thousand. */
+export const astraMost = (what: "listen" | "reply" | "long reply", seconds = 0): number[] =>
+  ({ listen: [2500, 1500].map((most) => most + Math.ceil(seconds * 5)), reply: [2500, 1500], "long reply": [4000, 2000] })[what];
 /** Made things: what it may use when the day allows it, then less. Most need well under the first. */
 export const MAKE_MOST = [8000, 5000, 3500];
 
-/** A first guess for a message, before its background is known. The real most is held back just before each call. */
-export const holdFor = (media: Asked["media"]) => costOf({ fixed: 20_000, free: 8000, media, most: astraMost("listen", spokenSeconds(media)) });
+/** Until a recording has been measured here, it counts as the longest a file of its size can be. */
+export const surely = ({ kind, seconds, checked, bytes }: { kind: MediaKind; seconds: number; checked: boolean; bytes: number }) =>
+  ({ kind, seconds: checked || kind === "image" ? seconds : Math.min(20 * 60, Math.max(seconds, bytes / 750)) });
+/** A first guess for a message, before its background is known: the least it can be done with. The real most is held back just before each call. */
+export const holdFor = (media: Asked["media"]) => costOf({ fixed: 20_000, free: 8000, media, most: astraMost("listen", spokenSeconds(media)).at(-1)! });
 export const spokenSeconds = (media: Asked["media"]) => media.reduce((sum, item) => sum + (item.kind === "image" ? 0 : item.seconds), 0);
 
 type AstraUsage = { input_tokens: number; output_tokens: number; input_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null };
@@ -47,7 +55,7 @@ export function astraCost({ input_tokens: input, output_tokens: output, input_to
   const read = Math.min(input, parts?.cached_tokens ?? 0);
   const written = Math.min(input - read, parts?.cache_write_tokens ?? Infinity);
   const long = input > LONG;
-  return (read * 0.4 + written * ASTRA_IN + (input - read - written) * 8) * (long ? 2 : 1) + output * ASTRA_OUT * (long ? 1.5 : 1);
+  return (read * 0.4 + written * ASTRA_CACHED + (input - read - written) * ASTRA_IN) * (long ? 2 : 1) + output * ASTRA_OUT * (long ? 1.5 : 1);
 }
 
 // The voice: 20 tokens for a second of speech at $20 a million, and the words we give it at $0.60.

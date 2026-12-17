@@ -3,7 +3,7 @@ import { localMoment, validZone } from "@/lib/dates";
 import { gatherBackground, markCut } from "@/lib/server/background";
 import { db, isUuid, must, withUser } from "@/lib/server/db";
 import { countryOf } from "@/lib/help";
-import { holdFor, MOST_MEDIA } from "@/lib/budget";
+import { holdFor, MOST_MEDIA, surely } from "@/lib/budget";
 import { appNow } from "@/lib/server/app-now";
 import { networkOf } from "@/lib/server/limits";
 import { claim } from "@/lib/server/money";
@@ -116,8 +116,7 @@ export const POST = withUser(async (request, user) => {
   // Nothing to hold it against is no reason not to listen to it.
   const practice = !body.practice ? null : body.private ? (mine ?? null) : await findPiece(body.practice, user.id);
 
-  // Nobody measured it, so it is held back at the longest a file of this size can be.
-  const timed = [...rows, ...kept].map(({ kind, seconds, checked, bytes }) => ({ kind, seconds: checked || kind === "image" ? seconds : Math.min(20 * 60, Math.max(seconds, bytes / 750)) }));
+  const timed = [...rows, ...kept].map(surely);
   const ask = () => claim({ id: body.id, userId: user.id, network, work: "talk", hold: holdFor(timed) });
   let started = await ask();
   if (started.answer === "limit") return Response.json({ error: "limit" }, { status: 429 });
@@ -150,6 +149,7 @@ export const POST = withUser(async (request, user) => {
         voice: body.speak ? profile.voice : null,
         memoryOn: profile.memory_enabled && !body.private,
         isPrivate: body.private,
+        zone,
         practice,
         means: { purse, until },
         background: async () => {

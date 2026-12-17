@@ -488,11 +488,113 @@ test("a comparison uses the last one of the same piece, and says when there is n
   assert.match(same.kinds, /comparing/);
   const { text } = (await astraCalls()).at(-1);
   // Both were written in the same moment, so either can come first.
-  assert.match(text, /"earlier_one":\{"date":"[\d-]+","noticed":\[[^\]]*"The opening is soft and even/);
+  assert.match(text, /"earlier_ones":\[\{"date":"[\d-]+","noticed":\[[^\]]*"The opening is soft and even/);
   const other = await upload(a, "a.m4a", "audio", "audio/mp4", 4);
   const fresh = await turn(a, { text: "compare new piece", media: [other.id] });
   assert.match(fresh.turn.reply, /don't have an earlier one/);
   assert.equal(fresh.turn.written, null);
+});
+test("to compare by ear, both recordings are sent, and the request says which is which", async () => {
+  const conversation = crypto.randomUUID();
+  const take = async (more) => turn(a, { conversation, media: [(await upload(a, "a.m4a", "audio", "audio/mp4", 4)).id], ...more });
+  const first = await take({ text: "piano" });
+  const second = await take({ text: "compare all takes" });
+  assert.equal(second.last.type, "saved");
+  const [listened, reply] = (await astraCalls()).slice(-2);
+  // Listening knows the earlier one is there, as words only.
+  assert.deepEqual(listened.kinds, ["audio"]);
+  assert.match(listened.text, /not the sound or picture[^]*\d: audio, 4\.0 seconds, \d{4}-\d\d-\d\d \d\d:\d\d, in this talk/);
+  // The reply has the sound of every one it speaks of, and as many as it says.
+  assert.equal(reply.kinds.length, reply.text.match(/^Attachment \d+: /gm).length);
+  assert.ok(reply.kinds.length >= 2 && reply.kinds.every((kind) => ["audio", "video", "image"].includes(kind)), reply.kinds.join());
+  assert.match(reply.text, /Attachment 1: audio, what they just shared\.[^]*the earlier one, [^\n]*in this talk/);
+  assert.ok(second.turn.looked.includes(first.turn.media[0].id), "what was listened to again is kept with the reply");
+  // Nothing new attached: one can still be heard again, with no comparison at all.
+  const again = await turn(a, { conversation, text: "hear the first again" });
+  assert.match(again.turn.reply, /listened to the earlier one again/);
+  assert.equal((await astraCalls()).at(-1).kinds.length, 1);
+  await a.call(`conversations/${conversation}`, { method: "DELETE" });
+});
+test("an earlier recording that is gone, left out, private or not theirs is never sent or offered", async () => {
+  const conversation = crypto.randomUUID();
+  const take = async (who, more) => turn(who, { conversation, media: [(await upload(who, "a.m4a", "audio", "audio/mp4", 4)).id], ...more });
+  const offered = (call) => /To hear or see one again yourself[^]*/.exec(call.text)?.[0] ?? "";
+  const first = await take(b, { text: "beatbox" });
+  // Deleted.
+  const doomed = await take(b, { text: "beatbox" });
+  await b.call(`turns/${doomed.turn.id}`, { method: "DELETE" });
+  await turn(b, { conversation, text: "hello" });
+  assert.equal([...offered((await astraCalls()).at(-1)).matchAll(/in this talk/g)].length, 1);
+  // The file itself is gone, in the moment it is wanted.
+  sql(`update media_assets set path = path || '-gone' where id = '${first.turn.media[0].id}'`);
+  const missing = await take(b, { text: "compare all takes" });
+  assert.equal(missing.last.type, "saved");
+  const reply = (await astraCalls()).at(-1);
+  assert.deepEqual(reply.kinds, []);
+  assert.match(reply.text, /No sound or picture is attached to this request[^]*"originals":"The earlier one could not be opened/);
+  assert.deepEqual(missing.turn.looked, []);
+  sql(`update media_assets set path = replace(path, '-gone', '') where id = '${first.turn.media[0].id}'`);
+  // A number that is not on the list.
+  await turn(b, { conversation, text: "hear number ninety" });
+  assert.match((await astraCalls()).at(-1).text, /No sound or picture is attached[^]*could not be opened/);
+  // Left out of their patterns.
+  sql(`update activities set excluded = true where turn_id in ('${first.turn.id}', '${missing.turn.id}')`);
+  await turn(b, { conversation, text: "hello" });
+  assert.equal(offered((await astraCalls()).at(-1)), "");
+  sql(`update activities set excluded = false where turn_id in ('${first.turn.id}', '${missing.turn.id}')`);
+  // A private talk is offered nothing and compares with nothing, also under the id of a saved one.
+  const hidden = await take(b, { text: "compare all takes", private: true });
+  assert.equal(hidden.last.type, "saved");
+  const [listened, told] = (await astraCalls()).slice(-2);
+  assert.equal(offered(listened), "");
+  assert.deepEqual(told.kinds, []);
+  assert.match(told.text, /private talk, so nothing from before/);
+  // Someone else.
+  const other = crypto.randomUUID();
+  await turn(a, { conversation: other, text: "hello" });
+  await a.call(`conversations/${other}`, { method: "DELETE" });
+  assert.doesNotMatch(offered((await astraCalls()).at(-1)), /Beatboxing|Trying a new beat/);
+  // Memory off: this talk can still be gone back to, others cannot.
+  await b.call("me", { method: "PATCH", json: { memoryEnabled: false } });
+  await turn(b, { text: "hello" });
+  assert.equal(offered((await astraCalls()).at(-1)), "");
+  await turn(b, { conversation, text: "hear the first again" });
+  assert.deepEqual((await astraCalls()).at(-1).kinds, ["audio"]);
+  await b.call("me", { method: "PATCH", json: { memoryEnabled: true } });
+  await b.call(`conversations/${conversation}`, { method: "DELETE" });
+});
+/** What one person may spend a day on the local app for tests, see scripts/dev.mjs. */
+const limitOfDay = 2_000_000;
+test("with little left of the day, an earlier recording is not sent, and the answer rests on the notes", async () => {
+  const conversation = crypto.randomUUID();
+  const long = async () => {
+    const { id } = await upload(b, "a.m4a", "audio", "audio/mp4", 4);
+    sql(`update media_assets set seconds = 300, checked = true where id = '${id}'`);
+    return id;
+  };
+  await turn(b, { conversation, text: "beatbox", media: [await long()] });
+  const today = sql(`select day from daily_usage where user_id = '${b.id}' order by day desc limit 1`);
+  const spent = sql(`select micro_usd from daily_usage where user_id = '${b.id}' and day = '${today}'`);
+  // Enough for this message and a plain reply to it, not for ten minutes of sound once more.
+  const free = 300_000;
+  sql(`update daily_usage set micro_usd = ${limitOfDay - free} where user_id = '${b.id}' and day = '${today}'`);
+  const tight = await turn(b, { conversation, text: "compare all takes", media: [await long()] });
+  assert.equal(tight.last.type, "saved", JSON.stringify(tight.last));
+  const reply = (await astraCalls()).at(-1);
+  assert.deepEqual(reply.kinds, []);
+  assert.match(reply.text, /limit leaves too little to hear or see the earlier one/);
+  assert.ok(Number(sql(`select micro_usd from daily_usage where user_id = '${b.id}' and day = '${today}'`)) <= limitOfDay);
+  sql(`update daily_usage set micro_usd = ${spent} where user_id = '${b.id}' and day = '${today}'`);
+  await b.call(`conversations/${conversation}`, { method: "DELETE" });
+});
+test("asking for an exercise belongs to what they were doing, also when Astra names nothing", async () => {
+  const conversation = crypto.randomUUID();
+  await turn(a, { conversation, text: "beatbox", media: [(await upload(a, "a.m4a", "audio", "audio/mp4", 4)).id] });
+  const bare = await turn(a, { conversation, text: "say nothing about it" });
+  assert.deepEqual(bare.turn.activities.map((item) => [item.kind, item.label, item.mediaId]), [["other", "Beatboxing", null]]);
+  const alone = await turn(a, { text: "say nothing about it" });
+  assert.deepEqual(alone.turn.activities.map((item) => [item.kind, item.label]), [["other", null]]);
+  for (const talk of [conversation, alone.turn.conversationId]) await a.call(`conversations/${talk}`, { method: "DELETE" });
 });
 test("what they did not hear is marked, and Sennie itself decides when to think longer", async () => {
   const conversation = crypto.randomUUID();

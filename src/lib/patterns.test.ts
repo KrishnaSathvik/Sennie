@@ -496,3 +496,43 @@ test("the example is marked and full on any day, even the first of the year", ()
 test("durations read naturally", () => {
   assert.deepEqual([42, 59.7, 840, 3600, 3599, 7500].map(duration), ["42 s", "1 min", "14 min", "1 h", "1 h", "2 h 5 min"]);
 });
+
+test("how long a recording is never counts as a change", () => {
+  const takes = [["2026-12-08", 20], ["2026-12-10", 40], [today, 60]].map(([day, length]) => playing(day as string, { activity_seconds: length as number }));
+  const view = section(week(takes), "instrument_practice");
+  assert.equal(widgets(view, "trend").length + widgets(view, "compare").length, 0);
+  assert.equal(stat(view, "Recorded"), "3 min"); // It is still there as what it is.
+  assert.equal(compare(takes[0], takes[2]), null);
+  const spoken = ["2026-12-08", "2026-12-10", today].map((day, at) => turn(day, [{ kind: "speaking_practice", target: piece, measured: { speech_seconds: 20 + at, median_pause: 1 + at } }]));
+  assert.deepEqual(widgets(section(week(spoken), "speaking_practice"), "trend").map((item) => item.label), ["Typical pause"]);
+});
+
+test("takes of one day are tries, and only another day makes a change", () => {
+  const takes = [60, 70, 80].map((tempo, at) => ({ ...playing(today, { tempo }), conversationId: "one", at: `${today}T10:0${at}:00Z` }));
+  const alone = section(week(takes), "instrument_practice");
+  assert.equal(widgets(alone, "trend").length + widgets(alone, "compare").length, 0);
+  const before = section(week([playing("2026-12-10", { tempo: 50 }), ...takes]), "instrument_practice");
+  assert.deepEqual(widgets(before, "compare")[0].comparison.rows.map(({ first, latest }) => [first, latest]), [[50, 80]]);
+  assert.ok(compare(takes[0], takes[2])); // Asked for, two takes can still be set side by side.
+});
+
+test("a made exercise stands with the music it was made for", () => {
+  const block = (type: string) => ({ type, title: type, tracks: [], notes: [], shapes: [], questions: [] }) as unknown as MadeRecord["block"];
+  const thing = (from: HistoryTurn, type = "music"): MadeRecord => ({ root: `r${from.id}${type}`, version: 1, block: block(type), state: {}, used: false, finished: false, turnId: from.id, conversationId: from.conversationId, day: from.day, usedDay: null, finishedDay: null, tries: [] });
+  const here = { conversationId: "guitar" };
+  const at = (minute: number) => ({ ...here, at: `${today}T10:${minute}:00Z` });
+  const cook = wrote(today, [{ kind: "cooking" }], at(10));
+  const play = turn(today, [{ kind: "instrument_practice" }], at(20));
+  const bare = wrote(today, [{ kind: "other" }], at(30)); // Astra named nothing.
+  const asked = wrote(today, [{ kind: "instrument_practice" }], at(40)); // Named, but nothing was played.
+  const view = look([cook, play, bare, asked], "week", [], [thing(bare), thing(asked), thing(cook, "recipe")]);
+  assert.equal(section(view, "instrument_practice")?.made.length, 2);
+  assert.equal(section(view, "other"), undefined); // The talk is known by what it was about.
+  assert.equal(view.counts.conversations, 1);
+  assert.deepEqual(section(view, "cooking")?.made.map((item) => item.title), ["recipe"]);
+  // Nothing musical before it: it is not put under something else.
+  const first = look([cook, bare], "week", [], [thing(bare)]);
+  assert.equal(section(first, "cooking")?.made.length, 0);
+  assert.equal(first.made?.items.length, 1); // It still stands under Things you've made.
+  assert.equal(section(look([bare], "week", [], [thing(bare)]), "other")?.made.length, 1);
+});

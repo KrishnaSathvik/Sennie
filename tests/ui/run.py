@@ -80,7 +80,7 @@ def new(p):
     # Nothing moves between the two kinds, and what private means is one tap away.
     place = lambda: [page.locator(where).bounding_box() for where in (".opener", ".say", ".typing")]
     expect(page.locator(".opener")).to_be_visible(); page.wait_for_timeout(500); before = place(); button(TO_PRIVATE).click(); page.wait_for_timeout(400); assert place() == before, "switching moves the screen"; button(TO_NORMAL).click()
-    expect(page.locator(".opener button")).to_have_count(0); page.goto(APP + "/settings"); more = button("Private conversations", exact=True); more.click(); sheet = page.get_by_role("dialog", name="Private conversations")
+    expect(page.locator(".opener .suggest button")).to_have_count(4); page.goto(APP + "/settings"); more = button("Private conversations", exact=True); more.click(); sheet = page.get_by_role("dialog", name="Private conversations")
     expect(sheet).to_contain_text("up to about a day"); expect(sheet).to_contain_text("OpenAI")
     for _ in range(6):  # The browser's own controls may have a turn, the page behind may not.
         page.keyboard.press("Tab"); assert page.evaluate("document.activeElement === document.body || !!document.activeElement.closest('dialog')"), "focus left the dialog"
@@ -148,7 +148,7 @@ def flow(p):
     expect(page.get_by_role("dialog")).to_have_count(0)
     here = page.url; last.get_by_role("link", name="Open the recording").click(); button("Save this moment").click()
     page.get_by_label("A note, if you like").fill("The quiet part"); button("Save", exact=True).click()
-    expect(page.get_by_role("heading", name="Saved")).to_be_visible(); button("Done").click(); page.goto(here); expect(last).to_be_visible(); step("correct, save a moment")
+    expect(page.get_by_role("heading", name="Saved", exact=True)).to_be_visible(); button("Done").click(); page.goto(here); expect(last).to_be_visible(); step("correct, save a moment")
 
     button("Add", exact=True).click(); button("Take a photo").click(); button("Take the photo").click(timeout=15_000)
     expect(ready).to_have_count(1); page.locator(".added img").wait_for(); button("Remove your photo").click(); expect(ready).to_have_count(0); step("a photo from the camera")
@@ -211,7 +211,7 @@ def flow(p):
     page.unroute("**/api/media/complete"); box.fill(""); button("Close").click(); quiet(6); step("what the server will not take is not tried again")
 
     write("slow one")
-    expect(button("Cancel")).to_be_visible(); page.wait_for_timeout(1200); button("Cancel").click()
+    expect(button("Stop", exact=True)).to_be_visible(); page.wait_for_timeout(1200); button("Stop", exact=True).click()
     expect(page.get_by_label("Type to Sennie")).to_have_value("slow one", timeout=10_000)
     page.reload(); quiet(6); expect(box).to_have_value("slow one"); box.fill(""); step("cancel gives the words back and saves nothing, and unsent words survive a refresh")
 
@@ -223,7 +223,6 @@ def flow(p):
     context.set_offline(True); write("sent without a connection")
     expect(page.get_by_text("No connection")).to_be_visible(); context.set_offline(False); quiet(8); step("waits for the connection, then sends itself")
 
-    turns.last.hover(); turns.last.get_by_role("button", name="Delete this message").click(); button("Delete it").click(); quiet(7); step("delete a turn")
 
     asked = len(calls())
     kept = page.locator(".kept")
@@ -239,18 +238,17 @@ def flow(p):
         write(words); page.wait_for_timeout(500); quiet(1 if words.startswith("my") else 2)
     record(); quiet(3)
     assert "my secret plan" in [c for c in calls()[asked:] if c.get("name") == "turn"][1]["text"], "the second turn should know the first"
-    expect(turns.last.get_by_role("button", name="Delete this message")).to_have_count(0)
     turns.last.get_by_role("button", name="Play your recording").click(); expect(turns.last.get_by_role("button", name="Stop", exact=True)).to_be_visible()
     page.screenshot(path=OUT / "flow-private.png")
     assert "id=" not in page.url
     button(TO_NORMAL).click(); expect(page.get_by_role("dialog")).to_contain_text("This private conversation ends here"); button("Start normal").click()
     expect(page.locator(".turn")).to_have_count(0); expect(kept).to_have_text("Normal")
-    page.goto(talk); quiet(7)
+    page.goto(talk); quiet(8)
     button("Menu").click(); page.wait_for_timeout(500); page.screenshot(path=OUT / "flow-list.png")
     page.get_by_label("Search your conversations").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private talk is kept nowhere")
     page.keyboard.press("Escape")
 
-    page.goto(talk); quiet(7)
+    page.goto(talk); quiet(8)
     with page.expect_response(re.compile("/api/turns")) as answer: page.reload()
     piano_turn = next(t for t in answer.value.json() if t["request"] == "piano goal")
     page.goto(f"{APP}/recordings/{piano_turn['id']}")
@@ -318,7 +316,8 @@ def call(p):
     expect(turns.first.locator(".print")).to_have_count(0); page.reload(); expect(turns).to_have_count(5); step("what was made opens during the call, and all of it is in the conversation as text")
 
     # Typing, talking again in the same conversation, and a draft that stays.
-    write("and now in writing"); expect(turns).to_have_count(6, timeout=60_000); box.fill("half a sentence"); start.click(); expect(page.get_by_text("Go on, I’m listening.")).to_be_visible(timeout=60_000)
+    # The short wait is a person's: a tap just as a reply ends is taken for a late one on Stop, and starts nothing.
+    write("and now in writing"); expect(turns).to_have_count(6, timeout=60_000); box.fill("half a sentence"); page.wait_for_timeout(700); start.click(); expect(page.get_by_text("Go on, I’m listening.")).to_be_visible(timeout=60_000)
     assert "and now in writing" in json.dumps([c for c in calls() if c["service"] == "live"][-1]["input"]); say("Going on by voice"); expect(page.locator(".rest .say")).to_contain_text("Tell me more"); button("End").click(); ended(7); expect(box).to_have_value("half a sentence"); box.fill("")
     assert page.url == talk; step("writing and talking are one conversation, and an unsent draft stays")
 
@@ -342,7 +341,7 @@ def call(p):
     page.evaluate("() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError') } }"); start.click(); expect(page.get_by_text("The microphone is off")).to_be_visible(); expect(start).to_be_enabled(); step("no line, no money and no microphone are said in words")
 
     # Private: on this page and nowhere else.
-    page.goto(APP + "/talk?private"); write("my hidden thing"); expect(turns).to_have_count(1, timeout=60_000); start.click(); expect(page.get_by_text("Go on, I’m listening.")).to_be_visible(timeout=60_000)
+    page.goto(APP + "/talk?private"); write("my hidden thing"); expect(turns).to_have_count(1, timeout=60_000); page.wait_for_timeout(700); start.click(); expect(page.get_by_text("Go on, I’m listening.")).to_be_visible(timeout=60_000)
     assert "my hidden thing" in json.dumps([c for c in calls() if c["service"] == "live"][-1]["input"]); say("Another secret of mine"); page.wait_for_timeout(1500); button("End").click(); ended(2); expect(turns.last).to_contain_text("Another secret of mine"); assert "id=" not in page.url
     page.goto(APP + "/talk"); button("Menu").click(); page.get_by_label("Search your conversations").fill("secret"); expect(page.get_by_text("Nothing matches that.")).to_be_visible(); step("a private call is kept nowhere")
     page.evaluate("""async () => { const key = Object.keys(localStorage).find(k => k.endsWith('auth-token')); const { access_token } = JSON.parse(localStorage.getItem(key));
@@ -372,7 +371,7 @@ def views(p):
 
     # The messages and the composer stay, the next one can be made meanwhile, nothing goes by itself, and nothing is spoken or paid for.
     said = spoken(); write("slow hello"); expect(page.locator(".turn.now")).to_contain_text("slow hello"); expect(box).to_be_focused(); expect(box).to_have_value("")
-    box.fill("the next one"); pick(photo); expect(ready).to_have_count(1); expect(send).to_be_disabled(); expect(page.get_by_text("once Sennie has answered")).to_be_visible()
+    box.fill("the next one"); pick(photo); expect(ready).to_have_count(1); expect(send).to_have_count(0); expect(button("Stop", exact=True)).to_be_visible(); expect(page.get_by_text("once Sennie has answered")).to_be_visible()
     box.press("Enter"); quiet(1); expect(send).to_be_enabled(); page.wait_for_timeout(1200); assert turns.count() == 1, "a draft went by itself"
     expect(box).to_have_value("the next one"); send.click(); quiet(2); write("a third"); quiet(3); assert spoken() == said, "a written reply was spoken"
     talk = page.url; assert "id=" in talk; step("typing and adding while Sennie answers, one after another, read and not spoken")
@@ -790,8 +789,10 @@ def drawn(p):
         page.get_by_role("link", name=re.compile("^Open the one from")).click(); page.wait_for_url("**/recordings/*")
 
         page.unroute("**/api/activities/*")
-        page.goto(APP + "/patterns")
+        page.goto(APP + "/patterns?example")
         expect(page.locator(".daycard .rows li").first).to_be_visible()
+        page.goto(APP + "/patterns")  # This guest was here on one day only, so there is no chart over time.
+        expect(page.locator(".card").first).to_be_visible(); expect(page.locator(".daycard")).to_have_count(0)
         page.locator(".card").first.click(); page.wait_for_url("**/patterns/*period=week")
         expect(page.locator(".stats")).to_be_visible(); page.get_by_role("button", name="All time").click(); page.wait_for_url("**period=all")
         page.get_by_role("link", name="Patterns", exact=True).last.click(); page.wait_for_url("**/patterns?period=all")
@@ -802,7 +803,7 @@ def clean(p):
     browser = p.chromium.launch(); page = browser.new_context(storage_state=str(STATE)).new_page()
     page.goto(APP + "/settings")
     with page.expect_download() as file: page.get_by_role("button", name="Export my data").click()
-    assert len(json.loads(pathlib.Path(file.value.path()).read_text())["turns"]) == 7; step("export")
+    assert len(json.loads(pathlib.Path(file.value.path()).read_text())["turns"]) == 8; step("export")
     page.get_by_role("button", name="Delete everything").click()
     page.get_by_role("dialog").get_by_role("button", name="Delete everything").click()
     expect(page.get_by_text("Everything is gone")).to_be_visible(timeout=20_000); step("delete everything")

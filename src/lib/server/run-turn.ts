@@ -1,9 +1,10 @@
 import "server-only";
-import { listen, replyWith, type Answer, type Attachment, type Background, type Delivery } from "@/lib/server/astra";
+import { listen, replyWith, type Answer, type Attachment, type Background, type Delivery, type Original } from "@/lib/server/astra";
 import { db, must } from "@/lib/server/db";
 import { recall } from "@/lib/server/background";
 import { adjustedState, CREATION_FIELDS, toCreation, type CreationRow } from "@/lib/server/creations";
 import { numbersOf, sinceBefore, type Measured, type Part } from "@/lib/server/before";
+import { earlierOne, type Earlier } from "@/lib/server/earlier";
 import { newGoals, worthKeeping } from "@/lib/server/memories";
 import { settle, within, writeDown, type Means } from "@/lib/server/money";
 import { insightsOn } from "@/lib/server/patterns";
@@ -12,8 +13,10 @@ import { findTurn, removeFiles } from "@/lib/server/turns";
 import { openVoice } from "@/lib/server/voice";
 import { askWorker, MEASURING } from "@/lib/server/worker";
 import { addressIn, firstSentence, passages, readStringField, speakable } from "@/lib/reply-stream";
+import type { ActivityKind } from "@/lib/activities";
 import type { Creation, Music } from "@/lib/blocks";
 import { PLAIN_HELP, type Danger } from "@/lib/help";
+import { holdFor, MOST_MEDIA, OverLimit, surely } from "@/lib/budget";
 import { formatMetric, METRICS } from "@/lib/metrics";
 import { expected, noteName, sharpsIn } from "@/lib/score";
 import type { Artifacts, Measurement, Media, MediaKind, Turn, TurnEvent, VoiceId, Written } from "@/lib/types";
@@ -34,6 +37,7 @@ export type Job = {
   voice: VoiceId | null;
   memoryOn: boolean;
   isPrivate: boolean;
+  zone: string;
   background: () => Promise<Background & { made: Creation[] }>;
   /** The piece this recording is a try at. */
   practice: (Creation & { block: Music }) | null;
@@ -62,6 +66,8 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
   const voice = speaker(job.voice, send, means);
   try {
     const [background, attachments] = await Promise.all([job.background(), Promise.all(job.media.map(fetchMedia))]);
+    // What is attached anyway is not offered a second time.
+    background.shared = background.shared.filter((item) => !job.media.some((media) => media.id === item.id));
     const attempt = job.practice && (await showing(send, "comparing", () => heldAgainst(job, job.practice!)));
 
     let noticed = false;
@@ -84,17 +90,26 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       means,
     );
 
-    let more: Extra = { visits: [], numbers: [] };
+    let more: Extra = { visits: [], numbers: [], originals: [] };
     if (!voice.spoken()) {
       const { danger } = answer;
-      const gathered = danger ? null : await gather(job, answer, send);
+      const gathered = danger ? null : await gather(job, answer, background.shared, send);
       if (gathered) more = gathered;
       if (gathered?.results || danger) {
-        const reply = await replyWith(job.typed, answer, gathered?.results ?? { safety: "They may be in danger. Nothing was looked up." }, background, (json) => voice.follow(json, danger), means).catch((error) => {
-          if (!danger || voice.spoken()) throw error;
-          console.error("reply", String(error));
-          return { delivery: "soft" as const, reply: PLAIN_HELP[danger], written: null, make: null };
-        });
+        const follow = (json: string) => voice.follow(json, danger);
+        const results = gathered?.results ?? { safety: "They may be in danger. Nothing was looked up." };
+        const reply = await replyWith(job.typed, answer, results, background, follow, means, { now: attachments, originals: more.originals })
+          .catch((error) => {
+            // Nothing was asked or paid yet. The notes and numbers still answer them, and it says so.
+            if (!(error instanceof OverLimit) || more.originals.length === 0) throw error;
+            more.originals = [];
+            return replyWith(job.typed, answer, { ...results, originals: NO_ROOM }, background, follow, means);
+          })
+          .catch((error) => {
+            if (!danger || voice.spoken()) throw error;
+            console.error("reply", String(error));
+            return { delivery: "soft" as const, reply: PLAIN_HELP[danger], written: null, make: null };
+          });
         answer = { ...answer, ...reply };
         voice.follow(JSON.stringify(reply), danger); // Does nothing when it has all been said.
       }
@@ -120,10 +135,12 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       const row = payload(job, answer, more.visits, background.afterDanger);
+      // Asking for something to practise belongs to what they were practising, also when Astra named nothing for it.
+      if (!shut && unnamed(row.activities, job)) row.activities = [(await sameAsBefore(job)) ?? row.activities[0]];
       const p = { ...row, memories: await worthKeeping(job.userId, row.memories), goals: await newGoals(job.userId, row.goals) };
       if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call.claim, p, p_talk: job.call.id, p_seconds: job.call.seconds() }) : db().rpc("save_turn", { p })))) return null;
       kept = true;
-      const looked = job.media.filter((item) => item.again).map((item) => item.id);
+      const looked = [...job.media.filter((item) => item.again), ...more.originals].map((item) => item.id);
       if (written || making || looked.length > 0) must(await db().from("turns").update({ written, making, looked }).eq("id", job.id).select("id"));
       // The reply is safe by now. If one of these fails, only the extra is missing.
       if (changing && state) await setDifferently(job, changing, state).catch((error) => console.error("adjust", String(error)));
@@ -189,7 +206,7 @@ function notesIn(json: string): string[] {
   }
 }
 
-async function fetchMedia(media: MediaRow): Promise<Attachment> {
+async function fetchMedia(media: Pick<MediaRow, "kind" | "type" | "seconds" | "path" | "again">): Promise<Attachment> {
   const blob = must(await db().storage.from("clips").download(media.path));
   return { kind: media.kind as MediaKind, type: media.type, seconds: media.seconds, bytes: Buffer.from(await blob.arrayBuffer()), again: media.again };
 }
@@ -233,6 +250,7 @@ function partsOf(job: Job, answer: Answer): Part[] {
 }
 
 function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false) {
+  const nothing: Part = { media_id: null, kind: "other", label: null, title: "", language: null, start_ms: null, end_ms: null, project: null, target: null, measure: false };
   const observations = answer.observations.slice(0, 4).flatMap((item) => {
     const media = pick(job, item.attachment);
     const description = text(item.note, 240);
@@ -265,12 +283,34 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
     },
     media: now.map((item) => item.id),
     observations: danger ? [] : observations,
-    activities: activities.length > 0 ? activities : [{ media_id: now[0]?.id ?? null, kind: shut ? "personal_conversation" : "other", label: null, title: shut ? "A talk" : "", language: null, ...span(now[0], 0, now[0]?.seconds ?? null), project: null, target: null, measure: false }],
+    activities: activities.length > 0 ? activities : [{ ...nothing, media_id: now[0]?.id ?? null, ...(shut ? { kind: "personal_conversation" as const, title: "A talk" } : {}), ...span(now[0], 0, now[0]?.seconds ?? null) }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
     memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ kind: item.kind, content: item.content.trim().slice(0, 300), asked: item.asked }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),
     research: visits.map(({ query, credits, found }) => ({ query, credits, sources: found })),
   };
+}
+
+/** Nothing was shared and nothing was named, so it is not known what this message was about. */
+const unnamed = (activities: Part[], job: Job) => activities.length === 1 && activities[0].kind === "other" && !activities[0].label && !activities[0].title && job.media.every((item) => item.again);
+
+/** What this talk was about just before. No recording and no times, so nothing is counted twice. */
+async function sameAsBefore(job: Job): Promise<Part | null> {
+  type Row = { kind: ActivityKind; label: string | null; language: string | null; projects: { name: string } | null; practice_targets: { name: string } | null };
+  const [last] = must(
+    await db()
+      .from("activities")
+      .select("kind, label, language, projects(name), practice_targets(name), turns!inner(conversation_id, crisis, sensitive)")
+      .eq("user_id", job.userId)
+      .eq("excluded", false)
+      .eq("turns.conversation_id", job.conversationId)
+      .eq("turns.crisis", false)
+      .eq("turns.sensitive", false)
+      .or("kind.neq.other,label.not.is.null")
+      .order("created_at", { ascending: false })
+      .limit(1),
+  ) as unknown as Row[];
+  return last ? { media_id: null, kind: last.kind, label: last.label, title: "", language: last.language, start_ms: null, end_ms: null, project: last.projects?.name ?? null, target: last.practice_targets?.name ?? null, measure: false } : null;
 }
 
 /** Shown once and stored nowhere. */
@@ -374,15 +414,17 @@ export async function findPiece(id: string, userId: string): Promise<(Creation &
   return { ...piece, block: row.block, tries: all.flatMap((item) => toCreation(item).tries).sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
-type Extra = { visits: Visit[]; numbers: Written["numbers"] };
+type Extra = { visits: Visit[]; numbers: Written["numbers"]; /** Earlier ones that go along with the reply as sound or picture. */ originals: (Original & { id: string })[] };
 
 const PRIVATE = "This is a private talk, so nothing from before is looked at.";
-const FORGETFUL = "They turned memory off in Settings, so nothing from before is looked at.";
+const FORGETFUL = "They turned memory off in Settings, so nothing from other talks is looked at.";
+const NO_ROOM = "Today's limit leaves too little to hear or see the earlier one again, so it is not attached. Go by the notes and measurements, and say so.";
+const GONE = "The earlier one could not be opened. It may have been deleted. Go by the notes and measurements, and say so.";
 
 /** Does what Astra asked for before replying. One thing going wrong becomes a result it can be honest about. */
-async function gather(job: Job, answer: Answer, send: Send): Promise<Extra & { results: object | null }> {
+async function gather(job: Job, answer: Answer, shared: Earlier[], send: Send): Promise<Extra & { results: object | null }> {
   const results: Record<string, unknown> = {};
-  const more: Extra = { visits: [], numbers: [] };
+  const more: Extra = { visits: [], numbers: [], originals: [] };
   const past = job.isPrivate ? PRIVATE : job.memoryOn ? null : FORGETFUL;
   const visit = async (work: Promise<Visit>) => {
     const done = await work;
@@ -401,12 +443,13 @@ async function gather(job: Job, answer: Answer, send: Send): Promise<Extra & { r
     if (past) results.earlier_talks = past;
     else await step("earlier_talks", "recalling", () => recall(job.userId, job.conversationId, answer.recall!), "Their earlier talks could not be searched right now.");
   }
+  let wanted = [...new Set(answer.originals.map((number) => shared[Math.round(number) - 1]))].filter((item) => item !== undefined);
   if (answer.measure || answer.compare) {
     const all = partsOf(job, answer);
     // They asked, so when no part was picked out it is all of it.
     const parts = all.some((part) => part.measure) ? all : all.map((part) => ({ ...part, measure: true }));
     let measured: Measured[] = [];
-    if (answer.measure || (!past && (await insightsOn(job.userId)))) {
+    if (answer.measure || (!job.isPrivate && (await insightsOn(job.userId)))) {
       await step("measurements", answer.compare ? "comparing" : "measuring", async () => {
         const found = await measure(job.media, parts, answer.transcript, job.means.until);
         measured = found.measured;
@@ -415,21 +458,45 @@ async function gather(job: Job, answer: Answer, send: Send): Promise<Extra & { r
         return measured.filter((item) => item.quality !== "unreliable").map(({ label, value, unit, quality }) => ({ label, value: Math.round(value * 10) / 10, unit, quality }));
       }, "It could not be measured right now.");
     }
-    if (answer.compare && past) results.compared = past;
+    // Memory is about other talks. This one can always be gone back to, unless it is private and nothing of it is kept.
+    if (answer.compare && job.isPrivate) results.compared = PRIVATE;
     else if (answer.compare) {
       await step("compared", "comparing", async () => {
-        const { result, numbers } = await sinceBefore(job, parts, measured);
+        const { result, numbers, mediaId } = await sinceBefore(job, parts, measured, wanted);
+        const found = mediaId && (await earlierOne(job.userId, mediaId, job.conversationId, job.zone));
+        if (found) wanted = [found];
         if (numbers.length > 0) more.numbers = numbers;
         else if (!answer.measure) more.numbers = [];
         return result;
       }, "It could not be compared right now.");
     }
   }
+  if (wanted.length > 0) {
+    await showing(send, "comparing", async () => {
+      const { originals, problem } = await bringBack(job, wanted);
+      more.originals = originals;
+      results.originals = problem ?? "They are attached.";
+    });
+  } else if (answer.originals.length > 0) results.originals = job.isPrivate ? PRIVATE : GONE;
   if (answer.think) {
     if (Object.keys(results).length === 0) send({ type: "stage", stage: "thinking" });
     results.thinking = "You asked for time to work this out. Take it now.";
   }
   return { ...more, results: Object.keys(results).length > 0 ? results : null };
+}
+
+/**
+ * The earlier ones themselves, as far as they are still there, fit in one request and today's money covers them. The same money
+ * is held back for them as for anything new.
+ */
+async function bringBack(job: Job, wanted: Earlier[]): Promise<{ originals: Extra["originals"]; problem: string | null }> {
+  const some = wanted.slice(0, Math.max(0, MOST_MEDIA - job.media.length));
+  if (some.length === 0) return { originals: [], problem: "There is no place left beside what is attached now. Go by the notes and measurements, and say so." };
+  if (!(await job.means.purse.room(holdFor([...job.media, ...some.map(surely)])))) return { originals: [], problem: NO_ROOM };
+  const originals = (
+    await Promise.all(some.map(async ({ id, line, ...item }) => fetchMedia(item).then((media) => [{ ...media, id, line }], (error) => (console.error("original", String(error)), []))))
+  ).flat();
+  return { originals, problem: originals.length === 0 ? GONE : originals.length < wanted.length ? `${originals.length} of the ${wanted.length} are attached. ${GONE}` : null };
 }
 
 /** What goes on the screen. Astra writes the steps, and every number comes from measuring. */

@@ -267,6 +267,32 @@ test("what was made is counted once, and never from something painful", async ()
   assert.equal(section(body, "learning").made.length, 1);
 });
 
+test("a made exercise stands with the music, moves when that is corrected, goes when it is deleted, and opening asks no AI", async () => {
+  const e = await guest();
+  s.more.push(e);
+  sql(`insert into users (id) values ('${e.id}') on conflict do nothing`);
+  const calls = async () => (await (await fetch(`${process.env.STAND_IN_URL ?? "http://127.0.0.1:4010"}/calls`)).json()).length;
+  const page = async () => (await e.call("patterns?period=week&zone=UTC")).body;
+  const played = seed(e, today, { kind: "instrument_practice", measured: { activity_seconds: 60 } });
+  // Asked for in the same talk, and nobody named what it was about.
+  const asked = uuid();
+  sql(`insert into turns (id, conversation_id, user_id, created_at, local_day, local_hour, request_text, transcript, reply, delivery) values ('${asked}', '${played.conversation}', '${e.id}', '${today}T00:00:09Z', '${today}', 0, 'an exercise please', '', 'a reply', '');
+    insert into activities (user_id, turn_id, kind) values ('${e.id}', '${asked}', 'other');
+    insert into creations (user_id, turn_id, position, root, version, block, state) values ('${e.id}', '${asked}', 0, gen_random_uuid(), 1, '{"type":"music","title":"One line","about":"","tempo":80,"beats":4,"key":"C","chords":[],"tracks":[{"name":"Melody","instrument":"piano","hand":null,"notes":[[60,0,1,80]]}],"from_recording":false}', '{}')`);
+  const before = await calls();
+  const first = await page();
+  assert.deepEqual(first.sections.map((item) => [item.kind, item.made.map((made) => made.title)]), [["instrument_practice", ["One line"]]]);
+  assert.equal(first.made.items.length, 1);
+  await e.call(`activities/${played.activity}`, "PATCH", { kind: "music_creation" });
+  assert.deepEqual((await page()).sections.map((item) => [item.kind, item.made.length]), [["music_creation", 1]]);
+  await e.call(`turns/${asked}`, "DELETE");
+  const without = await page();
+  assert.deepEqual([without.made, without.sections.map((item) => item.made.length)], [null, [0]]);
+  await e.call(`conversations/${played.conversation}`, "DELETE");
+  assert.equal((await page()).empty, true);
+  assert.equal(await calls(), before);
+});
+
 test("one person can never read or change another's things", async () => {
   const before = everything(a);
   const tries = [

@@ -20,7 +20,7 @@ const files = new Map();
 const calls = [];
 
 const base = {
-  observations: [], intent: "to talk", danger: null, country: null, sensitive: false, look_up: null, open_link: false, recall: null, compare: false, measure: false, think: false, adjust: null, make: null,
+  observations: [], intent: "to talk", danger: null, country: null, sensitive: false, look_up: null, open_link: false, recall: null, compare: false, originals: [], measure: false, think: false, adjust: null, make: null,
   delivery: "even", reply: "", written: null, transcript: "",
   activities: [], topics: [], memories: [], goals: [],
 };
@@ -69,6 +69,13 @@ function turn(text, kinds, seconds) {
   }
   if (has(/https?:/)) return { ...base, intent: "to find something out", open_link: true, activities: [part("general_question", "A page you sent")] };
   if (has(/remember when/)) return { ...base, intent: "to look back", recall: typed.replace(/.*remember when/, "").trim() || "before", activities: [part("personal_conversation", "Looking back")] };
+  // It picks from the list by its place, as Astra would pick by what it says.
+  const list = /To hear or see one again yourself[^]*/.exec(text)?.[0] ?? "";
+  const offered = [...list.matchAll(/^(\d+): (?:audio|video|image)/gm)].map((found) => Number(found[1]));
+  if (has(/hear the first again/)) return { ...base, intent: "to have the first one heard again", originals: offered.slice(0, 1) };
+  if (has(/hear number ninety/)) return { ...base, intent: "to have one heard again", originals: [90] };
+  if (has(/compare all takes/)) return { ...base, intent: "to look back", compare: true, originals: offered.slice(-3), activities: [part("singing", "Another take", { attachment: kinds.length ? 1 : null })] };
+  if (has(/say nothing about it/)) return { ...base, intent: "an exercise", reply: "Here is one line to repeat." };
   if (has(/compare/)) return { ...base, intent: "to look back", compare: true, observations: [note("The middle runs on without stopping", at(0.4), at(0.7))], activities: [part("instrument_practice", "Piano practice", { attachment: 1, piece: has(/new piece/) ? "Gymnopédie No. 1" : "clair de lune" })] };
   if (has(/work out/)) return { ...base, intent: "an answer they can rely on", think: true, activities: [part("general_question", "Working something out")] };
   if (has(/beatbox/)) return { ...base, intent: "to be heard", observations: kinds.length ? [note("A low thump, then two quick clicks", 0, at(0.4))] : [], reply: "That low thump at the start is the part I'd build on.", activities: [part("other", "Trying a new beat", { label: "Beatboxing", attachment: kinds.length ? 1 : null })] };
@@ -76,6 +83,8 @@ function turn(text, kinds, seconds) {
   if (has(/lost voice/)) return { ...base, reply: "First the good one. Then you hang up on me. This comes after it. And so does this.", delivery: "clear" };
   if (has(/no voice/)) return { ...base, reply: "This one I can say. This one is unsayable. And this one I can say again." , delivery: "clear" };
   if (has(/markdown/)) return { ...base, reply: "Here's **one** idea 🎉. Have a look at [the guide](https://example.com/guide) when you can. It's a *good* one." };
+  if (/what can (we|i|you) do/i.test(text)) return { ...base, reply: "We could learn something, make something, or just talk.",
+    written: { title: "Things to try", items: ["Teach me something interesting.", "Make me a little game.", "Help me practise English.", "Let's just have a conversation."] } };
   if (has(/steps/)) return { ...base, intent: "to learn it", delivery: "clear", reply: "Warm up slowly, then do the jump on its own. I've put the steps on your screen.", activities: [part("learning", "A warm-up")],
     written: { title: "A short warm-up", items: ["1. Hum down from a comfortable note, five times", "Sing the two notes of the jump, slowly", "Put the line back together"] } };
   if (has(/measure|how fast|tempo|bpm/)) {
@@ -127,6 +136,7 @@ function turn(text, kinds, seconds) {
 }
 
 const follow = (text) => {
+  if (/"originals":\[\d/.test(text) && !/"compared":/.test(text)) return { written: null, make: null, delivery: "even", reply: /the earlier one,/.test(text) ? "I listened to the earlier one again." : "I only have my notes of that one." };
   const results = JSON.parse(/Results: ([\s\S]*)$/.exec(text)[1]);
   const answer = followWith(results);
   return { written: null, make: null, ...answer };
@@ -135,8 +145,8 @@ const followWith = (results) => {
   if (results.page) return Array.isArray(results.page) ? { delivery: "clear", reply: `I read it. The page is called ${results.page[0].title}, and it says to take the hard part in short pieces.` } : { delivery: "even", reply: "I couldn't open that page. Could you paste the part you mean?" };
   if (results.earlier_talks) return { delivery: "even", reply: Array.isArray(results.earlier_talks) ? `I found it. On ${results.earlier_talks[0].date} you said: ${results.earlier_talks[0].they_said.slice(0, 80)}.` : "I can't find that in our earlier talks." };
   if (results.compared) {
-    const { earlier_one, measured } = results.compared;
-    if (!earlier_one) return { delivery: "even", reply: "I don't have an earlier one of this to set it against. This one runs on nicely through the middle." };
+    const { noticed, measured } = results.compared.earlier_ones?.at(-1) ?? {};
+    if (!noticed) return { delivery: "even", reply: "I don't have an earlier one of this to set it against. This one runs on nicely through the middle." };
     return { delivery: "clear", reply: Array.isArray(measured) ? `The middle doesn't stop any more. Last time there was a pause there. Your ${measured[0].label.toLowerCase()} went from ${measured[0].before} to ${measured[0].now}.` : "The middle doesn't stop any more. Last time there was a pause there." };
   }
   if (Array.isArray(results.measurements)) {

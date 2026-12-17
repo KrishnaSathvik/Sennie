@@ -140,7 +140,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .switch[aria-checked="true"] i::before { background: var(--bg); transform: translateX(20px); }
 
 /* Talk: one conversation, shown as messages, or as a ring during a call. Everything takes its own room, so nothing can cover anything else. */
-.talk { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.talk { container: talk / size; flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
 .ring-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
 .voice { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .peekbar { flex: none; display: flex; justify-content: center; }
@@ -163,6 +163,17 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .which { display: grid; max-width: 25em; margin: 14px auto 0; }
 .which p { grid-area: 1 / 1; text-wrap: balance; transition: opacity 0.2s; }
 .which [data-off="true"] { visibility: hidden; opacity: 0; }
+.suggest { display: flex; flex-wrap: wrap; gap: 8px; }
+.suggest button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 22px; font-size: 16px; font-weight: 500; line-height: 1.3; text-align: left; transition: background 0.2s, border-color 0.2s; }
+.suggest button:hover:not(:disabled) { background: var(--raise); border-color: var(--edge); }
+.suggest button:disabled { opacity: 0.5; }
+.suggest svg { flex: none; width: 20px; height: 20px; color: var(--soft); }
+.opener .suggest { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 380px; margin: 24px auto 0; }
+.opener .suggest button { width: 100%; min-height: 50px; gap: 10px; padding: 8px 12px 8px clamp(12px, 4.4vw, 24px); white-space: nowrap; }
+/* Above a phone's keyboard, or on its side, there is only room for the words and where to type. */
+@container talk (max-height: 430px) { .talk .opener .suggest { display: none; } .talk > .opener:has(.suggest) { padding-block: 4px; } }
+/* Sooner when a notice needs some of it too. */
+@container talk (max-height: 530px) { .opener:has(~ .foot .strip) .suggest { display: none; } }
 .time { font-family: var(--display); font-size: 30px; font-variant-numeric: tabular-nums; }
 .notes li { font-family: var(--display); font-size: 23px; line-height: 1.25; margin-top: 10px; animation: rise 0.5s both; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
@@ -195,12 +206,6 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .listen svg { width: 18px; height: 18px; }
 .you-said { margin: 40px 0 0 auto; width: fit-content; max-width: min(88%, 440px); background: var(--raise); border-radius: 20px 20px 6px 20px; padding: 12px 16px 14px 12px; display: grid; gap: 8px; overflow-wrap: anywhere; }
 .you-said > p { margin: 0 4px; white-space: pre-line; }
-/* Out of sight until the message is pointed at, tapped or reached with the keyboard. */
-.you-said { position: relative; }
-.you-said > .remove { position: absolute; right: 100%; top: 50%; width: 44px; height: 44px; margin-top: -22px; display: grid; place-items: center; border-radius: 12px; color: var(--soft); opacity: 0; pointer-events: none; transition: opacity 0.15s; }
-.you-said > .remove:hover { color: var(--ink); }
-.you-said[data-touched="true"] > .remove, .you-said > .remove:focus-visible { opacity: 1; pointer-events: auto; }
-@media (hover: hover) { .turn:hover > .you-said > .remove { opacity: 1; pointer-events: auto; } }
 .print { display: flex; align-items: center; gap: 10px; width: 340px; max-width: 100%; }
 .play { flex: none; width: 44px; height: 44px; border-radius: 50%; background: var(--ink); display: grid; place-items: center; color: var(--bg); transition: background 0.2s; }
 .play.on { background: var(--you); color: #1c1a14; }
@@ -223,9 +228,9 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .lilt-said .say + .say { margin-top: 0.6em; }
 .beside { margin-top: 20px; background: var(--card); border-radius: 20px; padding: 18px; display: grid; gap: 14px; overflow-wrap: anywhere; }
 .beside b { font-weight: 600; }
-.beside ul { display: grid; gap: 10px; margin-top: -4px; }
-.beside li { padding-left: 18px; position: relative; }
-.beside li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 6px; height: 6px; border-radius: 50%; background: var(--soft); }
+.beside ul:not(.suggest) { display: grid; gap: 10px; margin-top: -4px; }
+.beside ul:not(.suggest) li { padding-left: 18px; position: relative; }
+.beside ul:not(.suggest) li::before { content: ""; position: absolute; left: 2px; top: 0.6em; width: 6px; height: 6px; border-radius: 50%; background: var(--soft); }
 .beside dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 16px 20px; }
 .beside dt { color: var(--soft); font-size: 15px; }
 .beside dd { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
@@ -259,9 +264,10 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .made .seg button { flex: none; padding: 0 16px; }
 .made .btn { min-height: 48px; justify-self: start; }
 .made p + .btn { margin-top: 14px; }
-.waiting { grid-auto-flow: column; justify-content: start; align-items: center; gap: 14px; }
-.waiting > i { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--lilt); animation: turn 1s linear infinite; }
-@keyframes turn { to { transform: rotate(1turn); } }
+.waiting { gap: 6px; }
+.waiting p { color: var(--soft); }
+.waiting > i { display: block; height: 3px; margin-top: 12px; border-radius: 2px; background: linear-gradient(90deg, transparent, var(--you), var(--lilt), transparent) 0 0 / 40% 100% no-repeat var(--raise); animation: sweep 2.4s ease-in-out infinite alternate; }
+@keyframes sweep { to { background-position: 100% 0; } }
 .older { margin-top: 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; }
 .lilt-said > .link { margin-top: 8px; }
 
@@ -276,8 +282,8 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .speed span { display: block; font-variant-numeric: tabular-nums; }
 .speed input { min-height: 44px; }
 .parts { display: flex; flex-wrap: wrap; gap: 10px; }
-.parts button { min-height: 44px; padding: 0 16px; border-radius: 12px; border: 1px solid var(--edge); font-weight: 500; display: inline-flex; align-items: center; gap: 9px; color: var(--soft); opacity: 1; }
-.parts button[data-paint]::before { content: ""; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--edge); }
+.parts button { min-height: 44px; max-width: 100%; padding: 9px 16px; text-align: left; overflow-wrap: anywhere; border-radius: 12px; border: 1px solid var(--edge); font-weight: 500; display: inline-flex; align-items: center; gap: 9px; color: var(--soft); opacity: 1; }
+.parts button[data-paint]::before { content: ""; flex: none; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--edge); }
 .parts button[aria-pressed="true"] { background: var(--raise); border-color: var(--raise); color: var(--ink); }
 .parts button[aria-pressed="true"][data-paint]::before { background: var(--paint); border-color: var(--paint); }
 .parts button:not([data-paint])[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
@@ -405,7 +411,10 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .tuner > div i { position: absolute; top: 6px; bottom: 6px; width: 6px; margin-left: -3px; border-radius: 3px; background: var(--ink); transition: left 0.08s linear; }
 .tuner > div[data-good="true"] i { background: var(--talks); }
 .tuner small { display: flex; justify-content: space-between; color: var(--soft); font-size: 14px; }
-.sealed { width: 100%; max-height: 72dvh; border: 0; border-radius: 14px; background: var(--bg); display: block; }
+/* From edge to edge of its card, so what was made is not a box in a box. */
+.sealed { width: calc(100% + 40px); margin-inline: -20px; max-height: 72dvh; border: 0; background: none; display: block; }
+.made:has(> .sealed) { gap: 10px; }
+.made:has(> .sealed) header p { display: none; } /* It is open, so it speaks for itself. */
 
 .help { margin-top: 16px; background: var(--card); border: 1px solid var(--rim); border-radius: 20px; padding: 18px; }
 .help b { font-weight: 600; }
@@ -491,7 +500,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .seg [aria-pressed="true"] { background: light-dark(#fffdfa, #3a3a41); box-shadow: 0 1px 4px #11122a26; }
 .rowtop { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .waiting-page { margin-top: 36px; display: grid; gap: 20px; }
-.waiting-page i, .waiting { display: block; border-radius: 20px; background: var(--raise); height: 120px; animation: wait 1.4s infinite alternate; }
+.waiting-page i { display: block; border-radius: 20px; background: var(--raise); height: 120px; animation: wait 1.4s infinite alternate; }
 .waiting-page i:nth-of-type(1) { height: 56px; max-width: 420px; }
 .waiting-page i:nth-of-type(3) { height: 260px; }
 @keyframes wait { to { opacity: 0.45; } }
@@ -534,7 +543,6 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .sums:last-child { border: 0; }
 .daycard .rows { margin-top: 4px; max-height: 320px; overflow-y: auto; }
 .daycard .rows li:last-child { border: 0; }
-.daycard .waiting { margin: 12px 0; height: 88px; border-radius: 12px; }
 .calendar { align-self: start; padding-top: 26px; }
 .weeks { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, auto); grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; max-width: 520px; }
 .weeks > span { position: relative; aspect-ratio: 1; }
@@ -580,7 +588,7 @@ input[type="range"] { accent-color: var(--ink); width: 100%; min-height: 44px; m
 .flow [data-band="1"] { stroke: light-dark(#e0723e, #f39468); }
 .flow [data-band="2"] { stroke: light-dark(#9a82d2, #bca8ee); }
 /* Gives way when there is little height, as above a phone's keyboard. */
-.ribbon { display: block; width: min(100%, 560px); height: clamp(0px, 100dvh - var(--keyboard, 0px) - 440px, 168px); margin: 0 auto 4px; }
+.ribbon { display: block; width: min(100%, 560px); height: clamp(0px, 100dvh - var(--keyboard, 0px) - 560px, 168px); margin: 0 auto 4px; }
 .ribbon path { vector-effect: non-scaling-stroke; animation: drift 9s ease-in-out infinite alternate; }
 .ribbon stop { stop-color: light-dark(#9a82d2, #bca8ee); transition: stop-color 0.6s; }
 .ribbon stop:first-child { stop-color: light-dark(#e0723e, #f39468); }
@@ -848,6 +856,11 @@ td.soft { font-weight: 400; white-space: normal; }
 @media (max-width: 559px) {
   .top:has(.kept) .talks { min-width: 44px; justify-content: center; }
   .top:has(.kept) .talks span { display: none; } /* The picture says it, and the choice beside it stays in the middle. */
+}
+@media (max-width: 379px) {
+  .opener .suggest { gap: 8px; margin-inline: -8px; }
+  .opener .suggest button { gap: 7px; padding: 8px 4px 8px 10px; font-size: 15px; }
+  .opener .suggest svg { width: 18px; height: 18px; }
 }
 @media (max-width: 599px) {
   .heading .seg { display: flex; width: 100%; }

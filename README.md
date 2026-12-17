@@ -2,59 +2,116 @@
 
 **See. Listen. Create. Together.**
 
-Sennie is an AI companion you can talk to, play music for and share your world with.
+Sennie is an AI companion you can show things to. Play it a recording, film what you are making, rehearse a talk, or just speak. It listens to and looks at the original, talks with you about it, and can turn what it noticed into something you can use.
 
-Not everything is easy to explain through a text box. Sometimes it's easier to speak, play a few notes or show someone what you're working on. Sennie is built around that idea.
-
-![Sennie's landing page](screenshots/landing.png)
-
-## What you can do
-
-- **Talk.** Have a live conversation, send a recording or type a message. It is all one conversation.
-- **Listen.** Share music, singing or speech, and get feedback on what was actually played or said.
-- **Show.** Share photos and short videos of what you're working on.
-- **Create.** Make music, quizzes, diagrams, calculators and small interactive pages together.
-- **Explore.** Learn something new, practice a language or look something up on the web.
-- **Patterns.** Look back at your activities, creations and practice over time.
+### [Try it at www.sennie.app](https://www.sennie.app/)
 
 No account needed to begin.
 
+![Sennie's landing page](screenshots/landing.png)
+
+## Why Sennie?
+
+Some things are hard to put into a text box. What is that noise outside? Does this story work when I read it aloud? What are those hands actually doing with the paper?
+
+To ask most assistants, you first have to turn the sound or the movement into words, and the words leave out the part you were asking about. Voice assistants help with speech, but often keep only a transcript: the pause, the tone and the birds in the background are gone.
+
+Sennie lets you bring the thing itself.
+
+## Who is it for?
+
+Anyone with something easier to share than to describe.
+
+| In | For example |
+|---|---|
+| **Everyday life** | Ask what is going on in a recording or a video, cook along, look something up, or talk the day through |
+| **Learning** | Turn a clip into steps, practice a language out loud, or get a quiz, flash cards, a diagram or a graph |
+| **Creativity** | Show a painting, a dance, a story or a piece of music in progress, and talk about what to try next |
+| **Practice** | Rehearse a talk, a reading or an interview, hear what stood out, and look back at how it went |
+
+## See it work
+
+These are real conversations with GPT-6.3 Astra from our own tests, opened in the app. Nothing in them was prepared or rewritten.
+
 <table>
   <tr>
-    <td width="50%"><img src="screenshots/voice.png" alt="A live call with Sennie: the ring, what is being said, and Mute and End below"><br><b>Live conversation</b></td>
-    <td width="50%"><img src="screenshots/music.png" alt="A short two-handed piano piece shown as sheet music"><br><b>Music and creativity</b></td>
+    <td width="50%" valign="top"><img src="screenshots/sounds.png" alt="Sennie describes an outdoor recording in order: birds, two loud vehicles passing, and quiet in between"><br><b>Sounds, not only speech.</b> A minute outdoors with no words in it, described in order. It says what it cannot be sure of.</td>
+    <td width="50%" valign="top"><img src="screenshots/storytelling.png" alt="Sennie gives feedback on a story read aloud"><br><b>How something is said.</b> Feedback on a story read aloud, tied to particular lines.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="screenshots/photo.png" alt="Sennie responding to a photo of a lake painting"><br><b>Visual understanding</b></td>
-    <td width="50%"><img src="screenshots/patterns.png" alt="The Patterns page with example data: a short look back, active days, conversations, recorded practice and activity over time"><br><b>Patterns</b></td>
+    <td valign="top"><img src="screenshots/origami.png" alt="Sennie turns a video of paper folding into six steps"><br><b>Watching what hands do.</b> A folding video without a word in it, turned into steps, ending where the clip ends.</td>
+    <td valign="top"><img src="screenshots/dance.png" alt="Sennie explains how a Kathak dancer's movements follow the music"><br><b>Movement and sound together.</b> Where a Kathak dancer's turns and stillness meet the music.</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="screenshots/presentation.png" alt="Sennie gives feedback on a conference talk"><br><b>A talk, heard and seen.</b> Feedback on the words, the voice, the posture and the slides.</td>
+    <td valign="top"><img src="screenshots/guitar.png" alt="Sennie makes a short guitar exercise after watching a guitar video"><br><b>From a video to something playable.</b> An exercise made from what it noticed in a guitar performance.</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="screenshots/live-call.png" alt="A live call with Sennie, with a button to open the quiz it has just made"><br><b>Made during a live call.</b> Asked for out loud, ready to open while the call goes on.</td>
+    <td valign="top"><img src="screenshots/live-quiz.png" alt="The listening quiz that was made during the call, with one chord answered"><br><b>And it works.</b> The same quiz, opened and answered.</td>
   </tr>
 </table>
 
-<sub>Real screens, with test conversations and example data. Painting: <i>Lake George</i> by John Frederick Kensett, public domain, The Met.</sub>
+<sub>The caller in the live call was a synthetic voice reading fixed lines, not a person. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
+
+## What makes it different
+
+- **The original goes to the model.** Sound and video reach Astra as sound and video, not as a transcript or a written description.
+- **It does something with what it noticed.** A reply can come with sheet music you can play, a quiz, a chart, a recipe, a checklist, a file or a small interactive page, right in the conversation.
+- **One conversation, any way in.** Type, record, add a photo or video, or have a live call. There are no modes to choose.
+- **It says what it has.** To compare two recordings by ear, both must be in front of it. If the earlier one was deleted or cannot be fetched, it says so.
+- **Numbers are measured.** Tempo, pitch and pauses come from audio analysis, not from a language model's impression.
 
 ## Built with GPT-6.3 Astra
 
-Astra is the intelligence behind Sennie. It takes in the original audio, images and video along with the text, and decides how to respond. There are no modes to pick: Astra chooses whether to talk, give feedback, search the web or make something you can use.
+Astra is the core of Sennie. For each message it receives the original audio, video, photos and text together, and in one structured answer it:
+
+- **understands** speech, music, other sounds, pictures and what happens over time in a video,
+- **decides** what would help: a reply, a web search, another listen to something from earlier, a measurement, or something on screen,
+- **creates** the content, such as notes, questions or a formula, which the app checks and turns into something that works,
+- **notices** what you were doing, for Patterns, and what is worth remembering when memory is on.
+
+Other OpenAI models have narrow jobs. GPT-Live listens and talks in a live call and hands what needs more thought to Astra. Smaller models read replies aloud, draw pictures and watch calls for signs of danger.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    you["You<br/>voice, sound, photos, video, text"] --> sennie["Sennie"]
-    sennie <--> astra["GPT-6.3 Astra<br/>understands, decides, creates"]
-    sennie <--> live["GPT-Live<br/>real-time voice"]
-    sennie --> out["A reply, or something<br/>you can play and use"]
+    you["You<br/>voice, sound, photos,<br/>video, text"] --> app["Sennie<br/>Next.js, React, TypeScript"]
+    app <--> engine["Conversation engine<br/>context, limits, safety"]
+    engine <-- "original media" --> astra["GPT-6.3 Astra<br/>native audio, video_read"]
+    app <-- "WebRTC" --> live["GPT-Live<br/>real-time voice"]
+    live <--> engine
+    engine <--> web["Context.dev<br/>web research"]
+    engine --> blocks["Checked interactive content"]
+    blocks --> app
+    engine <--> data[("Supabase<br/>sign-in, PostgreSQL, files")]
+    data --> queue[["Durable queue"]]
+    queue --> worker["Media worker<br/>FFmpeg, Basic Pitch, Silero VAD"]
+    worker --> data
+    data --> patterns["Patterns<br/>calculated, no AI"]
+    patterns --> app
 ```
 
-In a live call, GPT-Live does the listening and talking, and hands what needs more thought to Astra. Smaller dedicated OpenAI models read replies aloud, draw pictures and watch calls for signs of danger. Measurements such as tempo and pitch come from signal processing, not from a language model.
+- **Live conversations** run over WebRTC, so talking feels immediate. The server follows along, asks Astra when it matters, and saves what was said as text, unless the conversation is private.
+- **Measurements** are made by a worker that sleeps until there is a recording, and tries again if a job fails. Estimates are marked, and unreliable numbers are not shown.
+- **Memory** is a list of notes you can read, edit, delete or switch off.
+- **Patterns** is a page about what you did and made. It is calculated from what was saved, without asking any AI, and gives no scores. Recordings are compared only when they were measured the same way, on different days, and their length never counts as progress.
+- **Spending** is limited for each person, each network and the whole app. The most a request could cost is set aside before it starts, and what was not used is given back.
 
 More in [How Sennie works](docs/ARCHITECTURE.md).
 
-## Technology
+## Tested with the real model
 
-Next.js, React and TypeScript · GPT-6.3 Astra and OpenAI APIs · Context.dev for web search · Supabase · Vercel · FFmpeg, Basic Pitch and Silero VAD
+We ran 23 test cases with GPT-6.3 Astra on openly licensed recordings and videos, with what is in each clip written down beforehand. Most answers were right and useful. Some were not: it added opinions to someone's spoken thoughts, gave recipe amounts the video never mentioned, and once claimed to compare two recordings by ear when it had only one. That last one is fixed and tested again. The other two are known limits.
 
-## Privacy
+[What was tested, what went wrong, and what is still unproven](docs/TESTING.md)
 
-Start as a guest, or sign in with an email to keep your conversations across devices. Memory and recording measurements can be turned off. Private conversations stay out of your history, memory and Patterns, but are still sent to OpenAI to be answered. [What is kept, and for how long](docs/ARCHITECTURE.md#what-is-kept)
+## Privacy and safety
+
+Start as a guest, or add an email to open your conversations anywhere. You can turn memory and measuring off, export your data, and delete everything. Private conversations stay out of your history, memory and Patterns, though they are still sent to OpenAI to be answered. There are no ads or analytics trackers. [What is kept, and for how long](docs/ARCHITECTURE.md#what-is-kept)
+
+Sennie is an early release and can be wrong, so check anything that matters. It is not therapy, a doctor or an emergency service.
 
 ## Getting started
 
@@ -63,22 +120,39 @@ You need Node 26, Docker, the [Supabase CLI](https://supabase.com/docs/guides/lo
 ```bash
 npm install
 npm run db                    # local Supabase
-cp .env.example .env.local    # then fill it in
-npm run worker                # measures recordings
+cp .env.example .env.local    # then fill it in, see Development
+npm run worker                # measures recordings, in its own terminal
 npm run dev                   # http://localhost:3001, uses real AI and costs money
 ```
 
 `npm run dev:test` runs the app with free prepared answers instead. Settings, tests and deployment are in [Development](docs/DEVELOPMENT.md).
 
+## Documentation
+
+- [How Sennie works](docs/ARCHITECTURE.md): models, messages, calls, data, limits
+- [Testing](docs/TESTING.md): the real-model tests and the free ones
+- [Development](docs/DEVELOPMENT.md): running, testing and deploying it
+
 ## GPT-6.3 Astra Challenge
 
-Built for the [GPT-6.3 Astra Challenge](https://www.producthunt.com/contests/gpt-6-3-astra-challenge) on Product Hunt, to explore a more natural way of interacting with AI through sound, sight and creativity.
-
-Sennie is an early release. Replies and measurements can be wrong, so check anything that matters. It is not therapy, a doctor or a crisis service.
+Built for the [GPT-6.3 Astra Challenge](https://www.producthunt.com/contests/gpt-6-3-astra-challenge) on Product Hunt.
 
 Made by Krishna.
 
 ## Credits
+
+**Clips in the screenshots.** Each was shortened for the tests. The pictured frames keep the licence of their source, and the people in them have no connection with Sennie.
+
+| Screenshot | Source | By | Licence |
+|---|---|---|---|
+| Sounds | [Geneva, Le Viaduc de la Jonction](https://archive.org/details/aporee_69723_81190) | Peter Ha | [Public domain](https://creativecommons.org/publicdomain/mark/1.0/) |
+| Storytelling | [The Book of Stories for the Storyteller](https://archive.org/details/stories_storyteller_1202_librivox), story 30 | LibriVox | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| Origami | [OrigamiCrane](https://commons.wikimedia.org/wiki/File:OrigamiCrane.ogv) | Tavin | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| Dance | [Vishvadeep performing Kathak at Khajuraho Dance Festival 2026](https://commons.wikimedia.org/wiki/File:Vishvadeep_performing_Kathak_at_Khajuraho_Dance_Festival_2026_001.webm) | Suyash Dwivedi | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Presentation | [Climate Resilience through Knowledge, Wikimania Nairobi](https://commons.wikimedia.org/wiki/File:Climate_Resilience_through_Knowledge_-_Lightning_Talk_-_Wikimania_Day_3_-_Nairobi.webm) | Christopher Liberty | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Guitar | [Satie, Gymnopédie no. 1, played by Michael Laucke](https://commons.wikimedia.org/wiki/File:Satie_Gymnopedie_no.1_...Classical_Guitar_played_by_Michael_Laucke_(360p).webm) | Mlaucke | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+
+**In the app**
 
 - Piano sound: [Salamander Grand Piano](https://archive.org/details/SalamanderGrandPianoV3) by Alexander Holm, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), twelve notes converted to MP3.
 - Note detection: [Basic Pitch](https://github.com/spotify/basic-pitch-ts) by Spotify. Speech detection: [Silero VAD](https://github.com/snakers4/silero-vad). Sheet music: [abcjs](https://www.abcjs.net).

@@ -1,6 +1,6 @@
 # How Sennie works
 
-The technical side of [Sennie](../README.md): which model does what, what happens to a message and a call, what is kept, and what it cannot do yet. To run it yourself, see [Development](DEVELOPMENT.md).
+The technical side of [Sennie](../README.md): which model does what, what happens to a message and a call, what is kept, and what it cannot do yet. What has been tried with the real models is in [Testing](TESTING.md). To run it yourself, see [Development](DEVELOPMENT.md).
 
 ## Overview
 
@@ -12,7 +12,7 @@ flowchart TB
     end
 
     subgraph app["Next.js server"]
-        turn["One message<br/>limits, safety rules"]
+        turn["One message<br/>limits, safety rules,<br/>earlier recordings"]
         livecall["One live call<br/>watches, saves, hangs up"]
         context["Conversation context<br/>recent and relevant earlier messages"]
         make["Making things<br/>validates every block"]
@@ -20,9 +20,11 @@ flowchart TB
     end
 
     subgraph openai["OpenAI"]
-        astra["GPT-6.3 Astra<br/>understands, decides, writes"]
+        astra["GPT-6.3 Astra<br/>native audio and pictures,<br/>video_read for video"]
         live["GPT-Live<br/>listens and talks in a call"]
         voice["Realtime API<br/>reads a reply on request"]
+        guard["GPT-5.6 Luna<br/>watches a call for danger"]
+        images["GPT Image<br/>draws pictures"]
     end
 
     web["Context.dev<br/>web search and pages"]
@@ -47,6 +49,8 @@ flowchart TB
     ui <-- "sound, both ways" --> live
     live <-- "words and questions" --> livecall
     livecall -- "what matters" --> turn
+    livecall --> guard
+    make --> images
     turn -- "a reply to read" --> voice
     voice -- "speech" --> turn
     turn -- "streams words, and speech on request" --> ui
@@ -66,7 +70,7 @@ flowchart TB
 
 1. The browser uploads the recording or photo straight to private storage, then sends the message.
 2. The server checks the daily limits and sets aside the most the message could cost, so a limit cannot be passed halfway.
-3. Astra receives the original media, the recent messages, a few relevant earlier messages of the same conversation and, when memory is on, relevant notes and earlier conversations. It answers, or first asks for a search, an earlier conversation or a measurement.
+3. Astra receives the original media, the recent messages, a few relevant earlier messages of the same conversation and, when memory is on, relevant notes and earlier conversations. It also gets a list of what you shared earlier, in words. It answers, or first asks for a search, an earlier conversation, an earlier recording or a measurement.
 4. The words appear as they are written. If you tap **Listen**, each sentence goes to the Realtime API, and what the voice says it spoke is compared with the text before it is played.
 5. If something should be made, a separate request makes it while you keep talking.
 6. A normal conversation is saved. If numbers would serve what you were doing, the recording is queued and the worker is woken for it. A failed measurement is tried again twice, and a check every five minutes finds whatever was left behind. A private one is not saved, and its media is deleted.
@@ -96,12 +100,51 @@ flowchart TB
 
 Astra does the understanding, the deciding and the writing:
 
-- **It hears and sees the original.** Audio, photos and video go to the model directly. It notes what it noticed before it answers.
+- **It hears and sees the original.** Audio and photos are part of the request itself. Video is uploaded for the request, read with OpenAI's hosted `video_read` tool, picture and sound together, and removed afterwards. Astra notes what it noticed, and when, before it answers.
 - **It decides what the moment needs.** In one structured answer it says what you seem to want, whether to search the web, look back, measure or think longer first, and whether something on screen would help. There are no modes to pick and no keyword rules.
 - **It creates.** A second request turns a short brief into music, a quiz, a calculator or another block. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
 - **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is fixed in code.
 
-Other models have narrower jobs. In a live call, GPT-Live (`gpt-live-1.1`) does the listening and talking, so that it feels immediate. It answers small talk by itself and hands everything that matters to Astra: facts, making something, looking back, and anything that sounds like danger. `gpt-5.6-luna` reads along during a call and only looks for danger. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads a written reply aloud when you ask, and adds no words of its own. `gpt-image-2.6-flare` draws pictures. Numbers such as tempo and pitch come from signal processing, never from a language model.
+Other models have narrower jobs. In a live call, GPT-Live (`gpt-live-1.1`) does the listening and talking, so that it feels immediate. It answers small talk by itself and hands everything that matters to Astra: facts, making something, looking back, and anything that sounds like danger. `gpt-5.6-luna` reads along during a call and only looks for danger and painful subjects. The OpenAI Realtime API (`gpt-realtime-2.1-mini`) reads a written reply aloud when you ask, and adds no words of its own. `gpt-image-2.6-flare` draws pictures. Tempo, pitch and timing come from audio analysis, never from a language model. Speaking pace divides the words in Astra's transcript by the measured time, so it is an estimate.
+
+## Comparing recordings
+
+Having notes about a recording is not the same as hearing it, and a model that has only the notes can still sound as if it did. So the two are kept apart:
+
+1. Each request says what is really attached. That sentence is written by the same code that attaches the media, so it cannot say anything else.
+2. Earlier recordings, photos and videos are listed in words, with a number each: up to eight from this conversation and, with memory on, four from others. Astra can ask for one by its number. There are no keywords that trigger this.
+3. The server looks again at whether it still exists, belongs to this person and may be used. Nothing comes back from a deleted or private conversation, from one about danger or a painful subject, or from an activity someone left out of Patterns. With memory off, only the same conversation counts.
+4. The money for hearing it again is set aside first. If today's limit does not cover it, the comparison uses the notes and measurements, and Sennie says so.
+
+## Measuring recordings
+
+Numbers come from a separate media worker, because measuring takes longer than a web request should.
+
+- **FFmpeg** decodes the file, **Silero VAD** finds speech and pauses, and **Basic Pitch** finds notes, from which tempo and steadiness are worked out. Speaking pace divides the words in Astra's transcript by the measured time.
+- Each number is marked as measured, estimated or unreliable. Estimates are labelled, and unreliable ones are not shown or compared.
+- Jobs wait in a durable queue in PostgreSQL. A job is tried up to three times, and doing it twice changes nothing. On Vercel the worker sleeps until it is called, and a check every five minutes picks up what was left behind.
+
+## Patterns
+
+Patterns is calculated from saved activities, counts and measurements. Opening it asks no AI anything.
+
+- Astra names the activity when a message is answered. You can correct that name, and the page follows.
+- Two recordings are compared only for the same thing, measured the same way. A change over time needs different days, so several takes in one evening are not shown as progress. How long a recording lasts is shown, but never as progress.
+- What Sennie made stands with the activity it was made for, and goes when its message or conversation is deleted.
+- There are no scores and no verdicts.
+
+## Interactive content
+
+Astra returns data, such as notes, questions, a formula or rows, and the app draws and plays it. Each kind has a schema and its own checks, for example that a quiz has the answer it calls right. What fails is not shown, and you can ask for it again.
+
+Kinds: sheet music with playback and MIDI, WAV and print, chord shapes, a tuner, quizzes, flash cards, checklists, recipes, graphs with sliders, charts, tables, timelines, diagrams, marks on a photo, pictures, files, and small pages that Astra writes as HTML. Those pages run in a sealed frame that can reach neither the app nor the network.
+
+## Limits and cost
+
+- **Held before it is spent.** Before each paid request, the database sets aside the most it could cost, based on the length of the media and the allowed answer. What was not used is given back when the message is done. Two requests at once cannot pass the limit together.
+- **Daily limits** for each person, each network address and the whole app. The defaults are $0.50, $4 and $10. The public site allows $1 for each person.
+- **At once:** one request for each person and five for everyone.
+- **Prompt caching** covers only Sennie's own fixed instructions. What you say and share is never written to that cache.
 
 ## Long conversations
 
@@ -130,28 +173,16 @@ A private conversation's recording is deleted after the reply. If a reply fails,
 
 Sennie has no ads and no analytics trackers.
 
-## What has been tested, and known limits
+## Known limits
 
-Sennie is an early version, and not everything has had the same amount of testing.
+What was tried with the real models, what went wrong and what is unproven is in [Testing](TESTING.md). Beyond that:
 
-**Working, and tried with the real models in a small number of test talks:** voice and text conversation, audio, photo and short video understanding, web research, music exercises, quizzes, checklists, calculators, memory and private conversations.
-
-**Working, but less proven:**
-
-- Live calls are new. They work with the real models, but that has been tried in only a few short calls with a synthesized voice, not yet with many people, accents or noisy rooms.
-- The long-conversation context has so far been tested with the free stand-in, not yet with the real models.
-- The voice that reads written replies aloud has been checked on short samples, mostly in English.
-- Chords, some drawn blocks and small interactive pages have mostly been tested with prepared answers.
+- It can mishear, misread and be wrong, and it sometimes adds a plausible detail without saying that it is its own. Check anything that matters.
+- Recordings can be five minutes long and videos one minute. One message can have four of them.
+- The video tool has no setting for detail or frame rate. Sennie can ask Astra to look at a moment more closely, not raise the quality.
 - Note detection misses notes, above all in chords and under speech. Sennie shows what it could make out and gives no score.
-- Measurements marked "estimated" are estimates.
-
-**Known limits:**
-
-- Recordings can be five minutes long and videos one minute.
-- It has been tested in desktop and phone-sized browsers, not yet on real phones.
 - Picking earlier messages in a long conversation works by matching words, so it can miss something said in other words.
-- A file you added but had not sent is lost if the page reloads. Sennie says so, and you add it again.
-- A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.015 to $0.02, or $0.065 when nobody has used Sennie for half an hour and its instructions have to be read in full. The default daily limit of $0.50 a person is used up in well under ten minutes.
-- In a call, only what is handed to Astra can become a memory, an activity or something on screen. Small talk is kept as text only. The saved text of those answers is what Astra wrote, and the voice may say it in slightly different words.
 - Music belongs in a recording, not in a call. Sound in a call is cleaned up for speech.
-- It can mishear, misread and be wrong. Check anything that matters.
+- In a call, only what is handed to Astra can become a memory, an activity or something on screen. Small talk is kept as text only. The saved text of those answers is what Astra wrote, and the voice may say it in slightly different words.
+- A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.015 to $0.02, or $0.065 when nobody has used Sennie for half an hour and its instructions have to be read in full.
+- A file you added but had not sent is lost if the page reloads. Sennie says so, and you add it again.

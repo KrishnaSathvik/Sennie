@@ -7,7 +7,7 @@ import { Clip } from "@/components/Clip";
 import { Ribbon, Strings } from "@/components/Flow";
 import { Help, HelpLink } from "@/components/Help";
 import { AddSheet, ChatBar, countOf } from "@/components/Composer";
-import { BackIcon, CloseIcon, DownIcon, EndIcon, LockIcon, MicIcon, MutedIcon, OpenLockIcon } from "@/components/icons";
+import { BackIcon, CameraIcon, CloseIcon, DownIcon, EndIcon, GameIcon, LockIcon, MicIcon, MutedIcon, NoteIcon, OpenLockIcon, SparkIcon } from "@/components/icons";
 import { Ring, type RingMode } from "@/components/Ring";
 import { Confirm, Sheet } from "@/components/Sheet";
 import { Shell } from "@/components/Shell";
@@ -322,6 +322,8 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
   const staged = !isEmpty(unsent);
   const ready = unsent.text.trim() !== "" || unsent.media.length > 0;
 
+  /** Nothing is on its way, so a tapped suggestion can go at once. */
+  const open = !busy && !stuck && !talk.waiting && live.state === "off" && !recordingElsewhere;
   const blocked = !staged
     ? null
     : stuck
@@ -358,14 +360,15 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
     save(place.current, unsent);
     onAdopt(conversation.current);
   }
-  function send() {
+  /** Sends what is put together, or only these words. Then what is put together stays for the next message. */
+  function send(words?: string) {
     if (performance.now() - halted.current < SLIP) return;
     quiet();
     setNotice("");
     adopt();
-    setUnsent(NOTHING);
+    if (words === undefined) setUnsent(NOTHING);
     follow.current = "latest";
-    void talk.submit(unsent);
+    void talk.submit(words === undefined ? unsent : { ...NOTHING, text: words });
   }
   // Other buttons take the place of the one that stops a reply. A second tap on it, or one just as the reply ends, must not start a call or send again.
   const freed = useRef(-Infinity);
@@ -585,12 +588,8 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
                         onCame={() => setComing(null)}
                         onAgain={(item) => void lookAgain(item)}
                         onMake={() => start(turn)}
+                        onAsk={open ? (words) => send(words) : undefined}
                         onChange={(next) => setTurns((list) => list.map((item) => (item.id === next.id ? next : item)))}
-                        onDelete={(gone) => {
-                          const files = turns.find((item) => item.id === gone)?.media.map((item) => item.id) ?? [];
-                          setUnsent((now) => ({ ...now, look: now.look.filter((item) => !files.includes(item.id)) }));
-                          setTurns((list) => list.filter((item) => item.id !== gone));
-                        }}
                       />
                     </div>
                   );
@@ -633,7 +632,7 @@ function Talk({ hidden, id, forced, onAdopt, onAgain }: { hidden: boolean; id: s
             <p>Check your connection and open it again.</p>
           </div>
         ) : !call ? (
-          empty && loaded === "done" ? <Opener hidden={hidden} /> : null
+          empty && loaded === "done" ? <Opener hidden={hidden} free={open} onAsk={(words) => send(words)} onShow={() => setSheet("add")} onPlay={tapMic} /> : null
         ) : peek ? null : (
           <section className="voice" aria-label="Live call">
             <div className="scene">
@@ -899,8 +898,14 @@ function newest(turns: Turn[]) {
   return [...found.values()].reverse();
 }
 
+/** These are sent as they stand. The other two only open the microphone or the ways to add something. */
+const ASKED = [
+  { icon: <GameIcon />, name: "Make a game", words: "Make a game" },
+  { icon: <SparkIcon />, name: "Surprise me", words: "Surprise me with something" },
+];
+
 /** The same for everyone: someone else may be looking at the screen, so nothing from before shows here. */
-function Opener({ hidden }: { hidden: boolean }) {
+function Opener({ hidden, free, onAsk, onShow, onPlay }: { hidden: boolean; free: boolean; onAsk: (words: string) => void; onShow: () => void; onPlay: () => void }) {
   return (
     <div className="opener">
       <Ribbon quiet={hidden} />
@@ -910,6 +915,19 @@ function Opener({ hidden }: { hidden: boolean }) {
         <p data-off={hidden}>Talk, play, show me something, or let’s create something together.</p>
         <p data-off={!hidden}>This conversation won’t appear in your history, memory or Patterns.</p>
       </div>
+      <ul className="suggest" aria-label="Ways to start">
+        {[
+          { icon: <NoteIcon />, name: "Hear me play", act: onPlay },
+          { icon: <CameraIcon />, name: "Look at this", act: onShow },
+          ...ASKED.map(({ icon, name, words }) => ({ icon, name, act: () => onAsk(words) })),
+        ].map(({ icon, name, act }) => (
+          <li key={name}>
+            <button type="button" disabled={!free} onClick={act}>
+              {icon} {name}
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

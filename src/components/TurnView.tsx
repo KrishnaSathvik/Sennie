@@ -5,8 +5,8 @@ import Link from "next/link";
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { Clip } from "@/components/Clip";
 import { Help } from "@/components/Help";
-import { CloseIcon, DownIcon, EditIcon, SpeakIcon, StopIcon } from "@/components/icons";
-import { CorrectSheet, DeleteSheet } from "@/components/TurnSheets";
+import { DownIcon, EditIcon, SpeakIcon, StopIcon } from "@/components/icons";
+import { CorrectSheet } from "@/components/TurnSheets";
 import { Units } from "@/components/Units";
 import { nameOf } from "@/lib/activities";
 import type { Pace } from "@/lib/client/pace";
@@ -15,6 +15,7 @@ import { write } from "@/lib/client/session";
 import type { Saying } from "@/lib/client/spoken";
 import type { Making } from "@/lib/client/use-made";
 import { clock, timeLabel } from "@/lib/client/when";
+import { canBeAsked } from "@/lib/suggestions";
 import type { Activity, Media, Observation, Source, Turn, Written } from "@/lib/types";
 
 // Most talks never need these, so they are fetched when the first one does.
@@ -24,25 +25,18 @@ const Waiting = dynamic(() => import("@/components/made/Made").then((file) => fi
 const LONG = 420;
 const NAMES = { image: "photo", video: "video", audio: "recording" };
 
-type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Sennie looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; /** Its words are still coming in. */ pace?: Pace; onCame?: () => void; onAgain: (item: Media) => void; onMake: () => void; onChange: (turn: Turn) => void; onDelete: (id: string) => void };
+type Props = { turn: Turn; hidden: boolean; making?: Making; /** What Sennie looked at again for this reply, and when it was first shared. */ looked: { item: Media; at: string }[]; listen: React.ReactNode; /** Its words are still coming in. */ pace?: Pace; onCame?: () => void; onAgain: (item: Media) => void; onMake: () => void; /** Says one of the lines Sennie suggested. Left out while nothing can be sent. */ onAsk?: (text: string) => void; onChange: (turn: Turn) => void };
 
 /** One thing they said or showed, and what Sennie answered. Nothing of a private talk is stored, so there is nothing to change on it. */
-export function TurnView({ turn, hidden, making, looked, listen, pace, onCame, onAgain, onMake, onChange, onDelete }: Props) {
+export function TurnView({ turn, hidden, making, looked, listen, pace, onCame, onAgain, onMake, onAsk, onChange }: Props) {
   const [shown, setShown] = useState<"heard" | "sources" | null>(null);
   const [correcting, setCorrecting] = useState<Activity | null>(null);
-  const [touched, setTouched] = useState(false);
-  const [removing, setRemoving] = useState(false);
   const toggle = (panel: "heard" | "sources") => setShown(shown === panel ? null : panel);
   const sound = turn.media.every((item) => item.kind === "audio");
 
   return (
     <article className="turn" aria-label={`At ${timeLabel(turn.createdAt)}`}>
-      <div className="you-said" data-touched={touched} onClick={hidden ? undefined : () => setTouched(!touched)}>
-        {hidden ? null : (
-          <button className="remove" type="button" aria-haspopup="dialog" aria-label={`Delete this message from ${timeLabel(turn.createdAt)}`} onClick={(event) => (event.stopPropagation(), setRemoving(true))}>
-            <CloseIcon />
-          </button>
-        )}
+      <div className="you-said">
         {turn.media.map((item) => (
           <div key={item.id}>
             <Clip media={item} name={item.kind === "image" ? "the photo you showed" : item.kind === "video" ? "your video" : "your recording"} />
@@ -61,7 +55,7 @@ export function TurnView({ turn, hidden, making, looked, listen, pace, onCame, o
       </div>
       <div className="lilt-said">
         {pace ? <Arriving text={turn.reply} pace={pace} onCame={onCame} /> : <Say text={turn.reply} />}
-        {turn.written ? <Beside written={turn.written} /> : null}
+        {turn.written ? <Beside written={turn.written} onAsk={onAsk} /> : null}
         {turn.made.map((item) => (
           <Made key={item.id} item={item} />
         ))}
@@ -103,7 +97,6 @@ export function TurnView({ turn, hidden, making, looked, listen, pace, onCame, o
           onSaved={(saved) => onChange({ ...turn, activities: turn.activities.map((item) => (item.id === saved.id ? saved : item)) })}
         />
       ) : null}
-      {removing ? <DeleteSheet turnId={turn.id} onClose={() => setRemoving(false)} onDeleted={() => onDelete(turn.id)} /> : null}
     </article>
   );
 }
@@ -127,7 +120,8 @@ export function Listen({ turn, saying, disabled, onSay, onStop }: { turn: Turn; 
 }
 
 /** What is easier to read than to hear: the steps, and numbers that were measured. */
-export function Beside({ written: { title, items, numbers } }: { written: Written }) {
+export function Beside({ written: { title, items, numbers }, onAsk }: { written: Written; onAsk?: (text: string) => void }) {
+  const choices = canBeAsked({ title, items });
   return (
     <div className="beside">
       {numbers.length > 0 ? (
@@ -147,9 +141,17 @@ export function Beside({ written: { title, items, numbers } }: { written: Writte
       {items.length > 0 ? (
         <>
           {title ? <b>{title}</b> : null}
-          <ul>
+          <ul className={choices ? "suggest" : undefined}>
             {items.map((item, index) => (
-              <li key={index}>{item}</li>
+              <li key={index}>
+                {choices ? (
+                  <button type="button" disabled={!onAsk} onClick={() => onAsk?.(item)}>
+                    {item.replace(/\.$/, "")}
+                  </button>
+                ) : (
+                  item
+                )}
+              </li>
             ))}
           </ul>
         </>

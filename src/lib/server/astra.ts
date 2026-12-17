@@ -6,6 +6,7 @@ import { astraCost, astraMost, costOf, FILE_MOST, fileCost, MAKE_MOST, PICTURE_M
 import { DANGERS } from "@/lib/help";
 import { MODELS, UNCACHED } from "@/lib/server/models";
 import { FILE_PROMPT, makePrompt } from "@/lib/server/prompts/make";
+import type { Earlier } from "@/lib/server/earlier";
 import { within, type Means } from "@/lib/server/money";
 import { followUpPrompt, listenPrompt } from "@/lib/server/prompts/tasks";
 import { openai } from "@/lib/server/services";
@@ -33,6 +34,7 @@ const answerSchema = z.object({
   open_link: z.boolean(),
   recall: z.string().nullable(),
   compare: z.boolean(),
+  originals: z.array(z.number()),
   measure: z.boolean(),
   think: z.boolean(),
   adjust: z
@@ -69,6 +71,8 @@ export type Making = z.infer<typeof makeSchema>;
 export type Delivery = z.infer<typeof delivery>;
 
 export type Attachment = { kind: MediaKind; type: string; seconds: number; bytes: Buffer; /** Shared earlier in this talk. They chose it to be looked at once more. */ again?: boolean };
+/** An earlier one that Sennie asked to hear or see again, with which one it is in words. */
+export type Original = Attachment & { line: string };
 
 export type Background = {
   when: string;
@@ -82,6 +86,8 @@ export type Background = {
   before: { you: string; lilt: string }[];
   /** Things Sennie made that are on their screen, one numbered line each. */
   shown: string[];
+  /** What they shared earlier whose sound or picture can be fetched again. Sennie has only notes of it until then. */
+  shared: Earlier[];
   /** How things are in the app now, already in words. */
   now?: string;
   /** They are talking in a live call, and another voice says the reply to them. */
@@ -134,43 +140,70 @@ export async function listen(
     earlierTalk(background.earlier, background.before),
     onTheScreen(background.shown),
     nothingLeft(background.full),
+    background.shared.length > 0 && `They shared these earlier. Here you have only your notes and what was said, not the sound or picture. To hear or see one again yourself, give its number in originals:\n${background.shared.map((item, index) => `${index + 1}: ${item.line}`).join("\n")}`,
     attempt && `They just recorded a try. ${attempt}`,
     ...attachments.map((item, index) => `Attachment ${index + 1}: ${item.kind}${item.seconds ? `, ${item.seconds.toFixed(1)} seconds` : ""}${item.again ? `. Not new: they shared it earlier in this talk and want you to ${item.kind === "audio" ? "listen to" : "look at"} it again now. Answer from it, and leave it out of transcript and activities` : ""}`),
+    attachments.length === 0 && "Nothing is attached: there is no sound or picture in this request.",
     inCall(background.live),
     typed ? `They ${background.live ? "said" : "typed"}: ${typed}` : "They typed nothing. Take it from the attachments.",
   ];
-  const uploaded: string[] = [];
+  const { content, cleanUp } = await attached(attachments, means.until);
   try {
-    const content: object[] = [{ type: "input_text", text: known.filter(Boolean).join("\n\n") }];
-    for (const item of attachments) {
+    // Hosted video cannot share a request with our own tools, so what Sennie wants to do first is a set of fields, not tools.
+    return await ask("turn", listenPrompt(), [{ type: "input_text", text: known.filter(Boolean).join("\n\n") }, ...content], answerSchema, onText, means, { media: attachments, effort: "low", most: astraMost("listen", spokenSeconds(attachments)) });
+  } finally {
+    await cleanUp();
+  }
+}
+
+/** The sound and pictures themselves, as a request carries them. Videos are put at OpenAI first, and removed by `cleanUp`. */
+async function attached(items: Attachment[], until: AbortSignal): Promise<{ content: object[]; cleanUp: () => Promise<unknown> }> {
+  const uploaded: string[] = [];
+  const cleanUp = () => Promise.all(uploaded.map((id) => openai(`files/${id}`, null, { method: "DELETE" }).catch((error) => console.error("file", String(error)))));
+  const content: object[] = [];
+  try {
+    for (const item of items) {
       const inline = () => `data:${item.type};base64,${item.bytes.toString("base64")}`;
       if (item.kind === "audio") content.push({ type: "input_audio", audio_url: inline() });
       else if (item.kind === "image") content.push(photo(inline()));
       else {
-        const id = await upload(item, means.until);
+        const id = await upload(item, until);
         uploaded.push(id);
         content.push({ type: "input_video_reference", execution: "server", file_id: id });
       }
     }
-    // Hosted video cannot share a request with our own tools, so what Sennie wants to do first is a set of fields, not tools.
-    return await ask("turn", listenPrompt(), content, answerSchema, onText, means, { media: attachments, effort: "low", most: astraMost("listen", spokenSeconds(attachments)) });
-  } finally {
-    await Promise.all(uploaded.map((id) => openai(`files/${id}`, null, { method: "DELETE" }).catch((error) => console.error("file", String(error)))));
+  } catch (error) {
+    await cleanUp();
+    throw error;
   }
+  return { content, cleanUp };
 }
 
-export function replyWith(
+/** What is really in the request, said by the same code that puts it there, so that it cannot be otherwise. */
+const inThisRequest = (now: Attachment[], originals: Original[]) =>
+  originals.length > 0
+    ? [
+        "Attached to this request, for you to hear or see yourself:",
+        ...now.map((item, index) => `Attachment ${index + 1}: ${item.kind}, what they ${item.again ? "chose to show you again" : "just shared"}.`),
+        ...originals.map((item, index) => `Attachment ${now.length + index + 1}: the earlier one, ${item.line}.`),
+        "Nothing else is here as sound or picture. Of anything else you have only notes and measurements.",
+      ].join("\n")
+    : "No sound or picture is attached to this request. Of what they just shared you have your own notes. Of anything earlier you have only the notes and measurements in the results, so you cannot say that you heard or saw the two side by side.";
+
+export async function replyWith(
   typed: string,
   answer: Answer,
   results: object,
   background: Background,
   onText: (json: string) => void,
   means: Means,
+  /** What they just shared, and the earlier ones to set beside it. Both or neither. */
+  { now, originals }: { now: Attachment[]; originals: Original[] } = { now: [], originals: [] },
 ): Promise<z.infer<typeof followUpSchema>> {
   // Astra itself says when something needs thought. Several results at once do too.
   const long = answer.think || Object.keys(results).length > 1;
   const { observations, intent, transcript, activities, look_up, recall, adjust, make, danger, sensitive } = answer;
-  const asked = { open_link: answer.open_link, compare: answer.compare, measure: answer.measure };
+  const asked = { open_link: answer.open_link, compare: answer.compare, originals: answer.originals, measure: answer.measure };
   const text = [
     background.now,
     background.help,
@@ -181,14 +214,18 @@ export function replyWith(
     inCall(background.live),
     `They ${background.live ? "said" : "typed"}: ${typed || "(nothing)"}`,
     `Your notes: ${JSON.stringify({ observations, intent, danger, sensitive, transcript, activities, look_up, recall, adjust, make, ...asked })}`,
+    inThisRequest(now, originals),
     `Results: ${JSON.stringify(results)}`,
   ];
-  return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }], followUpSchema, onText, means, {
+  const media = originals.length > 0 ? [...now, ...originals] : [];
+  const { content, cleanUp } = await attached(media, means.until);
+  return ask("reply", followUpPrompt(), [{ type: "input_text", text: text.filter(Boolean).join("\n\n") }, ...content], followUpSchema, onText, means, {
+    media,
     effort: long ? "medium" : "low",
     most: astraMost(long ? "long reply" : "reply"),
     // In danger nobody should wait long: after this, plain words written beforehand are spoken.
     patience: danger ? 20_000 : undefined,
-  });
+  }).finally(cleanUp);
 }
 
 /** Writes the things for the screen. `known` is everything it may use, already in words. */

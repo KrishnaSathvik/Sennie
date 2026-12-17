@@ -3,6 +3,7 @@ import type { ActivityKind } from "@/lib/activities";
 import { formatMetric, showFirst, METRICS } from "@/lib/metrics";
 import { basisOf, compare, type HistoryActivity, type HistoryTurn } from "@/lib/patterns";
 import { db, must } from "@/lib/server/db";
+import type { Earlier } from "@/lib/server/earlier";
 import { insightsOn, readTurnsById } from "@/lib/server/patterns";
 import type { Measurement, MediaKind, Written } from "@/lib/types";
 
@@ -24,6 +25,7 @@ export function numbersOf(measured: Measured[]): Numbers {
 
 type Known = {
   turn_id: string;
+  media_id: string | null;
   kind: ActivityKind;
   language: string | null;
   projects: { id: string; name: string } | null;
@@ -32,25 +34,33 @@ type Known = {
 
 const same = (a: string | null, b: string | undefined) => a !== null && a.toLowerCase() === b?.toLowerCase();
 
-/** The last time they shared the same thing: what was noticed then, and what the measurements say changed. */
+export type Compared = { result: object | string; numbers: Numbers; /** The recording or picture it was held against, when it was found by its name and not chosen. */ mediaId: string | null };
+
+/**
+ * What was noticed in an earlier one, and what the measurements say changed. The earlier ones are those Astra chose, or else the
+ * last time they shared the same named thing. These are notes and numbers only: the sound or picture itself is attached elsewhere.
+ */
 export async function sinceBefore(
-  turn: { id: string; userId: string; media: { id: string; kind: MediaKind; seconds: number }[] },
+  turn: { id: string; userId: string; conversationId: string; memoryOn: boolean; media: { id: string; kind: MediaKind; seconds: number }[] },
   parts: Part[],
   measured: Measured[],
-): Promise<{ result: object | string; numbers: Numbers }> {
-  const none = { result: "There is no earlier one of the same thing to compare with.", numbers: [] };
+  chosen: Earlier[] = [],
+): Promise<Compared> {
+  const none = { result: "There is no earlier one of the same thing to compare with. It may never have been shared here, or they deleted it or left it out.", numbers: [], mediaId: null };
   const named = parts.filter((part) => part.target || part.project || part.language);
-  if (named.length === 0) return none;
-  const known = must(
-    await db()
+  if (named.length === 0 && chosen.length === 0) return none;
+  const query = db()
       .from("activities")
-      .select("turn_id, kind, language, projects(id, name), practice_targets(id, name, reference_media_id)")
+      .select("turn_id, media_id, kind, language, projects(id, name), practice_targets(id, name, reference_media_id), turns!inner(conversation_id)")
       .eq("user_id", turn.userId)
       .eq("excluded", false)
       .in("kind", named.map((part) => part.kind))
       .order("created_at", { ascending: false })
-      .limit(300),
-  ) as unknown as Known[];
+      .limit(300);
+  // With memory off, only this talk is looked at.
+  const rows = must(await (turn.memoryOn ? query : query.eq("turns.conversation_id", turn.conversationId))) as unknown as Known[];
+  // Something looked at once more is not an earlier one of itself.
+  const known = rows.filter((row) => !turn.media.some((item) => item.id === row.media_id));
 
   const now: HistoryActivity[] = parts.map((part, index) => {
     const project = known.find((row) => same(part.project, row.projects?.name))?.projects ?? null;
@@ -76,24 +86,32 @@ export async function sinceBefore(
     const theirs = basisOf({ ...row, project: row.projects, target: row.practice_targets && { ...row.practice_targets, referenceMediaId: null } });
     return bases.some((basis) => basis.key === theirs?.key);
   });
-  if (!last) return none;
+  const ids = chosen.length > 0 ? [...new Set(chosen.map((item) => item.turnId))] : last ? [last.turn_id] : [];
+  if (ids.length === 0) return none;
 
-  const [[before], noticed] = await Promise.all([
-    insightsOn(turn.userId).then((insights) => readTurnsById(turn.userId, insights, [last.turn_id])),
-    db().from("observations").select("description").eq("turn_id", last.turn_id).order("created_at").then(must),
+  const [found, notes] = await Promise.all([
+    insightsOn(turn.userId).then((insights) => readTurnsById(turn.userId, insights, ids)),
+    db().from("observations").select("turn_id, description").in("turn_id", ids).order("created_at").then(must) as Promise<{ turn_id: string; description: string }[]>,
   ]);
-  if (!before) return none;
+  if (found.length === 0) return none;
   const current: HistoryTurn = { id: turn.id, conversationId: "", at: new Date().toISOString(), day: "", typed: false, call: null, apart: false, topics: [], media: turn.media, activities: now, moments: [], sources: [] };
-  const rough = new Set([...now, ...before.activities].flatMap((activity) => activity.measurements.filter((item) => item.quality === "estimated").map((item) => item.metric)));
-  const numbers = (compare(before, current)?.rows ?? [])
-    .filter((row) => row.metric !== "activity_seconds")
-    .slice(0, NUMBERS_SHOWN)
-    .map((row) => ({ label: row.label, value: formatMetric(row.metric, row.latest), before: formatMetric(row.metric, row.first), rough: rough.has(row.metric) }));
+  const against = (before: HistoryTurn): Numbers => {
+    const rough = new Set([...now, ...before.activities].flatMap((activity) => activity.measurements.filter((item) => item.quality === "estimated").map((item) => item.metric)));
+    return (compare(before, current)?.rows ?? [])
+      .slice(0, NUMBERS_SHOWN)
+      .map((row) => ({ label: row.label, value: formatMetric(row.metric, row.latest), before: formatMetric(row.metric, row.first), rough: rough.has(row.metric) }));
+  };
+  const all = found.sort((a, b) => a.at.localeCompare(b.at)).map((before) => ({ before, numbers: against(before) }));
   return {
     result: {
-      earlier_one: { date: before.at.slice(0, 10), noticed: (noticed as { description: string }[]).map((row) => row.description) },
-      measured: numbers.length > 0 ? numbers.map(({ label, value, before: was, rough }) => ({ label, before: was, now: value, estimated: rough })) : "Nothing could be measured in both.",
+      earlier_ones: all.map(({ before, numbers }) => ({
+        date: before.at.slice(0, 10),
+        noticed: notes.filter((row) => row.turn_id === before.id).map((row) => row.description),
+        measured: numbers.length > 0 ? numbers.map(({ label, value, before: was, rough }) => ({ label, before: was, now: value, estimated: rough })) : "Nothing could be measured in both.",
+      })),
     },
-    numbers,
+    // Beside the reply there is room for one earlier value, so it is the latest.
+    numbers: all.at(-1)!.numbers,
+    mediaId: chosen.length > 0 ? null : (last?.media_id ?? null),
   };
 }

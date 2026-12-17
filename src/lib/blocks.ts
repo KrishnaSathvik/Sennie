@@ -217,7 +217,7 @@ function fit(draft: Draft, given: Given): Block {
         notes.sort((a, b) => a[1] - b[1] || a[0] - b[0]);
         const kept = notes.slice(0, room);
         room -= kept.length;
-        return { ...track, name: text(track.name, 30), notes: kept };
+        return { ...track, name: text(track.name, 60), notes: kept };
       });
       const sounding = tracks.filter((track) => track.notes.length > 0);
       must(sounding.length > 0, "no notes");

@@ -7,9 +7,17 @@ import "./globals.css";
 const display = Hedvig_Letters_Serif({ subsets: ["latin"], weight: "400", variable: "--font-display", display: "swap" });
 const body = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], variable: "--font-body", display: "swap" });
 
+const title = "Sennie. See. Listen. Create. Together.";
+const description = "An AI companion you can talk to, play music for and share your world with. Learn something new, create together, or simply have a conversation.";
+/** What a shared link shows. */
+const picture = { url: "/og.png", width: 1200, height: 630, alt: "Sennie. Some things are better shared than typed. An AI companion for your everyday curiosity." };
+
 export const metadata: Metadata = {
-  title: "Sennie. See. Listen. Create. Together.",
-  description: "An AI companion you can talk to, play music for and share your world with. Learn something new, create together, or simply have a conversation.",
+  metadataBase: new URL("https://www.sennie.app"),
+  title,
+  description,
+  openGraph: { type: "website", siteName: "Sennie", title, description, images: [picture] },
+  twitter: { card: "summary_large_image", title, description, images: [picture] },
 };
 
 export const viewport: Viewport = {

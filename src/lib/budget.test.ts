@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { astraCost, astraMost, costOf, MEDIA_SECONDS, OverLimit, Purse, voiceMost } from "./budget.ts";
+import { astraCost, astraMost, costOf, holdFor, MEDIA_SECONDS, OverLimit, Purse, surely, voiceMost } from "./budget.ts";
 import { Refused } from "./refused.ts";
 
 const report = (microUsd: number) => ({ service: "x", input: 1, output: 1, microUsd });
@@ -55,14 +55,15 @@ test("the longest things that can be sent still fit in a person's day", () => {
   const text = 19_500 + 3500; // The instructions and the shape of an answer.
   for (const kind of ["audio", "video"] as const) {
     const seconds = MEDIA_SECONDS[kind];
-    assert.ok(costOf({ fixed: text, free: 12_000, media: [{ kind, seconds }], most: astraMost("listen", seconds) }) < 450_000, kind);
+    assert.ok(costOf({ fixed: text, free: 12_000, media: [{ kind, seconds }], most: astraMost("listen", seconds)[0] }) < 450_000, kind);
   }
 });
 test("more bytes, sound, pictures and words to write all cost more", () => {
-  const plain = costOf({ fixed: 3000, free: 200, media: [], most: 1000 });
-  assert.equal(plain, (1000 + 100) * 10 + 1000 * 40);
-  assert.ok(costOf({ fixed: 3000, free: 200, media: [{ kind: "image", seconds: 0 }], most: 1000 }) >= plain + 30_000);
-  assert.ok(costOf({ fixed: 3000, free: 200, media: [{ kind: "audio", seconds: 60 }], most: 1000 }) >= plain + 12_000);
+  const plain = costOf({ fixed: 3500, free: 200, media: [], most: 1000 });
+  // Our own words as if written to the cache. Theirs never are.
+  assert.equal(plain, 1000 * 10 + 100 * 8 + 1000 * 40);
+  assert.ok(costOf({ fixed: 3500, free: 200, media: [{ kind: "image", seconds: 0 }], most: 1000 }) >= plain + 24_000);
+  assert.ok(costOf({ fixed: 3500, free: 200, media: [{ kind: "audio", seconds: 60 }], most: 1000 }) >= plain + 9600);
 });
 test("enough room to say something slowly, and never more than the service takes", () => {
   assert.ok(voiceMost("Hello there, how are you today?") > 31 * 1.6);
@@ -78,5 +79,25 @@ test("an answer costs what each part of it costs: new, read back from the cache,
   assert.equal(usage({ cached_tokens: 0, cache_write_tokens: 300_000 }, 300_000), 300_000 * 20 + 6000);
 });
 test("what is held back covers the dearest an answer can cost", () => {
-  for (const tokens of [100, 10_000, 100_000]) assert.ok(costOf({ fixed: 0, free: tokens * 2, media: [], most: 100 }) >= astraCost({ input_tokens: tokens, output_tokens: 100, input_tokens_details: { cache_write_tokens: tokens } }));
+  // Our own words at 3.5 letters a token or more, all written to the cache, and theirs at 2 bytes a token or more, none of it.
+  for (const own of [1000, 5000]) for (const theirs of [100, 10_000, 100_000]) {
+    const real = astraCost({ input_tokens: own + theirs, output_tokens: 100, input_tokens_details: { cache_write_tokens: own } });
+    assert.ok(costOf({ fixed: own * 3.5, free: theirs * 2, media: [], most: 100 }) >= real);
+  }
+});
+test("what real requests cost was covered by what is held back for them", () => {
+  // Seen on 16 December 2026: 19,395 letters of our own words were 4,988 tokens, and one look over a video with its sound about 2,500.
+  assert.ok(19_395 / 3.5 >= 4988);
+  const video = [{ kind: "video" as const, seconds: 38 }];
+  const held = holdFor(video);
+  const most = astraCost({ input_tokens: 5388 + 2500 + 1500, output_tokens: 831, input_tokens_details: { cache_write_tokens: 5388 } });
+  assert.ok(held > most * 2, "room for a second, closer look");
+  assert.ok(held < 300_000, `${held} for 38 seconds`);
+});
+test("an earlier recording sent along is held back for like a new one", () => {
+  const one = [{ kind: "audio" as const, seconds: 100 }];
+  assert.ok(holdFor([...one, ...one]) >= holdFor(one) + 100 * 20 * 8);
+  // Its length is only believed once it was measured here.
+  assert.deepEqual(surely({ kind: "audio", seconds: 1, checked: false, bytes: 75_000 }), { kind: "audio", seconds: 100 });
+  assert.deepEqual(surely({ kind: "audio", seconds: 1, checked: true, bytes: 75_000 }), { kind: "audio", seconds: 1 });
 });

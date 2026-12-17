@@ -1,4 +1,5 @@
-import { ACTIVITY_KINDS, ACTIVITY_LABELS, nameOf, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
+import { ACTIVITY_KINDS, ACTIVITY_LABELS, FAMILY_OF, nameOf, PRACTICE_KINDS, type ActivityKind } from "./activities.ts";
+import type { BlockType } from "./blocks.ts";
 import { addDays } from "./dates.ts";
 import { eligible, formatMetric, METRICS, showFirst, type MetricDefinition } from "./metrics.ts";
 import { madeIn, practiceIn, type MadeRecord } from "./practice.ts";
@@ -268,11 +269,11 @@ export function basisOf(activity: Pick<HistoryActivity, "kind" | "language" | "p
   return project ? make("project", project.id, project.name) : null;
 }
 
-function comparableMetrics(kind: ActivityKind, basis: Basis): MetricDefinition[] {
-  if (basis.type === "target") return eligible(kind);
-  // Two clips from one project can be any length, so their length says nothing.
-  return eligible(kind).filter((metric) => !metric.needsTarget && metric.id !== "activity_seconds");
-}
+/** How long a recording is, or how long someone spoke in it, says when they pressed stop and not how it went. It is shown beside a recording, never as a change. */
+const LENGTHS = ["activity_seconds", "speech_seconds"];
+
+const comparableMetrics = (kind: ActivityKind, basis: Basis): MetricDefinition[] =>
+  eligible(kind).filter((metric) => !LENGTHS.includes(metric.id) && (basis.type === "target" || !metric.needsTarget));
 
 /** The recording to play for one turn, or null when there is nothing to hear. */
 const heardIn = (items: Item[]) => items.find((item) => timed(item.media))?.media?.id ?? null;
@@ -424,7 +425,9 @@ function separateStats(kind: ActivityKind, turns: Item[][]): Widget[] {
 function evidence(kind: ActivityKind, items: Item[]): Widget[] {
   const measured = items.filter((item) => timed(item.media) && usable(item.activity).length > 0);
   const groups = [...bases(measured).values()].map(byTurn);
-  const together = groups.filter((turns) => turns.length > 1);
+  // Takes made one after the other on one day are tries, not progress, so a change needs another day.
+  const overDays = (turns: Item[][]) => turns[0][0].turn.day !== turns[turns.length - 1][0].turn.day;
+  const together = groups.filter(overDays);
   const newest = (turns: Item[][]) => turns[turns.length - 1][0].turn;
   together.sort((a, b) => byTime(newest(b), newest(a)));
   const widgets = together.slice(0, GROUPS_SHOWN).flatMap((turns): Widget[] => {
@@ -434,7 +437,7 @@ function evidence(kind: ActivityKind, items: Item[]): Widget[] {
   });
   if (!RECORDED_KINDS.includes(kind) || byTurn(measured).length < 2) return widgets;
   const alone = [
-    ...groups.filter((turns) => turns.length === 1).map((turns) => turns[0]),
+    ...groups.filter((turns) => !overDays(turns)).flat(),
     ...byTurn(measured.filter((item) => !basisOf(item.activity))),
   ].sort((a, b) => byTime(b[0].turn, a[0].turn));
   return [...widgets, ...separateStats(kind, alone)];
@@ -543,16 +546,37 @@ const entriesOf = (items: Item[]) =>
       rough: isRough(parts),
     }));
 
+const MUSICAL: readonly BlockType[] = ["music", "tone", "frets"];
+
 /** Only kinds that were really used get a section, the most used first. */
 export function buildSections({ turns: all, goals, made }: History, starts: string, ends: string, measured = true, sessionsShown = SESSIONS_SHOWN): PatternSection[] {
   const turns = all.filter((turn) => turn.day >= starts && turn.day <= ends && counts(turn)).sort(byTime);
-  const named = turns.flatMap(itemsOf);
+  // A message nobody could name is part of the talk it was said in, and only a thing of its own when that talk holds nothing else.
+  const every = turns.flatMap(itemsOf);
+  const bare = ({ activity, media }: Item) => activity.kind === "other" && !activity.label && !activity.title && !media;
+  const known = new Set(every.filter((item) => !bare(item)).map((item) => item.turn.conversationId));
+  const named = every.filter((item) => !bare(item) || !known.has(item.turn.conversationId));
   const items = [...named, ...smallTalk(turns, named)].sort((a, b) => byTime(a.turn, b.turn));
   const groups = groupBy(items, (item) => groupOf(item.activity));
   const names = [...groups.keys()].sort((a, b) => placeOf(a) - placeOf(b) || a.localeCompare(b));
   const itemsIn = groupBy(items, (item) => item.turn.id);
   const placed = (turnId: string) => itemsIn.get(turnId) ?? [];
   const moments = turns.flatMap((turn) => turn.moments);
+  const turnOf = new Map(turns.map((turn) => [turn.id, turn]));
+
+  /**
+   * What a made thing belongs to: what its message was about. Asking for an exercise is not playing, so such a message can have
+   * no section, or say nothing about itself. Then it is what they were doing in that talk before, and for music only something musical.
+   */
+  const homeOf = ({ turnId, block }: MadeRecord): string | undefined => {
+    const turn = turnOf.get(turnId);
+    const named = [...placed(turnId).map((item) => item.activity), ...(turn?.activities.filter((activity) => !activity.excluded) ?? [])].map(groupOf);
+    const own = named.find((group) => group !== "other" && groups.has(group));
+    if (own || !turn) return own;
+    const musical = MUSICAL.includes(block.type);
+    const before = items.filter((item) => item.turn.conversationId === turn.conversationId && byTime(item.turn, turn) < 0 && groupOf(item.activity) !== "other" && (!musical || FAMILY_OF[item.activity.kind] === "music"));
+    return before.length ? groupOf(before[before.length - 1].activity) : named.find((group) => groups.has(group));
+  };
 
   return names
     .map((group): PatternSection => {
@@ -595,7 +619,7 @@ export function buildSections({ turns: all, goals, made }: History, starts: stri
         rough: isRough(mine),
         sessions,
         latest: inTurns[0][0].turn.at,
-        made: practiceIn(made.filter((item) => placed(item.turnId)[0] && groupOf(placed(item.turnId)[0].activity) === group), starts, ends, measured)?.items ?? [],
+        made: practiceIn(made.filter((item) => homeOf(item) === group), starts, ends, measured)?.items ?? [],
         widgets: [
           { type: "stats", items: stats(kind, sessions, mine) },
           ...evidence(kind, mine),
