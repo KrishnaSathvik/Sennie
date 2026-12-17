@@ -13,6 +13,8 @@ const ABOUT: { id: LegalId; name: string; href: string }[] = [
   { id: "contact", name: "Contact", href: "mailto:hello@tekrislabs.com" },
 ];
 
+const PRODUCT_HUNT = "https://www.producthunt.com/products/sennie?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-sennie";
+
 const elsewhere = (event: React.MouseEvent) => event.metaKey || event.ctrlKey || event.shiftKey;
 
 export function Landing() {
@@ -60,6 +62,12 @@ export function Landing() {
               </a>
             ))}
           </nav>
+          <a className="hunt" href={PRODUCT_HUNT} target="_blank" rel="noopener noreferrer" aria-label="Sennie on Product Hunt, opens in a new tab">
+            {["light", "dark"].map((theme) => (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img key={theme} className={theme} src={`/product-hunt/${theme}`} alt="Find us on Product Hunt" width={185} height={40} loading="lazy" />
+            ))}
+          </a>
           <p>
             <span>Made by Krishna.</span> <span>Powered by GPT-6.3 Astra</span>
           </p>

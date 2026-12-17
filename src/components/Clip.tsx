@@ -61,7 +61,9 @@ function Frame({ media, name, big }: { media: Media; name: string; big?: boolean
       ([entry]) => {
         if (!entry.isIntersecting) return;
         near.disconnect();
-        link(media.id).then((found) => active && setUrl(found), () => active && setFailed(true));
+        // Already playing from a tapped time: loading it again here would put it back to the start.
+        const opened = () => box.current?.querySelector("video")?.hasAttribute("src");
+        link(media.id).then((found) => active && !opened() && setUrl(found), () => active && !opened() && setFailed(true));
       },
       { rootMargin: "300px" },
     );

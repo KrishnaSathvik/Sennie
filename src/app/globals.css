@@ -757,6 +757,14 @@ td.soft { font-weight: 400; white-space: normal; }
 .landing footer a { min-height: 44px; padding-inline: 12px; display: grid; place-items: center; color: inherit; text-decoration: none; }
 .landing footer a:hover { color: var(--ink); text-decoration: underline; }
 .landing footer span { white-space: nowrap; }
+.landing footer .hunt { width: fit-content; margin: 2px auto 8px; padding: 0; border-radius: 8px; }
+.hunt .dark { display: none; }
+:root[data-theme="dark"] .hunt .dark { display: block; }
+:root[data-theme="dark"] .hunt .light { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .hunt .dark { display: block; }
+  :root:not([data-theme="light"]) .hunt .light { display: none; }
+}
 /* Takes the room that is left, whatever the screen, and the sphere is as large as fits in it. */
 .frequency { --most: 400px; container-type: size; display: grid; place-items: center; margin: 4px 0 20px; transition: transform 0.36s cubic-bezier(0.6, 0, 0.8, 0.4); }
 .frequency canvas { display: block; width: min(92cqw, 100cqh, var(--most)); aspect-ratio: 1; animation: show 1s; }
@@ -795,6 +803,7 @@ td.soft { font-weight: 400; white-space: normal; }
   .landing .easy { margin-top: 14px; }
   .landing footer { margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
   .landing footer nav { margin-left: -12px; }
+  .landing footer .hunt { margin: 0; flex: none; }
 }
 /* A phone on its side: side by side as well, only smaller. */
 @media (min-width: 560px) and (max-width: 959px) and (max-height: 520px) {
@@ -808,6 +817,9 @@ td.soft { font-weight: 400; white-space: normal; }
   .landing .easy { display: inline-block; margin: 8px 0 0; }
   .landing footer { margin-top: 0; display: flex; justify-content: space-between; align-items: center; }
   .landing footer nav { margin-left: -12px; }
+  .landing footer .hunt { margin: 0; flex: none; }
+  .landing footer { gap: 10px; }
+  .hunt img { width: 139px; height: 30px; }
 }
 .doc { max-width: 680px; margin: 0 auto; padding: 24px 24px 72px; }
 .doc h1 { font-size: clamp(36px, 8.6vw, 52px); line-height: 1.04; margin: 24px 0 16px; }

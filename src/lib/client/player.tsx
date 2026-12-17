@@ -57,18 +57,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const current = () => element.current === sound;
       const start = at ?? 0;
       let place = start;
+      let opened = false; // A video that was already showing says it is at 0 while it opens again. That is not where it should start.
       setPlaying({ mediaId, elapsed: start, failed: false });
       sound.ontimeupdate = () => {
-        if (!current()) return;
+        if (!current() || !opened) return;
         place = sound.currentTime;
         setPlaying({ mediaId, elapsed: place, failed: false });
       };
       sound.onended = () => current() && stop();
       sound.onpause = () => current() && !sound.ended && stop();
+      sound.onloadedmetadata = () => {
+        if (!current()) return;
+        if (place > 0) sound.currentTime = place;
+        opened = true;
+      };
       const open = async () => {
+        opened = false;
         sound.src = await link(mediaId);
         if (!current()) return;
-        if (place > 0) sound.addEventListener("loadedmetadata", () => (sound.currentTime = place), { once: true });
         await sound.play();
       };
       // Links last five minutes, so a long recording may need a second one part way through.

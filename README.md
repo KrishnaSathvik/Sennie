@@ -8,6 +8,14 @@ Sennie is an AI companion you can show things to. Play it a recording, film what
 
 No account needed to begin.
 
+## Watch the demo
+
+[![Watch the Sennie demo, 70 seconds](screenshots/demo.jpg)](screenshots/demo.mp4)
+
+**[Watch the demo](screenshots/demo.mp4)** (70 seconds, with sound): an outdoor recording, a cooking video turned into steps, a live call that makes a quiz, and Patterns.
+
+<sub>The replies are real, from GPT-6.3 Astra. Waits are shortened. The narration and the caller's voice are computer-generated.</sub>
+
 ![Sennie's landing page](screenshots/landing.png)
 
 ## Why Sennie?
@@ -31,7 +39,7 @@ Anyone with something easier to share than to describe.
 
 ## See it work
 
-These are real conversations with GPT-6.3 Astra from our own tests, opened in the app. Nothing in them was prepared or rewritten.
+These are real conversations with GPT-6.3 Astra from our own tests and the demo, opened in the app. Nothing in them was prepared or rewritten.
 
 <table>
   <tr>
@@ -50,9 +58,12 @@ These are real conversations with GPT-6.3 Astra from our own tests, opened in th
     <td valign="top"><img src="screenshots/live-call.png" alt="A live call with Sennie, with a button to open the quiz it has just made"><br><b>Made during a live call.</b> Asked for out loud, ready to open while the call goes on.</td>
     <td valign="top"><img src="screenshots/live-quiz.png" alt="The listening quiz that was made during the call, with one chord answered"><br><b>And it works.</b> The same quiz, opened and answered.</td>
   </tr>
+  <tr>
+    <td colspan="2" valign="top"><img src="screenshots/patterns.png" alt="Patterns shows three conversations, one live call, an audio recording, a video and the activities they were about"><br><b>Looking back.</b> Patterns after the three conversations in the demo: one day, counted as it happened, with no scores.</td>
+  </tr>
 </table>
 
-<sub>The caller in the live call was a synthetic voice reading fixed lines, not a person. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
+<sub>The callers in the live calls were synthetic voices reading fixed lines, not people. The clips are by other people, under open licences: see <a href="#credits">Credits</a>. What went well and what did not is in <a href="docs/TESTING.md">Testing</a>.</sub>
 
 ## What makes it different
 
@@ -141,15 +152,16 @@ Made by Krishna.
 
 ## Credits
 
-**Clips in the screenshots.** Each was shortened for the tests. The pictured frames keep the licence of their source, and the people in them have no connection with Sennie.
+**Clips in the screenshots and the demo.** Each was shortened. The pictured frames keep the licence of their source, and the people in them have no connection with Sennie.
 
-| Screenshot | Source | By | Licence |
+| Shown in | Source | By | Licence |
 |---|---|---|---|
-| Sounds | [Geneva, Le Viaduc de la Jonction](https://archive.org/details/aporee_69723_81190) | Peter Ha | [Public domain](https://creativecommons.org/publicdomain/mark/1.0/) |
+| Sounds, demo | [Geneva, Le Viaduc de la Jonction](https://archive.org/details/aporee_69723_81190) | Peter Ha | [Public domain](https://creativecommons.org/publicdomain/mark/1.0/) |
 | Storytelling | [The Book of Stories for the Storyteller](https://archive.org/details/stories_storyteller_1202_librivox), story 30 | LibriVox | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Origami | [OrigamiCrane](https://commons.wikimedia.org/wiki/File:OrigamiCrane.ogv) | Tavin | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Dance | [Vishvadeep performing Kathak at Khajuraho Dance Festival 2026](https://commons.wikimedia.org/wiki/File:Vishvadeep_performing_Kathak_at_Khajuraho_Dance_Festival_2026_001.webm) | Suyash Dwivedi | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Presentation | [Climate Resilience through Knowledge, Wikimania Nairobi](https://commons.wikimedia.org/wiki/File:Climate_Resilience_through_Knowledge_-_Lightning_Talk_-_Wikimania_Day_3_-_Nairobi.webm) | Christopher Liberty | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Demo, cooking | [Making of Teel Pitha](https://commons.wikimedia.org/wiki/File:Making_of_Teel_Pitha.webm) | Pranamikaadhikary | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
 | Guitar | [Satie, Gymnopédie no. 1, played by Michael Laucke](https://commons.wikimedia.org/wiki/File:Satie_Gymnopedie_no.1_...Classical_Guitar_played_by_Michael_Laucke_(360p).webm) | Mlaucke | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 
 **In the app**
