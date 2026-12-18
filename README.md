@@ -20,7 +20,7 @@ No account needed to begin.
 
 Some things are hard to put into a text box. What is that noise outside? Does this story work when I read it aloud? What are those hands actually doing with the paper?
 
-To ask most assistants, you first have to turn the sound or the movement into words, and the words leave out the part you were asking about. Voice assistants help with speech, but often keep only a transcript: the pause, the tone and the birds in the background are gone.
+Often you first have to put the sound or the movement into words, and the words leave out the part you were asking about. Turning speech into a transcript is not the same as hearing it: a transcript keeps the words, but not the pause, the tone or the birds in the background. Some assistants can listen to audio directly, some work mainly from what was said.
 
 Sennie lets you bring the thing itself.
 
@@ -65,9 +65,11 @@ These are real conversations with GPT-6.3 Astra from our own tests and the demo,
 
 ## What makes it different
 
-- **It gets the original.** Sound and video reach Astra as sound and video, not as a written version of them.
+- **Sound beyond speech.** Record or upload birdsong, a room, music or a conversation. Astra gets the sound itself, not a transcript of it.
+- **Video, seen and heard.** Astra looks at selected moments of a video together with the sound at those moments, not necessarily every frame.
+- **Live calls.** Talk naturally. When something needs more thought, or a closer listen to a sound you play, the call hands it to Astra.
 - **It does something with what it noticed.** A reply can come with sheet music you can play, a quiz, a chart, a recipe, a checklist, a file or a small interactive page, right in the conversation.
-- **One conversation, any way in.** Type, record, add a photo or video, or have a live call. There are no modes to choose.
+- **Patterns.** Look back at what you did, compare recordings and follow measured numbers over time.
 - **It says what it has.** To compare two recordings by ear, both must be in front of it. If the earlier one was deleted or cannot be fetched, it says so.
 - **Numbers are measured.** Tempo, pitch and pauses come from measuring the sound, not from AI guessing.
 
@@ -95,7 +97,7 @@ flowchart LR
     data --> patterns["Patterns<br/>counted, no AI"]
 ```
 
-- **Live calls** go straight between your browser and the voice, so talking feels immediate. Sennie follows along, asks Astra when it matters, and saves what was said as text, unless the conversation is private.
+- **Live calls** go straight between your browser and the voice, so talking feels immediate. Sennie follows along, asks Astra when it matters, and saves what was said as text, unless the conversation is private. When you play or sing something and ask about it, up to the last half-minute of the call's sound goes to Astra and is not kept. How well that works depends on how clearly the sound reaches it: phones clean up call sound for speech, so a recording sent in a message is still the surer way.
 - **Measurements** are made separately, after you send a recording. Estimates are marked, and unreliable numbers are not shown.
 - **Memory** is a list of notes you can read, edit, delete or switch off.
 - **Patterns** is a page about what you did and made. It is calculated from what was saved, without asking any AI, and gives no scores. Recordings are compared only when they were measured the same way, on different days, and their length never counts as progress.
@@ -105,7 +107,7 @@ Made with Next.js, React, TypeScript and Supabase. Sound is measured with FFmpeg
 
 ## Tested with the real AI
 
-We ran 23 test cases with GPT-6.3 Astra on openly licensed recordings and videos, with what is in each clip written down beforehand. Most answers were right and useful. Some were not: it added opinions to someone's spoken thoughts, gave recipe amounts the video never mentioned, and once claimed to compare two recordings by ear when it had only one. That last one is fixed and tested again. The other two are known limits.
+We ran 23 test cases with GPT-6.3 Astra on openly licensed recordings and videos, with what is in each clip written down beforehand. Most answers were right and useful. Some were not: it added opinions to someone's spoken thoughts, gave recipe amounts the video never mentioned, and once claimed to compare two recordings by ear when it had only one. That last one is fixed and tested again. The other two are known limits. Listening to sounds played in a live call is newer, and has not yet been checked on real phones.
 
 [What was tested, what went wrong, and what we have not tested yet](docs/TESTING.md)
 

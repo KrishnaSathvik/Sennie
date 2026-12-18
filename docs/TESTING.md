@@ -93,6 +93,7 @@ Numbers are from the release on December 16, 2026. How to run them is in [Develo
 
 - Live calls with real people, accents and noisy rooms.
 - Real phones. It has been tested in phone-sized browsers.
+- Listening to music or other sounds played during a live call, above all on iPhones, which may clean call sound up for speech.
 - Progress over several days with one person's real recordings.
 - Writing down an unfamiliar melody, and reliable pitch numbers for singing. Unreliable numbers are hidden.
 - Small details in a video. The video tool has no setting for detail or frame rate, so Sennie can only ask Astra to look again at a moment.

@@ -79,9 +79,10 @@ flowchart TB
 
 1. The browser asks the server for a call. The server opens it with your recent messages, a few relevant earlier ones and, when memory is on, relevant notes. From then on the sound goes directly between the browser and OpenAI, over WebRTC, the browser's built-in way to make calls. API keys stay on the server.
 2. The server has its own line into the call. It reads the words, sends what matters to Astra, and gives the answer back to the voice to say.
-3. A small model checks each thing you say for danger. If there is any, help numbers appear at once and Astra's careful answer is read word for word. OpenAI may end a call by itself when someone talks about suicide. Then the numbers stay, the answer is finished in writing, and the Realtime API reads it out.
-4. Each exchange is saved as text, with how long the call lasted, unless the conversation is private. The sound is not kept.
-5. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes carry on without a break.
+3. On that line the server also gets the call's incoming sound (mono, 16-bit, 24 kHz). It keeps only the last 30 seconds in memory, skips muted stretches and anything heard while Sennie is talking, and never writes it anywhere. When GPT-Live hands a question about a sound to Astra, Astra can ask for that half-minute. It is then sent once as a WAV, with the moments where it was cut marked, and the buffer is emptied. Questions that are not about a sound send no audio.
+4. A small model checks each thing you say for danger. If there is any, help numbers appear at once and Astra's careful answer is read word for word. OpenAI may end a call by itself when someone talks about suicide. Then the numbers stay, the answer is finished in writing, and the Realtime API reads it out.
+5. Each exchange is saved as text, with how long the call lasted, unless the conversation is private. The sound is not kept, not in history, memory or Patterns.
+6. The server ends the call when the day's limit is used up, after 90 quiet seconds, or when the page is gone. Calls longer than about four minutes carry on without a break: the server's line moves to a new request, and sound not yet handed to Astra goes with it, encrypted so that only the next request can open it. Sound already handed over is not sent again.
 
 ## Why each part exists
 
@@ -100,7 +101,8 @@ flowchart TB
 
 Astra does the understanding, the deciding and the writing:
 
-- **It hears and sees the original.** Audio and photos are part of the request itself. Video is uploaded for the request, read with OpenAI's `video_read` tool, picture and sound together, and removed afterwards. Astra notes what it noticed, and when, before it answers.
+- **It hears and sees the original.** Audio and photos are part of the request itself. Video is uploaded for the request, read with OpenAI's `video_read` tool, picture and sound together, and removed afterwards. The tool looks at selected frames and the sound that goes with them, so a video's soundtrack is heard with the pictures, not split off or transcribed first. It does not necessarily look at every frame or every second. Astra notes what it noticed, and when, before it answers.
+- **A new recording is judged on its own.** The request puts what was just sent first, then what came before, marked as background only. Astra is told to describe new media from the media itself, to say when it is unsure, and never to fill a gap with what an earlier recording contained. Notes from earlier, memory and Patterns can help it follow the conversation, but are not evidence about what is in front of it now.
 - **It decides what the moment needs.** In one answer it says what you seem to want, whether to search the web, look back, measure or think longer first, and whether something on screen would help. There are no modes to pick.
 - **It creates.** A second request turns a short brief into music, a quiz, a calculator or something else. Astra returns data, such as notes, questions or a formula, and the app draws and plays it.
 - **It notices when to be careful.** It flags possible danger and painful subjects. What follows from that, such as showing help numbers and keeping nothing for later, is decided by fixed rules, not by the AI.
@@ -182,7 +184,7 @@ What was tried with the real models, what went wrong and what has not been teste
 - The video tool has no setting for detail or frame rate. Sennie can ask Astra to look at a moment more closely, not raise the quality.
 - Note detection misses notes, above all in chords and under speech. Sennie shows what it could make out and gives no score.
 - Picking earlier messages in a long conversation works by matching words, so it can miss something said in other words.
-- Music belongs in a recording, not in a call. Sound in a call is cleaned up for speech.
+- In a call, Sennie can listen to a sound you play only as clearly as it arrives. The browser asks for echo cancellation but no noise suppression or automatic gain, yet phones, above all iPhones, may still clean the sound up for speech. Exact numbers need a recording sent in a message. Listening in a call has not yet been checked on real phones.
 - In a call, only what is handed to Astra can become a memory, an activity or something on screen. Small talk is kept as text only. The saved text of those answers is what Astra wrote, and the voice may say it in slightly different words.
 - A live call costs about $0.05 a minute, and each answer handed to Astra roughly another $0.015 to $0.02, or $0.065 when nobody has used Sennie for half an hour and its instructions have to be read in full.
 - A file you added but had not sent is lost if the page reloads. Sennie says so, and you add it again.
