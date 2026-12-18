@@ -92,6 +92,8 @@ export type TurnRequest = {
   cut?: { turn: string; words: number };
   /** The recording is a try at this, one of the things Sennie made. */
   practice?: string;
+  /** Which of the recordings is the try at it. */
+  tried?: string;
   /** Only for private talks: what is on the screen, newest last. */
   made?: Creation[];
 };
@@ -121,7 +123,7 @@ export type TurnEvent =
   | { type: "error"; code: "failed" | "limit" };
 
 /** POST /api/live. Opens a call, or goes on with one when the server says it is time to ask again. */
-export type CallRequest = Pick<TurnRequest, "conversation" | "zone" | "private" | "earlier" | "before" | "made"> & ({ offer: string } | { pass: string });
+export type CallRequest = Pick<TurnRequest, "conversation" | "zone" | "private" | "earlier" | "before" | "made"> & ({ offer: string } | { pass: string; sound?: string });
 
 /** One line of the POST /api/live response body. What is said in the call arrives over the call itself. */
 export type CallEvent =
@@ -132,7 +134,7 @@ export type CallEvent =
   | { type: "help"; danger: Danger; country: string | null }
   | { type: "saved"; turn: Turn }
   /** One request cannot last as long as a call. Ask again with this at once, and the call goes on. */
-  | { type: "again"; pass: string }
+  | { type: "again"; pass: string; /** Sealed sound not listened to yet. Sent back as it is, and kept nowhere. */ sound?: string }
   /** Why it is over. "quiet": nobody said anything for a while. "stopped": OpenAI ended it because of what was said. */
   | { type: "over"; why: "ended" | "quiet" | "limit" | "busy" | "stopped" | "failed" };
 

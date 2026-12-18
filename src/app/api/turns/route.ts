@@ -37,6 +37,7 @@ const bodySchema = z.object({
   before: z.array(z.object({ you: z.string().max(400), lilt: z.string().max(300) })).max(6).optional(),
   cut: z.object({ turn: z.uuid(), words: z.number().int().min(0).max(5000) }).optional(),
   practice: z.uuid().optional(),
+  tried: z.uuid().optional(),
   made: shownSchema.optional(),
 });
 
@@ -151,6 +152,7 @@ export const POST = withUser(async (request, user) => {
         isPrivate: body.private,
         zone,
         practice,
+        tried: body.tried,
         means: { purse, until },
         background: async () => {
           if (body.cut && !body.private) await markCut(user.id, body.conversation, body.cut);

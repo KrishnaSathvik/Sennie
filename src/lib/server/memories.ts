@@ -28,7 +28,7 @@ export async function forget(userId: string, { content, turnId }: { content: str
 type Note = { kind: MemoryKind; content: string; asked: boolean };
 
 /** Which of these may be kept. What they deleted or switched off only comes back when they ask for it. */
-export async function worthKeeping(userId: string, notes: Note[]): Promise<Note[]> {
+export async function worthKeeping<T extends Note>(userId: string, notes: T[]): Promise<T[]> {
   if (notes.length === 0) return notes;
   const gone = must(await db().from("forgotten_notes").select("id, words").eq("user_id", userId).order("created_at", { ascending: false }).limit(1000)) as { id: string; words: string[] }[];
   const off = must(await db().from("memories").select("content").eq("user_id", userId).eq("enabled", false).limit(500)) as { content: string }[];

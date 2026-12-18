@@ -11,7 +11,7 @@ const ELSEWHERE = 4;
 /** More than are shown, because some of them may not be brought up. */
 const LOOKED_THROUGH = 30;
 const FIELDS =
-  "id, kind, type, seconds, bytes, checked, path, turn_id, turns!media_assets_turn_id_fkey!inner(conversation_id, created_at, crisis, sensitive, let_be, activities(media_id, excluded, kind, label, title, practice_targets(name)))";
+  "id, kind, type, seconds, bytes, checked, path, turn_id, turns!media_assets_turn_id_fkey!inner(conversation_id, created_at, crisis, sensitive, let_be, activities(media_id, excluded, corrected, kind, label, title, practice_targets(name)))";
 
 type Row = Omit<Earlier, "turnId" | "line"> & {
   turn_id: string;
@@ -19,7 +19,7 @@ type Row = Omit<Earlier, "turnId" | "line"> & {
     conversation_id: string;
     created_at: string;
     let_be: boolean;
-    activities: { media_id: string | null; excluded: boolean; kind: ActivityKind; label: string | null; title: string; practice_targets: { name: string } | null }[];
+    activities: { media_id: string | null; excluded: boolean; corrected: boolean; kind: ActivityKind; label: string | null; title: string; practice_targets: { name: string } | null }[];
   };
 };
 
@@ -32,7 +32,8 @@ const allowed = (row: Row) => !row.turns.activities.some((item) => item.excluded
 
 function toEarlier({ turn_id, turns, ...media }: Row, conversationId: string, zone: string): Earlier {
   const about = turns.activities.find((item) => item.media_id === media.id);
-  const name = about && [about.title || nameOf(about), about.practice_targets?.name].filter(Boolean).join(", ");
+  // A title from before they corrected what it was would name it wrongly.
+  const name = about && [(!about.corrected && about.title) || nameOf(about), about.practice_targets?.name].filter(Boolean).join(", ");
   const at = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, dateStyle: "short", timeStyle: "short" }).format(new Date(turns.created_at));
   const line = [media.kind, media.seconds > 0 && `${media.seconds.toFixed(1)} seconds`, at, turns.conversation_id === conversationId ? "in this talk" : "in another talk", name && `"${name}"`].filter(Boolean).join(", ");
   return { ...media, turnId: turn_id, line };
@@ -51,8 +52,8 @@ export async function sharedBefore(userId: string, conversationId: string, zone:
     .map((row) => toEarlier(row, conversationId, zone));
 }
 
-/** One of them by itself, or null when it is gone or may not be brought up. */
+/** One of them by itself, or null when it is gone or may not be brought up. From another talk, not when they deleted its note. */
 export async function earlierOne(userId: string, mediaId: string, conversationId: string, zone: string): Promise<Earlier | null> {
-  const row = (must(await theirs(userId).eq("id", mediaId)) as unknown as Row[]).find(allowed);
+  const row = (must(await theirs(userId).eq("id", mediaId)) as unknown as Row[]).find((item) => allowed(item) && (item.turns.conversation_id === conversationId || !item.turns.let_be));
   return row ? toEarlier(row, conversationId, zone) : null;
 }

@@ -14,13 +14,15 @@ export type Measured = Measurement & { part: Part };
 type Numbers = Written["numbers"];
 const NUMBERS_SHOWN = 6;
 
-export function numbersOf(measured: Measured[]): Numbers {
+/** `source` names the recording each one is about, when there are several: numbers from two recordings are never one row. */
+export function numbersOf(measured: Measured[], source?: (item: Measured) => string): Numbers {
   const seen = new Set<string>();
+  const key = (item: Measured) => `${source?.(item) ?? ""} ${item.metric}`;
   return measured
-    .filter((item) => item.quality !== "unreliable" && METRICS[item.metric] && !seen.has(item.metric) && seen.add(item.metric))
+    .filter((item) => item.quality !== "unreliable" && METRICS[item.metric] && !seen.has(key(item)) && seen.add(key(item)))
     .sort((a, b) => showFirst(METRICS[a.metric]) - showFirst(METRICS[b.metric]))
     .slice(0, NUMBERS_SHOWN)
-    .map((item) => ({ label: METRICS[item.metric].label, value: formatMetric(item.metric, item.value), before: null, rough: item.quality === "estimated" }));
+    .map((item) => ({ label: source ? `${METRICS[item.metric].label}, ${source(item)}` : METRICS[item.metric].label, value: formatMetric(item.metric, item.value), before: null, rough: item.quality === "estimated" }));
 }
 
 type Known = {
@@ -30,6 +32,7 @@ type Known = {
   language: string | null;
   projects: { id: string; name: string } | null;
   practice_targets: { id: string; name: string; reference_media_id: string | null } | null;
+  turns: { conversation_id: string; let_be: boolean };
 };
 
 const same = (a: string | null, b: string | undefined) => a !== null && a.toLowerCase() === b?.toLowerCase();
@@ -51,16 +54,20 @@ export async function sinceBefore(
   if (named.length === 0 && chosen.length === 0) return none;
   const query = db()
       .from("activities")
-      .select("turn_id, media_id, kind, language, projects(id, name), practice_targets(id, name, reference_media_id), turns!inner(conversation_id)")
+      .select("turn_id, media_id, kind, language, projects(id, name), practice_targets(id, name, reference_media_id), turns!inner(conversation_id, let_be)")
       .eq("user_id", turn.userId)
       .eq("excluded", false)
+      // Never a talk about danger or something painful.
+      .eq("turns.crisis", false)
+      .eq("turns.sensitive", false)
       .in("kind", named.map((part) => part.kind))
       .order("created_at", { ascending: false })
       .limit(300);
   // With memory off, only this talk is looked at.
   const rows = must(await (turn.memoryOn ? query : query.eq("turns.conversation_id", turn.conversationId))) as unknown as Known[];
   // Something looked at once more is not an earlier one of itself.
-  const known = rows.filter((row) => !turn.media.some((item) => item.id === row.media_id));
+  // And from another talk never one whose note they deleted.
+  const known = rows.filter((row) => !turn.media.some((item) => item.id === row.media_id) && (!row.turns.let_be || row.turns.conversation_id === turn.conversationId));
 
   const now: HistoryActivity[] = parts.map((part, index) => {
     const project = known.find((row) => same(part.project, row.projects?.name))?.projects ?? null;

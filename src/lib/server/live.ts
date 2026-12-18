@@ -1,5 +1,5 @@
 import "server-only";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { Creation } from "@/lib/blocks";
 import { holdFor, LIVE_AHEAD, LIVE_LEAST, LIVE_SECOND, OverLimit, WATCH_MOST, watchCost, type Purse, type Spent } from "@/lib/budget";
@@ -8,7 +8,7 @@ import { localMoment } from "@/lib/dates";
 import { Exchanges, tidy, voiced, type Exchange, type Piece } from "@/lib/exchanges";
 import { countryOf, DANGERS, PLAIN_HELP, type Danger } from "@/lib/help";
 import { appNow, type Settings } from "@/lib/server/app-now";
-import type { Background } from "@/lib/server/astra";
+import type { Attachment, Background } from "@/lib/server/astra";
 import { gatherBackground } from "@/lib/server/background";
 import { db, must } from "@/lib/server/db";
 import { roomToMake } from "@/lib/server/make";
@@ -38,6 +38,130 @@ const GOODBYE = 9 * SECOND;
 const SETTLE = 450;
 const ANSWER_PATIENCE = 120 * SECOND;
 
+/** The sound the line reflects: mono 16-bit little-endian PCM at 24 kHz, whatever the browser sent. */
+const RATE = 24_000;
+const BYTES_PER_SECOND = RATE * 2;
+/** Enough for a sound they play and then ask about. */
+const HEARD_MOST = 30;
+/** Less than this is not worth listening to. */
+const HEARD_LEAST = 1;
+/** Their microphone can still carry the end of Sennie's voice for a moment after it stops. */
+const ECHO = 400;
+/** Root mean square of 16-bit samples. Below it is a quiet room: about -54 dBFS. */
+const QUIET = 65;
+/** A microphone switched off with mute sends silence that is all but zero. A real one never is that quiet. */
+const OFF = 1;
+/** After moving to the next request, OpenAI first plays back this much of what came before. */
+const REPLAYED = 3 * SECOND;
+
+/** How loud a stretch of sound is. */
+function loudness(pcm: Buffer): number {
+  let sum = 0;
+  const samples = Math.floor(pcm.length / 2);
+  for (let at = 0; at < samples * 2; at += 2) sum += pcm.readInt16LE(at) ** 2;
+  return samples > 0 ? Math.sqrt(sum / samples) : 0;
+}
+
+/** Raw sound as a WAV file, the way Astra takes it. */
+function wav(pcm: Buffer): Buffer {
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0);
+  head.writeUInt32LE(36 + pcm.length, 4);
+  head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20); // PCM
+  head.writeUInt16LE(1, 22); // mono
+  head.writeUInt32LE(RATE, 24);
+  head.writeUInt32LE(BYTES_PER_SECOND, 28);
+  head.writeUInt16LE(2, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36);
+  head.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([head, pcm]);
+}
+
+/**
+ * The last half-minute of their microphone, so that Astra can hear what they played and not only read what was said. Only in
+ * memory, never kept, and without the moments Sennie was speaking or they had muted. It goes to Astra only when Astra asks to
+ * hear it, and what was handed over once is not handed over again.
+ */
+class Recent {
+  /** `after` is set on the first one after a break: Sennie spoke, or they had muted. */
+  private chunks: { pcm: Buffer; loud: number; after: boolean }[] = [];
+  private bytes = 0;
+  private broken = false;
+  /** Something was left out here. */
+  pause() {
+    this.broken = this.chunks.length > 0;
+  }
+  /** Takes how loud it is, measured once already. */
+  add(pcm: Buffer, loud: number) {
+    if (loud < OFF) return this.pause(); // Muted.
+    this.chunks.push({ pcm, loud, after: this.broken });
+    this.broken = false;
+    this.bytes += pcm.length;
+    while (this.bytes - this.chunks[0].pcm.length >= HEARD_MOST * BYTES_PER_SECOND) this.bytes -= this.chunks.shift()!.pcm.length;
+  }
+  /** The sound itself, or null when it is too short or all too quiet to be worth anything. */
+  private sound(): Buffer | null {
+    const pcm = Buffer.concat(this.chunks.map((chunk) => chunk.pcm)).subarray(-HEARD_MOST * BYTES_PER_SECOND);
+    const loudest = Math.max(0, ...this.chunks.map((chunk) => chunk.loud));
+    return pcm.length / BYTES_PER_SECOND < HEARD_LEAST || loudest < QUIET ? null : pcm;
+  }
+  /** How many seconds could be heard now, or 0. Nothing is used up. */
+  seconds(): number {
+    return (this.sound()?.length ?? 0) / BYTES_PER_SECOND;
+  }
+  /** What there is, as a recording, and it is used up. */
+  take(): Attachment | null {
+    const pcm = this.sound();
+    // Where the breaks fall, in seconds into what is kept.
+    const cut = this.bytes - (pcm?.length ?? 0);
+    const breaks: number[] = [];
+    for (let at = 0, index = 0; index < this.chunks.length; at += this.chunks[index++].pcm.length) {
+      if (this.chunks[index].after && at > cut) breaks.push((at - cut) / BYTES_PER_SECOND);
+    }
+    this.chunks = [];
+    this.bytes = 0;
+    this.broken = false;
+    if (!pcm) return null;
+    const parts = breaks.length > 0 ? ` It is in parts: it breaks at ${breaks.map((at) => at.toFixed(1)).join(", ")} seconds, where you spoke or they muted, and those moments are left out.` : "";
+    return {
+      kind: "audio",
+      type: "audio/wav",
+      seconds: pcm.length / BYTES_PER_SECOND,
+      bytes: wav(pcm),
+      heard: `The call's sound from just before they asked, up to the last half-minute: their microphone only, newest at the end.${parts} Answer about the sound they mean, which is most likely the latest one. An older sound in it never stands in for one you cannot hear`,
+    };
+  }
+  /** What has not been handed over yet, sealed for the next request, which alone can open it. Null when there is nothing in it. */
+  seal(claim: string): string | null {
+    const pcm = this.sound();
+    if (!pcm) return null;
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", soundKey(), iv).setAAD(Buffer.from(claim));
+    const sealed = Buffer.concat([cipher.update(pcm), cipher.final()]);
+    return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url");
+  }
+  /** Goes on from what the request before had not handed over. Anything that does not open is left out. */
+  open(sealed: string, claim: string) {
+    try {
+      const all = Buffer.from(sealed, "base64url");
+      const decipher = createDecipheriv("aes-256-gcm", soundKey(), all.subarray(0, 12)).setAAD(Buffer.from(claim));
+      decipher.setAuthTag(all.subarray(12, 28));
+      const pcm = Buffer.concat([decipher.update(all.subarray(28)), decipher.final()]);
+      for (let at = 0; at < pcm.length; at += BYTES_PER_SECOND / 10) {
+        const part = pcm.subarray(at, at + BYTES_PER_SECOND / 10);
+        this.add(part, loudness(part));
+      }
+    } catch (error) {
+      console.error("call sound", String(error));
+    }
+  }
+}
+/** Sound passes through the browser between two requests, so it is sealed, not only signed. */
+const soundKey = () => createHash("sha256").update(`call sound ${process.env.SUPABASE_SECRET_KEY}`).digest();
+
 export type Talk = {
   /** The whole call, over all its stretches, and when its line was opened. */
   call: { id: string; began: number };
@@ -64,7 +188,9 @@ const passSchema = z.object({ session: z.string(), user: z.string(), conversatio
   tail: z.array(z.object({ who: z.enum(["you", "lilt"]), text: z.string(), start: z.number(), end: z.number() })),
   asked: z.string().nullable(),
   /** Handed over and seen to. These can come again on a new line. */
-  seen: z.array(z.string()) });
+  seen: z.array(z.string()),
+  /** When the request before stopped taking in sound. What OpenAI plays back from before that, it already has. */
+  at: z.number().default(0) });
 export type Pass = z.infer<typeof passSchema>;
 
 const sign = (text: string) => createHmac("sha256", process.env.SUPABASE_SECRET_KEY!).update(`call ${text}`).digest();
@@ -146,6 +272,8 @@ type LiveEvent = {
   start_ms?: number;
   end_ms?: number;
   delegation?: { id: string };
+  /** Reflected sound: base64 mono PCM16LE at 24 kHz. Theirs comes as `audio` in session.input_audio.append, Sennie's as `delta`. */
+  audio?: string;
   usage?: { seconds: number };
   reason?: string;
   error?: { code?: string | null; message?: string };
@@ -184,7 +312,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * Looks after one call until it ends, or until it moves on to the next request. `left` fires when the browser is gone.
  * Throws only when the line into the call could not be opened; then the call is not running or ends by itself.
  */
-export async function followCall(talk: Talk, session: string, from: Pass | null, send: Send, left: AbortSignal): Promise<{ why: "again"; pass: Pass; /** Settled once the next request has taken over, or the call was ended. */ moved: Promise<void> } | { why: Extract<CallEvent, { type: "over" }>["why"]; seconds: number }> {
+export async function followCall(talk: Talk, session: string, from: Pass | null, sealed: string | null, send: Send, left: AbortSignal): Promise<{ why: "again"; pass: Pass; /** What was heard and not handed over yet, for the next request. */ sound: string | null; /** Settled once the next request has taken over, or the call was ended. */ moved: Promise<void> } | { why: Extract<CallEvent, { type: "over" }>["why"]; seconds: number }> {
   const { purse } = talk;
   const began = Date.now();
   const line = openaiCall(session);
@@ -225,7 +353,15 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
 
   const tail: Piece[] = [];
   let asked: string | null = null;
+  const sound = new Recent();
+  if (from && sealed) sound.open(sealed, from.claim);
+  /** Sennie is heard until then, as far as this side can tell. */
+  let liltUntil = 0;
+  /** What OpenAI plays back on a new line that the request before already took in. */
+  let replayed = 0;
   const handed = new Set(from?.seen);
+  /** The newest thing handed over. An answer to an older one may come after they have moved on. */
+  let newest: string | null = from?.asked ?? null;
 
   const exchanges = new Exchanges((done) => {
     const mine = taken;
@@ -276,6 +412,8 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
       else if (event.type === "text") {
         spoken = true;
         if (careful) verbatim(event.text);
+        // Something newer was handed over meanwhile: this answer must not pass for the answer to that.
+        else if (delegation && newest && newest !== delegation) tell({ type: "session.thinking.append", delegation_id: delegation, content: `The answer to something they asked before their latest question, which may no longer matter. Bring it up only if it still fits: ${event.text}`.slice(0, 1600) });
         else tell({ type: "session.commentary.append", delegation_id: delegation, content: event.text.slice(0, 1600) });
       } else if (event.type === "saved") {
         keep({ you: words, lilt: event.turn.reply });
@@ -293,6 +431,7 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
           conversationId: talk.conversationId,
           typed: words.slice(0, 4000),
           media: [],
+          sound: { seconds: sound.seconds(), take: () => sound.take() },
           day,
           hour,
           country: countryOf(talk.zone),
@@ -350,6 +489,7 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
     let why: Extract<CallEvent, { type: "over" }>["why"] = "ended";
     let state: "opening" | "on" | "moving" | "ending" | "done" = "opening";
     let room = Date.now(); // Asked for more money last.
+    let stopped = 0; // Sound stopped being taken in, to move on.
     const opening = setTimeout(() => state === "opening" && finish(new Error("no line into the call")), 10 * SECOND);
 
     const finish = (error?: Error) => {
@@ -381,6 +521,7 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
     const move = async () => {
       if (state !== "on") return;
       state = "moving";
+      stopped = Date.now();
       clearInterval(clock);
       left.removeEventListener("abort", gone);
       exchanges.finish();
@@ -389,8 +530,8 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
       if ((state as string) !== "moving") return; // It ended meanwhile.
       state = "done";
       count();
-      const next: Pass = { session, user: talk.userId, conversation: talk.conversationId, private: talk.isPrivate, claim: crypto.randomUUID(), seconds: Math.max(reported, base + time.output), you, lilt, danger: dangerous, until: Date.now() + 60 * SECOND, call: talk.call, tail, asked, seen: [...handed].slice(-5) };
-      resolve({ why: "again", pass: next, moved: handOver(next.claim) });
+      const next: Pass = { session, user: talk.userId, conversation: talk.conversationId, private: talk.isPrivate, claim: crypto.randomUUID(), seconds: Math.max(reported, base + time.output), you, lilt, danger: dangerous, until: Date.now() + 60 * SECOND, call: talk.call, tail, asked, seen: [...handed].slice(-5), at: stopped };
+      resolve({ why: "again", pass: next, sound: sound.seal(next.claim), moved: handOver(next.claim) });
     };
     /** Nobody may keep a call that nobody looks after. */
     const handOver = async (claim: string) => {
@@ -410,6 +551,7 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
     const asks = (delegation: string) => {
       if (handed.has(delegation)) return;
       handed.add(delegation);
+      newest = delegation;
       answer(delegation);
     };
 
@@ -441,6 +583,8 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
       clearTimeout(opening);
       if (state === "opening") {
         state = "on";
+        // The request before took in sound until it stopped. Of what is played back now, that much is already there.
+        if (from?.at) replayed = (Math.max(0, REPLAYED - (Date.now() - from.at)) / SECOND) * BYTES_PER_SECOND;
         from?.tail.forEach(hear);
         if (from?.asked) asks(from.asked);
       }
@@ -456,10 +600,31 @@ export async function followCall(talk: Talk, session: string, from: Pass | null,
     });
     line.addEventListener("message", ({ data }) => {
       const text = String(data);
-      if (text.length > 2000 && /"session\.(input_audio\.append|output_audio\.delta)"/.test(text.slice(0, 400))) return; // The sound itself comes along too. It is not used or kept.
       const event = JSON.parse(text) as LiveEvent;
+      // The sound itself comes along too. Theirs is held for a short while for Astra, Sennie's only marks when it is talking.
+      if (event.type === "session.output_audio.delta") {
+        const seconds = Buffer.byteLength(event.delta ?? "", "base64") / BYTES_PER_SECOND;
+        liltUntil = Math.max(liltUntil, Date.now()) + seconds * SECOND;
+        return;
+      }
+      if (event.type === "session.input_audio.append") {
+        if (state !== "on" || !event.audio) return;
+        let pcm = Buffer.from(event.audio, "base64");
+        if (replayed > 0) {
+          const already = Math.min(replayed, pcm.length);
+          replayed -= already;
+          pcm = pcm.subarray(already);
+          if (pcm.length === 0) return;
+        }
+        if (Date.now() < liltUntil + ECHO) return sound.pause();
+        const loud = loudness(pcm);
+        sound.add(pcm, loud);
+        if (loud >= QUIET * 3) heard = Date.now(); // Music, an animal, crying: someone is there even without words.
+        return;
+      }
       if (event.type === "session.input_transcript.delta" || event.type === "session.output_transcript.delta") {
         const piece: Piece = { who: event.type === "session.input_transcript.delta" ? "you" : "lilt", text: event.delta ?? "", start: event.start_ms ?? 0, end: event.end_ms ?? 0 };
+        if (piece.who === "you") liltUntil = Math.min(liltUntil, Date.now()); // They talked over it, so it stopped.
         if (state === "on") hear(piece);
         else if (state === "moving") tail.push(piece);
       } else if (event.type === "session.delegation.created") {

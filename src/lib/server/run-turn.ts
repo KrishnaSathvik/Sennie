@@ -13,7 +13,6 @@ import { findTurn, removeFiles } from "@/lib/server/turns";
 import { openVoice } from "@/lib/server/voice";
 import { askWorker, MEASURING } from "@/lib/server/worker";
 import { addressIn, firstSentence, passages, readStringField, speakable } from "@/lib/reply-stream";
-import type { ActivityKind } from "@/lib/activities";
 import type { Creation, Music } from "@/lib/blocks";
 import { PLAIN_HELP, type Danger } from "@/lib/help";
 import { holdFor, MOST_MEDIA, OverLimit, surely } from "@/lib/budget";
@@ -41,7 +40,11 @@ export type Job = {
   background: () => Promise<Background & { made: Creation[] }>;
   /** The piece this recording is a try at. */
   practice: (Creation & { block: Music }) | null;
+  /** Which of the recordings is the try. */
+  tried?: string;
   means: Means;
+  /** Sound from a live call, held only in memory. Astra hears it only when it asks to, and taking it uses it up. */
+  sound?: { seconds: number; take: () => Attachment | null };
   /** The live call this was said in. The call pays for it, and `typed` is what it heard them say. */
   call?: { claim: string; id: string; seconds: () => number };
 };
@@ -66,6 +69,7 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
   const voice = speaker(job.voice, send, means);
   try {
     const [background, attachments] = await Promise.all([job.background(), Promise.all(job.media.map(fetchMedia))]);
+    if (job.sound?.seconds) background.callSound = job.sound.seconds;
     // What is attached anyway is not offered a second time.
     background.shared = background.shared.filter((item) => !job.media.some((media) => media.id === item.id));
     const attempt = job.practice && (await showing(send, "comparing", () => heldAgainst(job, job.practice!)));
@@ -98,12 +102,17 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       if (gathered?.results || danger) {
         const follow = (json: string) => voice.follow(json, danger);
         const results = gathered?.results ?? { safety: "They may be in danger. Nothing was looked up." };
-        const reply = await replyWith(job.typed, answer, results, background, follow, means, { now: attachments, originals: more.originals })
+        // The call's sound goes along like an earlier one, but it was never saved and is not counted as looked at again.
+        const heard = more.heard ? [{ ...more.heard, line: more.heard.heard! }] : [];
+        const again = answer.measure && "notes_heard" in results;
+        const reply = await replyWith(job.typed, answer, results, background, follow, means, { now: attachments, originals: [...more.originals, ...heard], again })
           .catch((error) => {
             // Nothing was asked or paid yet. The notes and numbers still answer them, and it says so.
-            if (!(error instanceof OverLimit) || more.originals.length === 0) throw error;
+            if (!(error instanceof OverLimit) || (more.originals.length + heard.length === 0 && !again)) throw error;
+            const told = { ...results, ...(more.originals.length > 0 ? { originals: NO_ROOM } : {}), ...(heard.length > 0 ? { call_sound: CALL_NO_ROOM } : {}) };
             more.originals = [];
-            return replyWith(job.typed, answer, { ...results, originals: NO_ROOM }, background, follow, means);
+            more.heard = null;
+            return replyWith(job.typed, answer, told, background, follow, means);
           })
           .catch((error) => {
             if (!danger || voice.spoken()) throw error;
@@ -135,11 +144,15 @@ export async function runTurn(job: Job, send: Send): Promise<void> {
       };
       if (job.isPrivate) return (kept = true), { ...privateTurn(job, answer, more.visits, written), making, ...news };
       const row = payload(job, answer, more.visits, background.afterDanger);
-      // Asking for something to practise belongs to what they were practising, also when Astra named nothing for it.
-      if (!shut && unnamed(row.activities, job)) row.activities = [(await sameAsBefore(job)) ?? row.activities[0]];
       const p = { ...row, memories: await worthKeeping(job.userId, row.memories), goals: await newGoals(job.userId, row.goals) };
+      // A note they have just corrected or changed goes, so the two never stand side by side. Only one Astra saw, and only theirs.
+      const replaced = job.memoryOn ? [...new Set(p.memories.flatMap((item) => (item.replaces === null ? [] : [background.memoryIds[Math.round(item.replaces) - 1]])))].filter(Boolean) : [];
       if (!must(await (job.call ? db().rpc("save_said", { p_call: job.call.claim, p, p_talk: job.call.id, p_seconds: job.call.seconds() }) : db().rpc("save_turn", { p })))) return null;
       kept = true;
+      if (replaced.length > 0) {
+        const { error } = await db().from("memories").delete().eq("user_id", job.userId).in("id", replaced);
+        if (error) console.error("replaced memory", error.message);
+      }
       const looked = [...job.media.filter((item) => item.again), ...more.originals].map((item) => item.id);
       if (written || making || looked.length > 0) must(await db().from("turns").update({ written, making, looked }).eq("id", job.id).select("id"));
       // The reply is safe by now. If one of these fails, only the extra is missing.
@@ -225,8 +238,8 @@ function span(media: MediaRow | undefined, start: number | null, end: number | n
   return { start_ms: from, end_ms: to !== null && to > from ? to : null };
 }
 
-/** Attachments are numbered from 1. With only one there is nothing to mix up. */
-const pick = (job: Job, attachment: number | null) => job.media[(attachment ?? 1) - 1] ?? (job.media.length === 1 ? job.media[0] : undefined);
+/** Attachments are numbered from 1. With only one there is nothing to mix up. Without a number among several, it belongs to none. */
+const pick = (job: Job, attachment: number | null) => (attachment === null ? (job.media.length === 1 ? job.media[0] : undefined) : job.media[Math.round(attachment) - 1]);
 
 /** The separate parts of what they shared, with times inside the recording they belong to. */
 function partsOf(job: Job, answer: Answer): Part[] {
@@ -285,32 +298,10 @@ function payload(job: Job, answer: Answer, visits: Visit[], afterDanger = false)
     observations: danger ? [] : observations,
     activities: activities.length > 0 ? activities : [{ ...nothing, media_id: now[0]?.id ?? null, ...(shut ? { kind: "personal_conversation" as const, title: "A talk" } : {}), ...span(now[0], 0, now[0]?.seconds ?? null) }],
     topics: [...new Set(answer.topics.map((name) => name.trim().slice(0, 60)).filter(Boolean))].slice(0, 3),
-    memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ kind: item.kind, content: item.content.trim().slice(0, 300), asked: item.asked }] : [])) : [],
+    memories: job.memoryOn ? answer.memories.slice(0, 3).flatMap((item) => (item.content.trim() ? [{ kind: item.kind, content: item.content.trim().slice(0, 300), asked: item.asked, replaces: item.replaces }] : [])) : [],
     goals: answer.goals.slice(0, 2).flatMap((item) => (item.content.trim() ? [{ content: item.content.trim().slice(0, 200), activity_kind: item.kind }] : [])),
     research: visits.map(({ query, credits, found }) => ({ query, credits, sources: found })),
   };
-}
-
-/** Nothing was shared and nothing was named, so it is not known what this message was about. */
-const unnamed = (activities: Part[], job: Job) => activities.length === 1 && activities[0].kind === "other" && !activities[0].label && !activities[0].title && job.media.every((item) => item.again);
-
-/** What this talk was about just before. No recording and no times, so nothing is counted twice. */
-async function sameAsBefore(job: Job): Promise<Part | null> {
-  type Row = { kind: ActivityKind; label: string | null; language: string | null; projects: { name: string } | null; practice_targets: { name: string } | null };
-  const [last] = must(
-    await db()
-      .from("activities")
-      .select("kind, label, language, projects(name), practice_targets(name), turns!inner(conversation_id, crisis, sensitive)")
-      .eq("user_id", job.userId)
-      .eq("excluded", false)
-      .eq("turns.conversation_id", job.conversationId)
-      .eq("turns.crisis", false)
-      .eq("turns.sensitive", false)
-      .or("kind.neq.other,label.not.is.null")
-      .order("created_at", { ascending: false })
-      .limit(1),
-  ) as unknown as Row[];
-  return last ? { media_id: null, kind: last.kind, label: last.label, title: "", language: last.language, start_ms: null, end_ms: null, project: last.projects?.name ?? null, target: last.practice_targets?.name ?? null, measure: false } : null;
 }
 
 /** Shown once and stored nowhere. */
@@ -358,7 +349,9 @@ const share = ({ madeOut, written }: Held) => (madeOut / written) * 100;
 /** Holds a recorded try against the notes they were given, with what they had switched off left out. */
 async function heldAgainst(job: Job, piece: Creation & { block: Music }): Promise<Attempt> {
   const what = `It is their try at "${piece.block.title}", which you made.`;
-  const media = job.media.find((item) => item.kind !== "image" && !item.again);
+  // The recording they made as the try, never another one that came with it.
+  const fresh = job.media.filter((item) => item.kind !== "image" && !item.again);
+  const media = job.tried ? fresh.find((item) => item.id === job.tried) : fresh.length === 1 ? fresh[0] : undefined;
   const tempo = piece.state.tempo ?? piece.block.tempo;
   const reference = expected(piece.block, piece.state.muted ?? [], piece.state.loop, tempo);
   try {
@@ -414,11 +407,19 @@ export async function findPiece(id: string, userId: string): Promise<(Creation &
   return { ...piece, block: row.block, tries: all.flatMap((item) => toCreation(item).tries).sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
-type Extra = { visits: Visit[]; numbers: Written["numbers"]; /** Earlier ones that go along with the reply as sound or picture. */ originals: (Original & { id: string })[] };
+type Extra = {
+  visits: Visit[];
+  numbers: Written["numbers"];
+  /** Earlier ones that go along with the reply as sound or picture. */
+  originals: (Original & { id: string })[];
+  /** The call's own last seconds, which Astra asked to hear. Kept nowhere. */
+  heard?: Attachment | null;
+};
 
 const PRIVATE = "This is a private talk, so nothing from before is looked at.";
 const FORGETFUL = "They turned memory off in Settings, so nothing from other talks is looked at.";
 const NO_ROOM = "Today's limit leaves too little to hear or see the earlier one again, so it is not attached. Go by the notes and measurements, and say so.";
+const CALL_NO_ROOM = "Today's limit leaves too little to listen to the call's sound. Say you could not listen to it this time.";
 const GONE = "The earlier one could not be opened. It may have been deleted. Go by the notes and measurements, and say so.";
 
 /** Does what Astra asked for before replying. One thing going wrong becomes a result it can be honest about. */
@@ -453,9 +454,14 @@ async function gather(job: Job, answer: Answer, shared: Earlier[], send: Send): 
       await step("measurements", answer.compare ? "comparing" : "measuring", async () => {
         const found = await measure(job.media, parts, answer.transcript, job.means.until);
         measured = found.measured;
-        more.numbers = numbersOf(measured.some((item) => item.metric !== "activity_seconds" && item.quality !== "unreliable") ? measured : []); // Its length alone says nothing.
-        if (found.notes.length > 0) results.notes_heard = notesInWords(found.notes);
-        return measured.filter((item) => item.quality !== "unreliable").map(({ label, value, unit, quality }) => ({ label, value: Math.round(value * 10) / 10, unit, quality }));
+        // With several recordings, every number says which one it is about.
+        const several = new Set(measured.map((item) => item.part.media_id)).size > 1;
+        const which = (id: string | null) => `attachment ${job.media.findIndex((item) => item.id === id) + 1}`;
+        more.numbers = numbersOf(measured.some((item) => item.metric !== "activity_seconds" && item.quality !== "unreliable") ? measured : [], several ? (item) => which(item.part.media_id) : undefined); // Its length alone says nothing.
+        if (found.notes.length === 1 && !several) results.notes_heard = notesInWords(found.notes[0].notes);
+        else if (found.notes.length > 0) results.notes_heard = Object.fromEntries(found.notes.map(({ media, notes }) => [which(media.id), notesInWords(notes)]));
+        if (parts.some((part) => part.measure && !part.media_id) && job.media.filter((item) => item.kind !== "image").length > 1) results.not_measured = "A part was not tied to one recording, so it was not measured.";
+        return measured.filter((item) => item.quality !== "unreliable").map(({ label, value, unit, quality, part }) => ({ ...(several ? { attachment: which(part.media_id) } : {}), label, value: Math.round(value * 10) / 10, unit, quality }));
       }, "It could not be measured right now.");
     }
     // Memory is about other talks. This one can always be gone back to, unless it is private and nothing of it is kept.
@@ -478,6 +484,10 @@ async function gather(job: Job, answer: Answer, shared: Earlier[], send: Send): 
       results.originals = problem ?? "They are attached.";
     });
   } else if (answer.originals.length > 0) results.originals = job.isPrivate ? PRIVATE : GONE;
+  if (answer.hear_call && job.sound) {
+    more.heard = job.sound.take();
+    results.call_sound = more.heard ? "Attached. Listen to it now." : "No clear sound was there to hear. Say so and ask them to play it again.";
+  } else if (answer.hear_call) results.call_sound = "There is no sound of the call to hear. Say so and ask them to play it again.";
   if (answer.think) {
     if (Object.keys(results).length === 0) send({ type: "stage", stage: "thinking" });
     results.thinking = "You asked for time to work this out. Take it now.";
@@ -514,23 +524,31 @@ const MOST_NOTES_TOLD = 250;
 const notesInWords = (notes: Notes) =>
   notes.slice(0, MOST_NOTES_TOLD).map((note) => `${(note.startMs / 1000).toFixed(1)}s ${noteName(note.midi)}${note.cents ? ` ${note.cents > 0 ? "+" : ""}${note.cents}` : ""} ${((note.endMs - note.startMs) / 1000).toFixed(1)}s`).join(", ");
 
-async function measure(media: MediaRow[], parts: Part[], transcript: string, until: AbortSignal): Promise<{ measured: Measured[]; notes: Notes }> {
+/**
+ * Measures the recordings that the parts to be measured belong to, each by itself. A part that names no recording is measured only
+ * when there is just one, so a number is never about a recording it did not come from.
+ */
+async function measure(media: MediaRow[], parts: Part[], transcript: string, until: AbortSignal): Promise<{ measured: Measured[]; notes: { media: MediaRow; notes: Notes }[] }> {
   const timed = media.filter((each) => each.kind !== "image");
-  const item = timed[0];
-  if (!item) return { measured: [], notes: [] };
-  const mine = parts.filter((part) => part.media_id === item.id);
-  const asked = {
-    path: item.path,
-    type: item.type,
-    kind: item.kind,
-    // With two recordings, nobody can tell which words belong to which.
-    transcript: timed.length === 1 ? transcript : "",
-    segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms, measure: part.measure })),
-  };
-  const response = await askWorker("/measure", asked, within(until, MEASURING));
-  if (!response.ok) throw new Error(`worker ${response.status}`);
-  const { measurements, notes = [] } = (await response.json()) as { measurements: (Measurement & { segment: number })[]; notes?: Notes };
-  return { measured: measurements.map(({ segment, ...found }) => ({ ...found, part: mine[segment] })), notes };
+  const wanted = timed.filter((item) => parts.some((part) => part.measure && part.media_id === item.id));
+  const found = await Promise.all(
+    wanted.map(async (item) => {
+      const mine = parts.filter((part) => part.media_id === item.id);
+      const asked = {
+        path: item.path,
+        type: item.type,
+        kind: item.kind,
+        // With two recordings, nobody can tell which words belong to which.
+        transcript: timed.length === 1 ? transcript : "",
+        segments: mine.map((part) => ({ kind: part.kind, startMs: part.start_ms, endMs: part.end_ms, measure: part.measure })),
+      };
+      const response = await askWorker("/measure", asked, within(until, MEASURING));
+      if (!response.ok) throw new Error(`worker ${response.status}`);
+      const { measurements, notes = [] } = (await response.json()) as { measurements: (Measurement & { segment: number })[]; notes?: Notes };
+      return { measured: measurements.map(({ segment, ...found }): Measured => ({ ...found, part: mine[segment] })), notes: { media: item, notes } };
+    }),
+  );
+  return { measured: found.flatMap((item) => item.measured), notes: found.map((item) => item.notes).filter((item) => item.notes.length > 0) };
 }
 
 /** A recording of a message that will not be kept. */

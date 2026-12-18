@@ -225,6 +225,7 @@ export function useTalk(options: Options) {
         before: message.before,
         made: message.made,
         practice: message.media.map((item) => message.tries[item.id]).find(Boolean),
+        tried: message.media.find((item) => message.tries[item.id])?.id,
       };
       patience(replyPatience(seconds));
       message.asked = true;

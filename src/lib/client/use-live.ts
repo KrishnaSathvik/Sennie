@@ -29,8 +29,12 @@ const GATHER_PATIENCE = 2_000;
 const LOST_PATIENCE = 10_000;
 /** Louder than this on the meter is someone talking. */
 const LOUD = 0.14;
-/** Echo removal, so that Sennie does not hear its own voice. No noise removal: it takes away crying, animals and music along with the noise. */
-const CALL_SOUND: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: false, autoGainControl: true };
+/**
+ * Echo removal, so that Sennie does not hear its own voice. No noise removal: it takes away crying, animals and music along with the
+ * noise. No gain control either: it turns music and other sounds down and up as they play, and makes a quiet sound in the room loud.
+ * Browsers may still do some of this themselves (iPhones do with echo removal on), so what they really did is written to the console.
+ */
+const CALL_SOUND: MediaTrackConstraints = { echoCancellation: true, noiseSuppression: false, autoGainControl: false };
 /** The pause between two words is not silence yet. */
 const PAUSE = 650;
 
@@ -113,6 +117,11 @@ export function useLive(options: Options) {
       });
       mine.microphone = microphone;
       mine.letGo.push(() => release(microphone));
+      const [track] = microphone.getAudioTracks();
+      if (track) {
+        const { echoCancellation, noiseSuppression, autoGainControl, sampleRate, channelCount } = track.getSettings();
+        console.info("call microphone", { echoCancellation, noiseSuppression, autoGainControl, sampleRate, channelCount });
+      }
       if (mine.ended) return;
 
       const link = new RTCPeerConnection();
@@ -174,7 +183,7 @@ export function useLive(options: Options) {
       const offer = await offered(link);
       await ensureAccount();
       if (mine.ended) return;
-      const ask = async (how: { offer: string } | { pass: string }) => {
+      const ask = async (how: { offer: string } | { pass: string; sound?: string }) => {
         const body: CallRequest = { ...latest.current.about(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...how };
         const response = await api("live", { method: "POST", body: JSON.stringify(body), signal: mine.stopped.signal });
         if (!response.ok) throw new Error(`live ${response.status}`);
@@ -194,7 +203,7 @@ export function useLive(options: Options) {
             mine.helped = false;
             if (!latest.current.about().private) announceChange();
           } else if (event.type === "again") {
-            next = ask({ pass: event.pass }).then(follow);
+            next = ask({ pass: event.pass, sound: event.sound }).then(follow);
             next.catch(() => {}); // Waited for below, once this one has said everything.
           } else {
             over = true;

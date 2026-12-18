@@ -49,7 +49,8 @@ export async function makeFor(job: Job): Promise<Made> {
   if (started.answer !== "go") return "working"; // Also when something else is going on. The phone asks again.
   const means: Means = { purse: started.purse, until: AbortSignal.timeout(DEADLINE) };
   try {
-    const background = await gatherBackground(job.userId, turn?.conversationId ?? job.turnId, "", job.zone, job.isPrivate?.earlier ?? null, job.memoryOn, job.isPrivate?.made);
+    // The talk as it was when they asked, not as it is now: a late or repeated try keeps to what it was asked for.
+    const background = await gatherBackground(job.userId, turn?.conversationId ?? job.turnId, "", job.zone, job.isPrivate?.earlier ?? null, job.memoryOn, job.isPrivate?.made, undefined, turn?.createdAt);
     const photos = turn ? await photosOf(turn) : [];
     const heard = turn ? await heardIn(turn, job.userId, means.until) : null;
     const known = knownTo(turn ?? null, job.isPrivate?.brief ?? turn!.making!, background, heard);
@@ -146,11 +147,16 @@ async function photosOf(turn: Turn): Promise<(Attachment & { id: string })[]> {
   );
 }
 
-type Heard = { when: "this" | "earlier"; seconds: number; notes: { startMs: number; endMs: number; midi: number; level: number }[] };
+type Heard = { when: "this" | "again"; seconds: number; notes: { startMs: number; endMs: number; midi: number; level: number }[] };
 const MOST_HEARD = 400;
 
-/** Notes a program made out in the last music they recorded in this talk. Only for music: in speech they would mean nothing. */
+/**
+ * Notes a program made out in music that came with the message that asked for this: recorded then, or chosen then to be heard
+ * again. Never simply the latest one in the talk, which may be about something else. Only for music: in speech they mean nothing.
+ */
 async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<Heard | null> {
+  const ids = [...turn.media.filter((item) => item.kind !== "image").map((item) => item.id), ...turn.looked];
+  if (ids.length === 0) return null;
   type Row = { media_id: string; kind: ActivityKind; turn_id: string; media_assets: { path: string; kind: "audio" | "video"; seconds: number; analysis_runs: { artifacts: { notes?: Heard["notes"] } } | null } };
   const rows = must(
     await db()
@@ -158,6 +164,7 @@ async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<
       .select("media_id, kind, turn_id, turns!inner(conversation_id), media_assets!inner(path, kind, seconds, analysis_runs(artifacts))")
       .eq("user_id", userId)
       .eq("turns.conversation_id", turn.conversationId)
+      .in("media_id", ids)
       .eq("excluded", false) // Left out means left out: not listened to again either.
       .in("kind", (Object.keys(FAMILY_OF) as ActivityKind[]).filter((kind) => FAMILY_OF[kind] === "music"))
       .neq("media_assets.kind", "image")
@@ -166,7 +173,7 @@ async function heardIn(turn: Turn, userId: string, until: AbortSignal): Promise<
   ) as unknown as Row[];
   const row = rows[0];
   if (!row) return null;
-  const when = row.turn_id === turn.id ? "this" : "earlier";
+  const when = row.turn_id === turn.id ? "this" : "again";
   const kept = row.media_assets.analysis_runs?.artifacts.notes;
   const notes = kept?.length ? kept : (await notesHeard(row.media_assets, within(until, MEASURING), [], row.kind === "singing").then((found) => found.notes, (error) => (console.error("notes", String(error)), [])));
   return notes.length >= 3 ? { when, seconds: row.media_assets.seconds, notes: notes.slice(0, MOST_HEARD) } : null;
@@ -187,7 +194,7 @@ function knownTo(turn: Turn | null, brief: string, background: Background & { ma
     background.earlier.length > 0 && `You said, oldest first:\n${background.earlier.map((item) => item.lilt).join("\n")}`,
     turn && turn.heard.length > 0 && list("You noticed", turn.heard.map((item) => item.text)),
     heard &&
-      `Notes the app heard in their ${heard.when === "this" ? "recording" : "earlier recording in this talk"}, estimated, ${heard.seconds.toFixed(1)} seconds long, as [pitch, start, length, loudness 0 to 1] in seconds:\n${JSON.stringify(heard.notes.map((note) => [note.midi, round(note.startMs), round(note.endMs - note.startMs), note.level]))}`,
+      `Notes the app heard in ${heard.when === "this" ? "the recording that came with what they asked" : "the earlier recording they chose to share again with what they asked"}, estimated, ${heard.seconds.toFixed(1)} seconds long, as [pitch, start, length, loudness 0 to 1] in seconds:\n${JSON.stringify(heard.notes.map((note) => [note.midi, round(note.startMs), round(note.endMs - note.startMs), note.level]))}`,
     background.shown.length > 0 && `On their screen, made by you:\n${background.shown.join("\n")}`,
     // Whole, so a new version can keep what was not asked about.
     ...background.made.slice(0, 2).map((item, index) => `Number ${index + 1} in full: ${JSON.stringify(item.block)}`),

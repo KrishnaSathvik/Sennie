@@ -43,8 +43,11 @@ export const claimFor = (turnId: string) => createHash("sha256").update(`make ${
 const MOST = 6;
 
 /** What is on their screen in this talk, then a few things from earlier talks. Only the newest version of each. */
-export async function onScreen(userId: string, conversationId: string, memoryOn: boolean): Promise<Creation[]> {
-  const ask = () => db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id, activities(excluded))`).eq("user_id", userId).order("created_at", { ascending: false });
+export async function onScreen(userId: string, conversationId: string, memoryOn: boolean, /** Only from messages up to then. */ upTo?: string): Promise<Creation[]> {
+  const ask = () => {
+    const query = db().from("creations").select(`${CREATION_FIELDS}, turns!inner(conversation_id, created_at, activities(excluded))`).eq("user_id", userId).order("created_at", { ascending: false });
+    return upTo ? query.lte("turns.created_at", upTo) : query;
+  };
   const [here, before] = await Promise.all([
     ask().eq("turns.conversation_id", conversationId).limit(20),
     memoryOn ? ask().neq("turns.conversation_id", conversationId).eq("turns.sensitive", false).eq("turns.let_be", false).limit(12) : { data: [], error: null },

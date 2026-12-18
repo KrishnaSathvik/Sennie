@@ -25,6 +25,8 @@ const bodySchema = z
     made: shownSchema.default([]),
     offer: z.string().min(1).max(30_000).optional(),
     pass: z.string().max(40_000).optional(),
+    /** Sound the request before had not handed to Astra yet, sealed. At most half a minute. */
+    sound: z.string().max(2_000_000).optional(),
   })
   .refine((body) => !body.offer !== !body.pass);
 
@@ -45,6 +47,7 @@ export const POST = withUser(async (request, user) => {
     let session = from?.session ?? null;
     let talk: Talk | null = null;
     let next: string | null = null;
+    let sound: string | null = null;
     let moved: Promise<void> | null = null;
     let why: Extract<CallEvent, { type: "over" }>["why"] = "failed";
     try {
@@ -64,9 +67,9 @@ export const POST = withUser(async (request, user) => {
           talk.call.began = Date.now();
           send({ type: "answer", answer: opened.answer });
         }
-        const end = await followCall(talk, session, from, send, gone);
+        const end = await followCall(talk, session, from, body.sound ?? null, send, gone);
         session = null; // It is over, or on its way to the next request.
-        if (end.why === "again") [next, moved] = [writePass(end.pass), end.moved];
+        if (end.why === "again") [next, sound, moved] = [writePass(end.pass), end.sound, end.moved];
         else why = end.why;
       }
     } catch (error) {
@@ -77,7 +80,7 @@ export const POST = withUser(async (request, user) => {
       await settle(id, talk.purse, true);
       await writeDown(user.id, null, talk.purse);
     }
-    send(next ? { type: "again", pass: next } : { type: "over", why });
+    send(next ? { type: "again", pass: next, ...(sound ? { sound } : {}) } : { type: "over", why });
     await moved;
   }, () => left.abort());
 });
